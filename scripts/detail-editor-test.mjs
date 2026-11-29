@@ -120,6 +120,16 @@ assert.equal(editor.writes[0].data.watchedEpisodes, 35);
 assert.equal(editor.writes[0].data.notes, 'Keep this note');
 assert.equal(editor.writes[0].data.favorite, true);
 
+const halfPointEditor = harness();
+halfPointEditor.pendingRead.resolve({ exists: () => false });
+await halfPointEditor.flush();
+halfPointEditor.rateButton(7).props.onClick();
+halfPointEditor.render();
+halfPointEditor.nodes().find(node => node.props['aria-label'] === 'Increase score by half a point').props.onClick();
+halfPointEditor.render();
+await halfPointEditor.saveButton().props.onClick();
+assert.equal(halfPointEditor.writes[0].data.score, 7.5);
+
 const legacyVn = { ...saved, vnPlaytimeHours: 12.5, vnEndingsCompleted: 3, vnRoute: 'Private route', platform: 'Switch', status: 'completed' };
 const vnEditor = harness();
 vnEditor.pendingRead.resolve({ exists: () => true, data: () => legacyVn });

@@ -8,6 +8,8 @@ export interface FollowNotice {
   username: string;
   direction: 'incoming' | 'outgoing';
   timestamp?: { seconds: number; nanoseconds?: number };
+  kind?: 'like' | 'comment';
+  activityId?: string;
 }
 
 export async function setFollowing(db: Firestore, appId: string, uid: string, target: FollowPerson, following: boolean) {

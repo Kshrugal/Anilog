@@ -7,6 +7,7 @@ import React, {
   useRef,
 } from "react";
 import { createPortal } from "react-dom";
+import { useSearchParams } from 'react-router-dom';
 import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
@@ -75,6 +76,7 @@ import { getAniListAiringSchedule, getAniListDiscovery, getAniListPersonalized, 
 import { nextProgress, planImport, importPayload, resetBackup } from "../services/tracking";
 import { MediaFollowing } from './MediaFollowing';
 import { activityTitle, mediaFollowingId } from '../services/media-following';
+import { saveActivityInteraction } from '../services/activity-interactions';
 import { VnJournal } from './VnJournal';
 import { VnDiscovery } from './VnDiscovery';
 import { VN_LANGUAGES, VN_PLATFORMS, vnSynopsis } from '../services/vndb';
@@ -731,20 +733,36 @@ export function SearchPage({ db, userId, username, onConfetti, showToast: _showT
     );
 }
 
-function SocialActions({ db, activityId, userId, username, readOnly }) {
+const recentInteractionLimit = 50;
+const reviewScores = Array.from({ length: 20 }, (_, index) => 10 - index / 2);
+
+function SocialActions({ db, activityId, userId, username, readOnly, initiallyOpen = false }) {
     const [interactions, setInteractions] = useState([]);
-    const [showComments, setShowComments] = useState(false);
+    const [inView, setInView] = useState(false);
+    const [showComments, setShowComments] = useState(initiallyOpen);
     const [loaded, setLoaded] = useState(false);
     const [replyError, setReplyError] = useState(false);
+    const [actionError, setActionError] = useState('');
     const [draft, setDraft] = useState('');
-    const [sending, setSending] = useState(false);
-    const interactionsPath = `artifacts/${appId}/public/data/activity/${activityId}/interactions`;
+    const [pending, setPending] = useState<'like' | 'comment' | null>(null);
+    const actions = useRef<HTMLDivElement>(null);
+    const saving = useRef(false);
+    const listen = inView || showComments;
+
     useEffect(() => {
-        if (!showComments || !db || !activityId) return;
-        setInteractions([]);
-        setLoaded(false);
+        const element = actions.current;
+        if (!element) return;
+        if (typeof IntersectionObserver === 'undefined') { setInView(true); return; }
+        const observer = new IntersectionObserver(([entry]) => setInView(entry.isIntersecting));
+        observer.observe(element);
+        return () => observer.disconnect();
+    }, []);
+
+    useEffect(() => {
+        if (!listen || !db || !activityId) return;
         setReplyError(false);
-        const thread = query(collection(db, interactionsPath), orderBy('timestamp', 'desc'), limit(50));
+        const path = `artifacts/${appId}/public/data/activity/${activityId}/interactions`;
+        const thread = query(collection(db, path), orderBy('timestamp', 'desc'), limit(recentInteractionLimit));
         return onSnapshot(thread, { includeMetadataChanges: true }, snapshot => {
             if (snapshot.metadata.fromCache) {
                 setInteractions([]);
@@ -758,48 +776,68 @@ function SocialActions({ db, activityId, userId, username, readOnly }) {
             setLoaded(false);
             setReplyError(true);
         });
-    }, [db, activityId, interactionsPath, showComments]);
-    const loadInteractions = async () => {
-        if (!db || !activityId) return [];
-        try {
-            const snapshot = await getDocsFromServer(query(collection(db, interactionsPath), orderBy('timestamp', 'desc'), limit(50)));
-            const next = snapshot.docs.map(entry => ({ ...entry.data(), id: entry.id })).reverse();
-            setInteractions(next); setLoaded(true); return next;
-        } catch (error) {
-            console.error('Could not load reactions:', error); setLoaded(true); return [];
-        }
-    };
+    }, [db, activityId, listen]);
+
     const likes = interactions.filter(item => item.type === 'like');
     const comments = interactions.filter(item => item.type === 'comment');
-    const liked = likes.some(item => item.userId === userId);
-    const toggleLike = async () => {
-        if (readOnly || !userId) return;
+    const capped = interactions.length === recentInteractionLimit;
+    const [olderLike, setOlderLike] = useState(false);
+    const hasVisibleLike = likes.some(item => item.userId === userId);
+    useEffect(() => {
+        if (!listen || !capped || !userId || hasVisibleLike) { setOlderLike(false); return; }
+        const path = `artifacts/${appId}/public/data/activity/${activityId}/interactions/like_${userId}`;
+        return onSnapshot(doc(db, path), { includeMetadataChanges: true }, snapshot => {
+            setOlderLike(!snapshot.metadata.fromCache && snapshot.exists());
+        }, () => setOlderLike(false));
+    }, [db, activityId, userId, listen, capped, hasVisibleLike]);
+    const liked = hasVisibleLike || olderLike;
+
+    async function interact(type: 'like' | 'comment') {
+        const text = draft.trim().slice(0, 500);
+        if (readOnly || !userId || !db || saving.current || (type === 'comment' && !text)) return;
+        saving.current = true;
+        setPending(type);
+        setActionError('');
         try {
-            const ref = doc(db, `artifacts/${appId}/public/data/activity/${activityId}/interactions/like_${userId}`);
-            const ownLike = await getDoc(ref);
-            if (ownLike.exists()) await deleteDoc(ref); else await setDoc(ref, { type: 'like', userId, username, timestamp: serverTimestamp() });
-            if (!showComments) await loadInteractions();
-        } catch (error) {
-            console.error('Could not update reaction:', error);
-        }
-    };
-    const submitComment = async () => {
-        if (!draft.trim() || sending || readOnly) return;
-        setSending(true);
-        try {
-            await addDoc(collection(db, interactionsPath), { type: 'comment', userId, username, text: draft.trim().slice(0, 500), timestamp: serverTimestamp() });
-            setDraft('');
-        } catch (error) {
-            console.error('Could not post reply:', error);
+            await saveActivityInteraction(db, appId, activityId, userId, username, type, text);
+            if (type === 'comment') setDraft('');
+        } catch {
+            setActionError(type === 'comment' ? 'Reply could not be posted. Try again.' : 'Like could not be updated. Try again.');
         } finally {
-            setSending(false);
+            saving.current = false;
+            setPending(null);
         }
-    };
-    return <div className="mt-3"><div className="flex gap-2"><button disabled={readOnly} onClick={toggleLike} className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[10px] font-bold transition-colors ${liked ? 'bg-pink-500/15 text-pink-300' : 'bg-white/[0.03] text-gray-500 hover:text-white'} disabled:cursor-default`}><HeartIcon className={`h-3.5 w-3.5 ${liked ? 'fill-current' : ''}`} />{loaded && likes.length ? likes.length : 'Like'}</button><button onClick={() => setShowComments(open => !open)} aria-expanded={showComments} className="flex items-center gap-1.5 rounded-lg bg-white/[0.03] px-2.5 py-1.5 text-[10px] font-bold text-gray-500 hover:text-white"><CommentIcon className="h-3.5 w-3.5" />{loaded && comments.length ? comments.length : 'Reply'}</button></div>{showComments && <div className="mt-2 space-y-2 rounded-lg border border-white/5 bg-black/20 p-3">{replyError && <p role="alert" className="text-xs text-gray-400">Replies could not be loaded.</p>}{!replyError && !loaded && <p role="status" className="text-xs text-gray-400">Loading replies…</p>}{loaded && comments.length === 0 && <p className="text-xs text-gray-600">No replies yet.</p>}{comments.map(comment => <p key={comment.id} className="text-xs text-gray-400"><b className="text-gray-200">{comment.username}</b> {comment.text}</p>)}{!readOnly && <div className="flex gap-2"><input value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') submitComment(); }} maxLength={500} placeholder="Write a reply…" className="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-xs text-white" /><button disabled={!draft.trim() || sending} onClick={submitComment} className="rounded-lg bg-blue-600 px-3 text-xs font-bold text-white disabled:opacity-40">Send</button></div>}</div>}</div>;
+    }
+
+    return <div ref={actions} className="mt-3">
+        <div className="flex gap-2">
+            <button type="button" disabled={readOnly || pending !== null} onClick={() => interact('like')} aria-label={liked ? 'Unlike' : 'Like'} aria-pressed={liked} className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors ${liked ? 'bg-pink-500/15 text-pink-300' : 'bg-white/[0.03] text-gray-400 hover:text-white'} disabled:opacity-60`}>
+                <HeartIcon aria-hidden="true" className={`h-3.5 w-3.5 ${liked ? 'fill-current' : ''}`} />{likes.length ? `${likes.length}${capped ? '+' : ''}` : 'Like'}
+            </button>
+            <button type="button" onClick={() => setShowComments(open => !open)} aria-expanded={showComments} aria-label="Replies" className="flex items-center gap-1.5 rounded-lg bg-white/[0.03] px-2.5 py-1.5 text-xs font-semibold text-gray-400 hover:text-white">
+                <CommentIcon aria-hidden="true" className="h-3.5 w-3.5" />{comments.length ? `${comments.length}${capped ? '+' : ''}` : 'Reply'}
+            </button>
+        </div>
+        {actionError && <p role="alert" className="mt-2 text-xs text-rose-200">{actionError}</p>}
+        {showComments && <div className="mt-2 space-y-2 rounded-lg border border-white/5 bg-black/20 p-3">
+            {replyError && <p role="alert" className="text-xs text-gray-400">Replies could not be loaded.</p>}
+            {!replyError && !loaded && <p role="status" className="text-xs text-gray-400">Loading replies…</p>}
+            {loaded && !comments.length && <p className="text-xs text-gray-400">{capped ? 'No replies in recent interactions.' : 'No replies yet.'}</p>}
+            {comments.map(comment => <p key={comment.id} className="break-words text-xs text-gray-400"><b className="text-gray-200">{comment.username}</b> {comment.text}</p>)}
+            {!readOnly && <form className="flex gap-2" onSubmit={event => { event.preventDefault(); interact('comment'); }}>
+                <input value={draft} onChange={event => setDraft(event.target.value)} disabled={pending === 'comment'} maxLength={500} aria-label="Write a reply" placeholder="Write a reply…" className="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-xs text-white" />
+                <button type="submit" disabled={!draft.trim() || pending !== null} className="rounded-lg bg-blue-600 px-3 text-xs font-bold text-white disabled:opacity-40">{pending === 'comment' ? 'Sending…' : 'Send'}</button>
+            </form>}
+        </div>}
+    </div>;
 }
 
 export function SocialPage({ db, userId, username, showToast, openUserProfile, readOnly = false }) {
     const [feed, setFeed] = useState([]);
+    const [searchParams, setSearchParams] = useSearchParams();
+    const requestedActivity = searchParams.get('activity') || '';
+    const activityId = /^[^/]{1,128}$/.test(requestedActivity) ? requestedActivity : '';
+    const [focusedActivity, setFocusedActivity] = useState<{ id: string; item: any } | null>(null);
     const [selectedTitle, setSelectedTitle] = useState<ReturnType<typeof activityTitle>>(null);
     const [users, setUsers] = useState([]);
     const [friends, setFriends] = useState([]);
@@ -818,12 +856,22 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
     const [feedStatus, setFeedStatus] = useState('loading');
     const authorKey = JSON.stringify(followedIds([userId, ...friends]).sort());
     useEffect(() => {
-        if (!db || !userId || readOnly || view !== 'feed') return;
+        if (!db || !userId || readOnly || view !== 'feed' || activityId) return;
         setFeed([]); setFeedStatus('loading');
         return subscribeCommunityActivity(db, appId, userId, JSON.parse(authorKey), 40, items => {
             setFeed(items); setFeedStatus('ready');
         }, () => setFeedStatus('error'));
-    }, [db, userId, readOnly, view, authorKey]);
+    }, [db, userId, readOnly, view, authorKey, activityId]);
+
+    useEffect(() => {
+        if (!db || !userId || readOnly || !activityId) return;
+        setFocusedActivity(null);
+        setView('feed');
+        const ref = doc(db, `artifacts/${appId}/public/data/activity/${activityId}`);
+        return onSnapshot(ref, { includeMetadataChanges: true }, snapshot => {
+            setFocusedActivity(snapshot.metadata.fromCache ? null : { id: activityId, item: snapshot.exists() ? { ...snapshot.data(), id: snapshot.id } : null });
+        }, () => setFocusedActivity({ id: activityId, item: null }));
+    }, [db, userId, readOnly, activityId]);
 
     useEffect(() => {
         if (!db || !userId || readOnly) return;
@@ -882,32 +930,35 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
         const uid = typeof person === 'string' ? person : person?.uid;
         return uid ? [{ uid, username: person?.username || 'AniLog member' }] : [];
     });
-    const portraits = useCommunityPortraits(db, appId, view === 'feed' ? feed.map(item => item.userId) : people.map(person => person.uid));
+    const focusedItem = focusedActivity?.id === activityId ? focusedActivity.item : null;
+    const visibleFeed = activityId ? (focusedItem ? [focusedItem] : []) : feed;
+    const portraits = useCommunityPortraits(db, appId, view === 'feed' ? visibleFeed.map(item => item.userId) : people.map(person => person.uid));
 
     return (
         <div className="space-y-6 max-w-4xl mx-auto">
             <h1 className="text-3xl font-bold">Community</h1>
             <nav aria-label="Community views" className="flex flex-wrap gap-2 border-b border-white/10">
-                {[['feed', 'Activity'], ...(!readOnly ? [['friends', 'Following']] : []), ['search', 'Find people']].map(([id, label]) => <button type="button" key={id} aria-pressed={view === id} onClick={() => setView(id)} className={`border-b-2 px-3 py-3 text-sm font-semibold ${view === id ? 'border-white text-white' : 'border-transparent text-gray-400 hover:text-white'}`}>{label}{id === 'friends' && <span className="ml-2 text-xs opacity-60">{friends.length}</span>}</button>)}
+                {[['feed', 'Activity'], ...(!readOnly ? [['friends', 'Following']] : []), ['search', 'Find people']].map(([id, label]) => <button type="button" key={id} aria-pressed={view === id} onClick={() => { if (activityId) setSearchParams({}, { replace: true }); setView(id); }} className={`border-b-2 px-3 py-3 text-sm font-semibold ${view === id ? 'border-white text-white' : 'border-transparent text-gray-400 hover:text-white'}`}>{label}{id === 'friends' && <span className="ml-2 text-xs opacity-60">{friends.length}</span>}</button>)}
             </nav>
 
             {view === 'feed' && (
                 <div className="space-y-4">
-                    {!readOnly && <div className="rounded-2xl border border-white/10 bg-white/5 p-5 backdrop-blur-md">
+                    {activityId && <button type="button" onClick={() => setSearchParams({}, { replace: true })} className={`rounded-md px-2 py-1 text-sm font-semibold hover:underline ${theme.accentText}`}>Back to activity feed</button>}
+                    {!readOnly && !activityId && <div className="rounded-2xl border border-white/10 bg-white/5 p-5 backdrop-blur-md">
                         <p className="mb-3 text-xs text-gray-400">Followers can see new tracking updates, posts, and reviews. Personal notes are private.</p>
                         <div className="mb-4 flex gap-2">{[{ id: 'post', label: 'Post' }, { id: 'review', label: 'Micro-review' }].map(option => <button key={option.id} onClick={() => setComposerType(option.id)} className={`rounded-xl px-4 py-2 text-xs font-black ${composerType === option.id ? 'bg-white text-black' : 'bg-white/5 text-gray-500'}`}>{option.label}</button>)}</div>
-                        {composerType === 'review' && <div className="mb-3 grid gap-3 sm:grid-cols-[1fr_auto]"><select value={reviewTitle} onChange={event => setReviewTitle(event.target.value)} className="min-w-0 rounded-xl border border-white/10 bg-[#0b0b0d] px-4 py-3 text-sm text-white"><option value="">Choose from your library…</option>{reviewLibrary.map(item => <option key={item.id} value={String(item.kitsuId || item.id)}>{item.mediaType === 'vn' ? 'VN · ' : ''}{item.title}</option>)}</select><select value={reviewScore} onChange={event => setReviewScore(Number(event.target.value))} className="rounded-xl border border-white/10 bg-[#0b0b0d] px-4 py-3 text-sm text-white"><option value="0">No score</option>{[10,9,8,7,6,5,4,3,2,1].map(value => <option key={value} value={value}>{value}/10</option>)}</select></div>}
+                        {composerType === 'review' && <div className="mb-3 grid gap-3 sm:grid-cols-[1fr_auto]"><select value={reviewTitle} onChange={event => setReviewTitle(event.target.value)} className="min-w-0 rounded-xl border border-white/10 bg-[#0b0b0d] px-4 py-3 text-sm text-white"><option value="">Choose from your library…</option>{reviewLibrary.map(item => <option key={item.id} value={String(item.kitsuId || item.id)}>{item.mediaType === 'vn' ? 'VN · ' : ''}{item.title}</option>)}</select><select value={reviewScore} onChange={event => setReviewScore(Number(event.target.value))} className="rounded-xl border border-white/10 bg-[#0b0b0d] px-4 py-3 text-sm text-white"><option value="0">No score</option>{reviewScores.map(value => <option key={value} value={value}>{value}/10</option>)}</select></div>}
                         <textarea value={postText} onChange={event => setPostText(event.target.value)} maxLength={composerType === 'review' ? 1000 : 500} placeholder={composerType === 'review' ? 'Your spoiler-free quick take…' : 'Share what you are watching or thinking…'} className="h-24 w-full resize-none rounded-xl border border-white/10 bg-black/30 p-4 text-sm text-white placeholder-gray-600" />
                         <div className="mt-3 flex items-center gap-3"><label className="flex items-center gap-2 text-[10px] font-bold text-gray-500"><input type="checkbox" checked={spoiler} onChange={event => setSpoiler(event.target.checked)} className="accent-red-500" /> Contains spoilers</label><span className="ml-auto text-[10px] text-gray-600">{postText.length}/{composerType === 'review' ? 1000 : 500}</span><button onClick={publishPost} disabled={!postText.trim() || posting || (composerType === 'review' && !reviewTitle)} className={`rounded-xl px-5 py-2 text-xs font-black text-white disabled:opacity-40 ${theme.button}`}>{posting ? 'Publishing…' : 'Publish'}</button></div>
                     </div>}
-                    {feed.map(item => {
+                    {visibleFeed.map(item => {
                         const media = activityTitle(item);
                         const openTitle = media ? () => setSelectedTitle(media) : undefined;
                         return (
                             <motion.div
                                 initial={{ opacity: 0, y: 10 }}
                                 animate={{ opacity: 1, y: 0 }}
-                                key={item.id}
+                                key={activityId ? `focused-${item.id}` : item.id}
                                 className="bg-white/[0.035] border border-white/10 p-4 rounded-lg flex gap-3 items-start hover:bg-white/5 transition-colors group"
                             >
                                 <CommunityAvatar name={item.username} portrait={portraits[item.userId]} />
@@ -926,7 +977,7 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
                                     )}
                                     {item.noteContent && item.spoiler && <details className="mt-2 rounded-lg border border-red-500/15 bg-red-500/[0.04] p-2 text-xs text-gray-400"><summary className="cursor-pointer font-bold text-red-300">Spoiler — click to reveal</summary><p className="mt-2 italic">“{item.noteContent}”</p></details>}
                                     <ActivityTime timestamp={item.timestamp} />
-                                    <SocialActions db={db} activityId={item.id} userId={userId} username={username} readOnly={readOnly} />
+                                    <SocialActions db={db} activityId={item.id} userId={userId} username={username} readOnly={readOnly} initiallyOpen={Boolean(activityId)} />
                                     {item.episodes && <details className="mt-2 text-xs text-gray-400">
                                         <summary className="cursor-pointer hover:text-white">Individual episode activity</summary>
                                         {item.episodes.slice(1).map(episode => <div key={episode.id} className="mt-2 border-l border-white/10 pl-3">
@@ -943,9 +994,9 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
                             </motion.div>
                         );
                     })}
-                    {feedStatus === 'loading' && <p role="status" className="py-8 text-sm text-gray-400">Loading activity…</p>}
-                    {feedStatus === 'error' && <p role="alert" className="py-8 text-sm text-gray-400">Activity could not be loaded.</p>}
-                    {feedStatus === 'ready' && !feed.length && <div className="text-center py-20 text-gray-500 font-medium">No recent activity from you or the people you follow.</div>}
+                    {(activityId ? focusedActivity?.id !== activityId : feedStatus === 'loading') && <p role="status" className="py-8 text-sm text-gray-400">Loading activity…</p>}
+                    {(activityId ? focusedActivity?.id === activityId && !focusedItem : feedStatus === 'error') && <p role="alert" className="py-8 text-sm text-gray-400">Activity could not be loaded.</p>}
+                    {!activityId && feedStatus === 'ready' && !feed.length && <div className="text-center py-20 text-gray-500 font-medium">No recent activity from you or the people you follow.</div>}
                 </div>
             )}
 
@@ -1502,7 +1553,11 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                                 </button>
                                             ))}
                                         </div>
-                                        {score > 0 && <button onClick={() => setScore(0)} className="text-xs text-gray-400 hover:text-white">Clear rating</button>}
+                                        <div className="flex flex-wrap items-center gap-2 text-xs text-gray-300">
+                                            <button type="button" aria-label="Decrease score by half a point" disabled={score <= 0} onClick={() => setScore(value => Math.max(0, (Math.ceil(value * 2) - 1) / 2))} className="rounded-md bg-white/5 px-3 py-2 hover:bg-white/10 disabled:opacity-40">−0.5</button>
+                                            <button type="button" aria-label="Increase score by half a point" disabled={score >= 10} onClick={() => setScore(value => Math.min(10, (Math.floor(value * 2) + 1) / 2))} className="rounded-md bg-white/5 px-3 py-2 hover:bg-white/10 disabled:opacity-40">+0.5</button>
+                                            {score > 0 && <button type="button" onClick={() => setScore(0)} className="text-xs text-gray-400 hover:text-white">Clear rating</button>}
+                                        </div>
                                     </div>
                                 </div>
 

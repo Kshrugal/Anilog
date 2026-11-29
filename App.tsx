@@ -1047,7 +1047,7 @@ function PreviewBanner() {
   );
 }
 
-function NotificationCenter({ db, userId, onClose, setPage, openUserProfile, notices = [], noticeError = false }) {
+function NotificationCenter({ db, userId, onClose, setPage, openUserProfile, onOpenActivity, notices = [], noticeError = false }) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -1094,6 +1094,8 @@ function NotificationCenter({ db, userId, onClose, setPage, openUserProfile, not
   }, [db, userId]);
 
   const portraits = useCommunityPortraits(db, appId, [...notices, ...items].map(item => item.userId));
+  const reactionNotices = notices.filter(notice => notice.kind && notice.activityId);
+  const followNotices = notices.filter(notice => !notice.kind);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement;
     const dismiss = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
@@ -1106,11 +1108,20 @@ function NotificationCenter({ db, userId, onClose, setPage, openUserProfile, not
       <motion.aside initial={{ opacity: 0, x: 30 }} animate={{ opacity: 1, x: 0 }} className="absolute right-3 top-20 flex max-h-[calc(100vh-6rem)] w-[min(420px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-xl border border-[#303640] bg-[#101318] shadow-2xl" onClick={event => event.stopPropagation()}>
         <div className="flex items-center justify-between border-b border-white/5 p-4"><h2 className="text-lg font-bold text-white">Notifications</h2><button autoFocus aria-label="Close notifications" title="Close notifications" onClick={onClose} className="rounded-lg p-2 text-gray-400 hover:bg-white/5 hover:text-white"><CloseIcon size={17} /></button></div>
         <div className="overflow-y-auto p-2">
-          {(notices.length > 0 || noticeError) && <section aria-label="Follow notifications" className="border-b border-white/10 pb-2">
+          {noticeError && <p role="alert" className="px-3 py-2 text-sm text-gray-400">Notifications could not be loaded.</p>}
+          {reactionNotices.length > 0 && <section aria-label="Activity notifications" className="border-b border-white/10 pb-2">
+            <h3 className="px-3 pt-2 text-xs font-bold text-gray-400">Activity on your posts</h3>
+            {reactionNotices.map(notice => <button key={notice.id} type="button" onClick={() => { onClose(); onOpenActivity(notice.activityId); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm text-gray-300 hover:bg-white/5">
+              <CommunityAvatar name={notice.username} portrait={portraits[notice.userId]} />
+              <span className="min-w-0 break-words">
+                <b className="text-white">{notice.username}</b>{notice.kind === 'like' ? ' liked your activity' : ' replied to your activity'}
+              </span>
+            </button>)}
+          </section>}
+          {followNotices.length > 0 && <section aria-label="Follow notifications" className="border-b border-white/10 pb-2">
             <h3 className="px-3 pt-2 text-xs font-bold text-gray-400">Follows</h3>
-            {noticeError && <p role="alert" className="px-3 py-2 text-sm text-gray-400">Follow notifications could not be loaded.</p>}
             {actionError && <p role="alert" className="px-3 py-2 text-sm text-rose-300">{actionError}</p>}
-            {notices.map(notice => <div key={notice.id} className="flex flex-wrap items-center gap-2 rounded-lg px-3 py-2 hover:bg-white/5">
+            {followNotices.map(notice => <div key={notice.id} className="flex flex-wrap items-center gap-2 rounded-lg px-3 py-2 hover:bg-white/5">
               <button type="button" onClick={() => { onClose(); openUserProfile({ uid: notice.userId, username: notice.username }); }} className="flex min-w-0 flex-1 items-center gap-3 text-left text-sm text-gray-300">
                 <CommunityAvatar name={notice.username} portrait={portraits[notice.userId]} />
                 <span className="min-w-0 break-words">
@@ -1542,7 +1553,7 @@ export default function App() {
         <ToastContainer toasts={toasts} removeToast={removeToast} />
         <CommandPalette isOpen={isCmdOpen} onClose={() => setIsCmdOpen(false)} setPage={setPage} theme={theme} setThemeId={setThemeId} userId={guestMode ? null : userId} />
         
-        {isNotificationsOpen && !guestMode && <NotificationCenter key={userId} db={db} userId={userId} onClose={closeNotifications} setPage={setPage} openUserProfile={openUserProfile} notices={followInbox.notices} noticeError={followInbox.error} />}
+        {isNotificationsOpen && !guestMode && <NotificationCenter key={userId} db={db} userId={userId} onClose={closeNotifications} setPage={setPage} openUserProfile={openUserProfile} onOpenActivity={id => navigate(`/social?activity=${encodeURIComponent(id)}`)} notices={followInbox.notices} noticeError={followInbox.error} />}
         <div className="anilog-backdrop" data-backdrop={backdrop} style={{ '--scene-accent': theme.scrollbarThumb } as React.CSSProperties} aria-hidden="true" />
         <StarField active={showAmbient && !reducedMotion} />
         <MouseTrail themeId={themeId} active={showTrail && !reducedMotion} />
