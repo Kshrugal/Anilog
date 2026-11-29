@@ -170,8 +170,27 @@ service cloud.firestore {
               || (data.direction == 'outgoing' && viewerId == actor
                 && noticeId == 'out_' + data.userId && newFollow(data.userId)));
         }
+        function validReactionNotice() {
+          let data = request.resource.data;
+          let activity = /databases/$(database)/documents/artifacts/$(appId)/public/data/activity/$(data.activityId);
+          let reaction = getAfter(/databases/$(database)/documents/artifacts/$(appId)/public/data/activity/$(data.activityId)/interactions/$(data.interactionId)).data;
+          return data.keys().hasOnly(['userId', 'username', 'direction', 'timestamp', 'kind', 'activityId', 'interactionId'])
+            && data.activityId is string && data.activityId.matches('^[^/]{1,128}$')
+            && data.interactionId is string && data.interactionId.matches('^[^/]{1,128}$')
+            && data.userId == request.auth.uid && viewerId != request.auth.uid
+            && get(activity).data.userId == viewerId && data.direction == 'incoming'
+            && noticeId == 'react_' + data.activityId + '_' + data.interactionId
+            && data.kind in ['like', 'comment'] && data.kind == reaction.type
+            && data.userId == reaction.userId && data.username == get(profile(data.userId)).data.username
+            && data.timestamp == request.time && reaction.timestamp == request.time;
+        }
         allow read, delete: if signedIn() && isOwner(viewerId);
-        allow create, update: if signedIn() && validNotice();
+        allow create, update: if signedIn()
+          && ('kind' in request.resource.data ? validReactionNotice() : validNotice());
+        allow delete: if signedIn() && noticeId.matches('^react_.*')
+          && (!exists(/databases/$(database)/documents/artifacts/$(appId)/public/data/followInboxes/$(viewerId)/items/$(noticeId))
+            || (resource.data.kind == 'like' && resource.data.userId == request.auth.uid
+              && !existsAfter(/databases/$(database)/documents/artifacts/$(appId)/public/data/activity/$(resource.data.activityId)/interactions/$(resource.data.interactionId))));
       }
 
       // Social activity feed
@@ -218,7 +237,8 @@ service cloud.firestore {
               || (request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 500));
           allow update: if canReadThread() && isOwner(resource.data.userId)
             && request.resource.data.userId == resource.data.userId
-            && request.resource.data.type == resource.data.type;
+            && request.resource.data.type == resource.data.type
+            && request.resource.data.get('timestamp', null) == resource.data.get('timestamp', null);
           allow delete: if isOwner(resource.data.userId);
         }
       }

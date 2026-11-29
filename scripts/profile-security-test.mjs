@@ -146,6 +146,30 @@ try {
   await denied(followerActivity(env.authenticatedContext('legacy')));
   const followerReply = `${newUpdate}/interactions/follower-reply`;
   await allowed(setDoc(doc(stranger.firestore(), followerReply), { userId: 'stranger', type: 'comment', text: 'Watching too' }));
+  const reactions = `${newUpdate}/interactions`;
+  const noticePath = interactionId => `${root}/followInboxes/owner/items/react_follower-progress_${interactionId}`;
+  const reactionNotice = (interactionId, kind) => ({
+    userId: 'stranger', username: 'Stranger', direction: 'incoming', timestamp: serverTimestamp(),
+    kind, activityId: 'follower-progress', interactionId,
+  });
+  const notify = (interactionId, type, extra = {}) => {
+    const client = stranger.firestore();
+    const batch = writeBatch(client);
+    batch.set(doc(client, `${reactions}/${interactionId}`), { type, userId: 'stranger', username: 'Stranger', timestamp: serverTimestamp(), ...extra });
+    batch.set(doc(client, noticePath(interactionId)), reactionNotice(interactionId, type));
+    return batch.commit();
+  };
+  await denied(setDoc(doc(stranger.firestore(), noticePath('not-written')), reactionNotice('not-written', 'like')));
+  await allowed(notify('like_stranger', 'like'));
+  await allowed(notify('reply-notice', 'comment', { text: 'Great episode' }));
+  await allowed(getDoc(doc(owner.firestore(), noticePath('reply-notice'))));
+  await denied(getDoc(doc(friend.firestore(), noticePath('reply-notice'))));
+  await denied(deleteDoc(doc(stranger.firestore(), noticePath('like_stranger'))));
+  const unlike = writeBatch(stranger.firestore());
+  unlike.delete(doc(stranger.firestore(), `${reactions}/like_stranger`));
+  unlike.delete(doc(stranger.firestore(), noticePath('like_stranger')));
+  await allowed(unlike.commit());
+  assert.equal((await getDoc(doc(owner.firestore(), noticePath('like_stranger')))).exists(), false);
   const titleReviews = (client, mediaId) => getDocs(query(collection(client.firestore(), activity),
     where('userId', '==', 'owner'), where('sharedBy', '==', 'owner'), where('type', '==', 'micro_review'),
     where('animeKitsuId', '==', mediaId), limit(12)));
