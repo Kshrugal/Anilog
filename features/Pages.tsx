@@ -88,6 +88,7 @@ import { loadAccountExport } from '../services/account-export';
 import { CommunityAvatar, useCommunityPortraits } from './CommunityIdentity';
 import { HomeResume } from './HomeResume';
 import { HomeActivity } from './HomeActivity';
+import { ActivityTime } from './ActivityTime';
 import { LibraryGrid } from './LibraryGrid';
 import { resumeQueue, libraryStatusCounts, homeStatusLabel, normalizeSavedViews } from '../services/home-library';
 import { PublicProfileHeader, PublicProfileOverview, ProfileOwnerTools } from './PublicProfile';
@@ -924,7 +925,7 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
                                         </div>
                                     )}
                                     {item.noteContent && item.spoiler && <details className="mt-2 rounded-lg border border-red-500/15 bg-red-500/[0.04] p-2 text-xs text-gray-400"><summary className="cursor-pointer font-bold text-red-300">Spoiler — click to reveal</summary><p className="mt-2 italic">“{item.noteContent}”</p></details>}
-                                    <p className="text-[10px] text-gray-500 font-bold mt-1 uppercase tracking-wider">{item.timestamp?.seconds ? new Date(item.timestamp.seconds * 1000).toLocaleString() : 'Just now'}</p>
+                                    <ActivityTime timestamp={item.timestamp} />
                                     <SocialActions db={db} activityId={item.id} userId={userId} username={username} readOnly={readOnly} />
                                     {item.episodes && <details className="mt-2 text-xs text-gray-400">
                                         <summary className="cursor-pointer hover:text-white">Individual episode activity</summary>
