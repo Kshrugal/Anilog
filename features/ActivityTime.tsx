@@ -28,13 +28,13 @@ function subscribe(listener: () => void) {
 
 const timestampClass = 'mt-1 block w-fit text-xs text-gray-500';
 
-function RelativeActivityTime({ time }: { time: Date }) {
+function RelativeActivityTime({ time, className }: { time: Date; className: string }) {
   const snapshot = () => formatActivityTime(time.getTime(), Date.now());
   const label = useSyncExternalStore(subscribe, snapshot, snapshot);
-  return <time className={timestampClass} dateTime={time.toISOString()} title={time.toLocaleString()}>{label}</time>;
+  return <time className={className} dateTime={time.toISOString()} title={time.toLocaleString()}>{label}</time>;
 }
 
-export function ActivityTime({ timestamp }: { timestamp?: { seconds: number; nanoseconds?: number } | null }) {
+export function ActivityTime({ timestamp, className = timestampClass }: { timestamp?: { seconds: number; nanoseconds?: number } | null; className?: string }) {
   const time = new Date(typeof timestamp?.seconds === 'number' ? timestamp.seconds * 1000 + (timestamp.nanoseconds || 0) / 1e6 : NaN);
-  return Number.isFinite(time.getTime()) ? <RelativeActivityTime time={time} /> : <span className={timestampClass}>Just now</span>;
+  return Number.isFinite(time.getTime()) ? <RelativeActivityTime time={time} className={className} /> : <span className={className}>Just now</span>;
 }

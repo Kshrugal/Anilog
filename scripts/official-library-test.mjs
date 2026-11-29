@@ -30,6 +30,10 @@ const resumeBody = resumeTree.statements.filter(node => !ts.isImportDeclaration(
 const activitySource = await readFile(new URL('../features/HomeActivity.tsx', import.meta.url), 'utf8');
 const activityTree = parse(activitySource);
 const activityBody = activityTree.statements.filter(node => !ts.isImportDeclaration(node)).map(node => node.getText(activityTree).replace(/^export /, '')).join('\n');
+const timeSource = await readFile(new URL('../features/ActivityTime.tsx', import.meta.url), 'utf8');
+const timeBody = timeSource.replace(/^import .*\n/m, '').replace(/^export /gm, '');
+const timeCode = ts.transpileModule(timeBody, { compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText;
+const ActivityTime = new Function('React', 'useSyncExternalStore', `${timeCode};return ActivityTime;`)(React, React.useSyncExternalStore);
 const profile = await import(profileUrl);
 
 function initializer(name, variable, bindings) {
@@ -83,7 +87,7 @@ function render(name, state, context = {}) {
     const fixtures = { loading: 'ready', all: state.activityFilter || 'all' };
     return [Array.isArray(initial) ? state.activityItems || [] : fixtures[String(initial)], () => {}];
   };
-  bindings.HomeActivity = new Function('React', 'useState', 'useEffect', 'useCommunityPortraits', 'CommunityAvatar', 'ArrowRight', 'activityTitle', `${ts.transpileModule(activityBody, { compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText};return HomeActivity;`)(React, activityState, () => {}, () => ({}), stub('Avatar'), 'i', item => item.animeKitsuId ? { kitsuId: item.animeKitsuId } : null);
+  bindings.HomeActivity = new Function('React', 'useState', 'useEffect', 'useCommunityPortraits', 'CommunityAvatar', 'ArrowRight', 'activityTitle', 'ActivityTime', `${ts.transpileModule(activityBody, { compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText};return HomeActivity;`)(React, activityState, () => {}, () => ({}), stub('Avatar'), 'i', item => item.animeKitsuId ? { kitsuId: item.animeKitsuId } : null, ActivityTime);
   const js = ts.transpileModule(node.getText(ast).replace(/^export /, ''), { compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText;
   const Page = new Function(...Object.keys(bindings), `${js}\nreturn ${name};`)(...Object.values(bindings));
   return renderToStaticMarkup(React.createElement(Page, { db: {}, userId: 'test', username: 'Viewer' }));
@@ -118,14 +122,14 @@ test('Home keeps the resume hero first and shows recent activity above the libra
   assert.match(html, /Paused<span/);
 });
 
-test('Home activity shows dated rows, a selected filter and a link to the full feed', () => {
+test('Home activity shows relative timestamps, a selected filter and a link to the full feed', () => {
   const activityItems = Array.from({ length: 4 }, (_, index) => ({
     id: String(index), username: 'Friend', context: `posted update ${index + 1}`, timestamp: { seconds: 86400 },
   }));
   const state = { myList: list, loading: false, activityItems, activityFilter: 'following' };
   const html = render('HomePage', state);
   assert.match(html, /aria-pressed="true"[^>]*>Following/);
-  assert.match(html, /datetime="1970-01-02T00:00:00.000Z"/i);
+  assert.match(html, /<time[^>]*datetime="1970-01-02T00:00:00.000Z"[^>]*>[\d,]+ days ago<\/time>/i);
   assert.match(html, /posted update 4/);
   assert.match(html, /View activity/);
   assert.doesNotMatch(html, /Show more|Show less/);

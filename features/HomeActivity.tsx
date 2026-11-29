@@ -4,6 +4,7 @@ import { doc, onSnapshot, type Firestore } from 'firebase/firestore';
 import { followedIds, subscribeCommunityActivity } from '../services/community-activity';
 import { activityTitle } from '../services/media-following';
 import { CommunityAvatar, useCommunityPortraits } from './CommunityIdentity';
+import { ActivityTime } from './ActivityTime';
 
 const activityFilters = [
   { id: 'all', label: 'All' },
@@ -11,7 +12,6 @@ const activityFilters = [
   { id: 'following', label: 'Following' },
 ] as const;
 const previewCount = 4;
-const activityDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 
 export function HomeActivity({ db, appId, userId, accentText, onOpen, onSelectTitle }: {
   db: Firestore;
@@ -87,11 +87,7 @@ export function HomeActivity({ db, appId, userId, accentText, onOpen, onSelectTi
               <p className="mt-0.5 truncate text-xs text-gray-400">{item.spoiler ? 'Contains spoilers' : item.noteContent}</p>
             )}
           </div>
-          {typeof item.timestamp?.seconds === 'number' && (
-            <time dateTime={new Date(item.timestamp.seconds * 1000).toISOString()} className="shrink-0 text-[11px] text-gray-400">
-              {activityDate.format(item.timestamp.seconds * 1000)}
-            </time>
-          )}
+          <ActivityTime timestamp={item.timestamp} className="shrink-0 whitespace-nowrap text-[11px] text-gray-400" />
         </li>;
       })}
     </ul> : <p role="status" className="py-4 text-xs text-gray-400">
