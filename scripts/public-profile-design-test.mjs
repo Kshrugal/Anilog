@@ -86,6 +86,7 @@ function renderProfile(state, props = {}) {
   const bound = { React, ...profile, ...analytics, ...identity, ...ui, appId: 'test', IdentityShowcase: () => null, ProfileBio, useProfileIdentity: () => ({ identity: state.identity || identity.defaultIdentity(), revision: 0, loading: false, error: '' }), useState: initial => { const name = names[index++]; return [Object.hasOwn(values, name) ? values[name] : typeof initial === 'function' ? initial() : initial, () => {}]; }, useMemo: callback => callback(), useEffect() {}, useContext: () => ({ theme: {} }), ThemeContext: {},
     useFranchiseCatalogue: () => ({ catalogue: {}, state: { loading: false } }),
     AnalyticsDashboard: props => React.createElement('div', { 'data-public-statistics': props.title, 'data-editable': String(props.editableGroups) }),
+    ProfileIdentityEditor: () => React.createElement('div', { 'data-profile-editor': 'open' }),
     ActivityHeatmap: () => React.createElement('div'), groupProgressActivity: items => items, LockIcon: icons.Lock, SettingsIcon: icons.Settings, LogoutIcon: icons.LogOut,
     AnimeDetailsModal: props => React.createElement('div', { 'data-log-owner': props.ownerId, 'data-log-read-only': String(props.readOnly), 'data-shared-progress': props.sharedProgress?.username }),
   };
@@ -99,6 +100,11 @@ test('account controls appear only on the signed-in owner profile', () => {
   assert.match(renderProfile(state, props), /aria-label="Sign out"/);
   assert.doesNotMatch(renderProfile({}, { onLogout() {} }), /Manage account|aria-label="Sign out"/);
   assert.doesNotMatch(renderProfile({ loadedTarget: { ...state.loadedTarget, readOnly: true } }, { ...props, readOnly: true }), /Manage account|aria-label="Sign out"/);
+});
+test('the settings shortcut opens Customize Profile for the owner only', () => {
+  const state = { loadedTarget: { targetUid: 'me', currentUserId: 'me', readOnly: false } };
+  assert.match(renderProfile(state, { targetUser: { uid: 'me', username: 'Owner' }, customize: true }), /data-profile-editor="open"/);
+  assert.doesNotMatch(renderProfile({}, { customize: true }), /data-profile-editor="open"/);
 });
 test('a member can track a title from another profile in their own log', () => {
   const state = { selectedAnimeData: entries[0], selectedOwnerId: 'friend' };

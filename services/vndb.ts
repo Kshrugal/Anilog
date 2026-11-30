@@ -11,6 +11,7 @@ export const VN_PAGE_SIZE = 24;
 const API = 'https://api.vndb.org/kana/vn';
 const IMAGE_FIELDS = 'image.url,image.thumbnail,image.sexual,image.violence,image.votecount';
 const FIELDS = `title,alttitle,${IMAGE_FIELDS},rating,length,length_minutes,released,languages,platforms`;
+const HEADER_FIELDS = 'screenshots.url,screenshots.dims,screenshots.sexual,screenshots.violence,screenshots.votecount';
 
 export function vnBrowseRequest(term: string, options: Filters, page: number, today = new Date().toISOString().slice(0, 10)) {
   const filters: Filter[] = [];
@@ -94,8 +95,14 @@ export async function browseVns(term: string, options: Filters, page: number, si
 
 export async function fetchVnDetails(id: string) {
   if (!/^v\d+$/.test(id)) throw new Error('Invalid VNDB title ID.');
-  const data = await queryVn({ filters: ['id', '=', id], fields: `${FIELDS},description`, results: 1 }, AbortSignal.timeout(15_000));
-  const vn = mapVnRecord(data.results?.[0]);
+  const data = await queryVn({ filters: ['id', '=', id], fields: `${FIELDS},description,${HEADER_FIELDS}`, results: 1 }, AbortSignal.timeout(15_000));
+  const record = data.results?.[0];
+  const vn = mapVnRecord(record);
   if (!vn || vn.id !== id) throw new Error('Visual novel not found.');
-  return vn;
+  const screenshot = Array.isArray(record.screenshots) && record.screenshots.find(image => {
+    const [width, height] = Array.isArray(image?.dims) ? image.dims : [];
+    return Number.isInteger(width) && Number.isInteger(height) && width >= 640 && height > 0 && width / height >= 1.35
+      && image.sexual === 0 && image.violence === 0 && Boolean(vnCover(image));
+  });
+  return { ...vn, attributes: { ...vn.attributes, coverImage: screenshot ? { original: vnCover(screenshot) } : undefined } };
 }

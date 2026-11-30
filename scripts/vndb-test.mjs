@@ -8,8 +8,10 @@ const identity = await readFile(new URL('../services/profile-identity.ts', impor
 const compile = code => ts.transpile(code.replace(/^import .*\n/gm, '').replace(/^export /gm, ''), { target: ts.ScriptTarget.ES2022 });
 const requests = [];
 const normalImage = { url: 'https://s.vndb.org/cv/10/1910.jpg', thumbnail: 'https://t.vndb.org/cv.t/10/1910.jpg', votecount: 7, sexual: 0, violence: 0 };
+const safeBanner = { ...normalImage, url: 'https://s.vndb.org/sf/12/1234.jpg', dims: [1280, 720] };
 const novel = { id: 'v17', title: 'A visual novel', image: normalImage, length_minutes: 1800, length: 4, rating: 88.5,
-  languages: ['en', 'ja'], platforms: ['win'], description: '[b]A story[/b] [spoiler]twist [spoiler]nested[/spoiler] another twist[/spoiler] continues.' };
+  languages: ['en', 'ja'], platforms: ['win'], description: '[b]A story[/b] [spoiler]twist [spoiler]nested[/spoiler] another twist[/spoiler] continues.',
+  screenshots: [{ ...safeBanner, url: 'https://example.invalid/wide.jpg' }, { ...safeBanner, sexual: 0.1 }, { ...safeBanner, dims: [400, 600] }, { ...safeBanner, votecount: 0 }, safeBanner] };
 let fail = false;
 const api = vm.runInNewContext(compile(identity) + compile(source) + '\n({vnBrowseRequest, VN_FILTER_DEFAULTS, vnSynopsis, vnCover, mapVnRecord, browseVns, fetchVnDetails});', {
   AbortSignal, URL,
@@ -28,7 +30,7 @@ assert.deepEqual(body.filters, ['and', ['search', '=', 'title'], ['tag', '=', ['
 assert.equal(body.sort, 'searchrank');
 assert.equal(body.reverse, false);
 assert.equal(body.page, 2);
-assert.doesNotMatch(body.fields, /description|tags/);
+assert.doesNotMatch(body.fields, /description|tags|screenshots/);
 const newest = api.vnBrowseRequest('', { ...api.VN_FILTER_DEFAULTS, sort: 'newest' }, 1, '2026-11-21');
 assert.equal(newest.reverse, true);
 assert.equal(newest.filters[0], 'released');
@@ -54,6 +56,7 @@ const detail = await api.fetchVnDetails('v17');
 assert.equal(detail.attributes.episodeCount, 0);
 assert.equal(detail.attributes.estimatedLengthMinutes, 1800);
 assert.equal(detail.attributes.averageRating, 88.5);
+assert.equal(detail.attributes.coverImage.original, safeBanner.url);
 assert.match(requests.at(-1).fields, /description/);
 assert.deepEqual(Array.from(requests.at(-1).filters), ['id', '=', 'v17']);
 await assert.rejects(api.fetchVnDetails('v17/invalid'), /Invalid VNDB title ID/);

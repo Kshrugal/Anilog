@@ -53,10 +53,7 @@ import {
   Dices as DiceIcon,
   Heart as HeartIcon,
   Download as DownloadIcon,
-  Shield as ShieldIcon,
   Lock as LockIcon,
-  EyeOff as EyeOffIcon,
-  Globe as GlobeIcon,
   User as UserIcon,
   Trash2 as TrashIcon,
   AlertTriangle as AlertTriangleIcon,
@@ -72,7 +69,7 @@ import {
 } from 'lucide-react';
 import {
   APP_NAME, KITSU_API_URL,
-  StarField, THEMES, ThemeContext, appId, auth,
+  StarField, ThemeContext, appId, auth,
   AnimeCard, AnimeCardSkeleton, AnimeCarousel, AnimeCarouselSkeleton,
   DeciderModal, JournalView, exportUserData,
   fetchMediaDetails, logActivity, normalizeTitle,
@@ -103,6 +100,7 @@ import { sharedTitleId, titleLinkPath } from '../services/title-links';
 import { findSimilarTitles, rankTitles } from '../services/title-search';
 import { ActivityMediaBadge } from './ActivityMediaBadge';
 import { LibraryGrid } from './LibraryGrid';
+import { AccountAppearance } from './AccountAppearance';
 import { resumeQueue, libraryStatusCounts, homeStatusLabel, normalizeSavedViews } from '../services/home-library';
 import { PublicProfileHeader, PublicProfileOverview, ProfileOwnerTools } from './PublicProfile';
 import { analyze, runtimeFor, exactTime } from '../services/analytics';
@@ -1152,8 +1150,9 @@ function DetailBanner({ src }: { src: string }) {
 }
 
 function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onComplete = undefined, readOnly = false, hideFollowing = false, sharedProgress = undefined, preloaded = false, onSignIn = undefined }) {
-    const { theme } = useContext(ThemeContext);
-    const reducedMotion = useReducedMotion();
+    const { theme, reduceEffects } = useContext(ThemeContext);
+    const systemReducedMotion = useReducedMotion();
+    const reducedMotion = reduceEffects || systemReducedMotion;
     const [closing, setClosing] = useState(false);
     const savingRef = useRef(false);
     const [status, setStatus] = useState("watching");
@@ -1515,7 +1514,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 <div className="media-detail-content relative flex-1 min-h-0 min-w-0 overflow-y-auto overscroll-contain custom-scrollbar">
                     <div className="space-y-6">
                         <div>
-                            <div className="media-detail-heading">
+                            <div className="media-detail-heading" data-media={mediaType}>
                                 {banner && <DetailBanner key={banner} src={banner} />}
                                 <MediaPoster src={poster} alt="" loading="eager" className="md:hidden w-16 sm:w-20 h-24 sm:h-28 shrink-0 object-cover rounded-lg border border-white/15 [@media(max-height:450px)]:hidden" />
                                 <div className="min-w-0">
@@ -2270,28 +2269,25 @@ function AniListImportPanel({ db, userId, myList, onImported, showToast }) {
   };
 
   return (
-    <div className="rounded-xl border border-white/10 bg-white/5 backdrop-blur-xl p-8 md:col-span-2">
+    <section className="account-panel">
       <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <p className="text-[10px] font-black uppercase tracking-[0.25em] text-blue-400">Move in without starting over</p>
-          <h3 className="mt-2 text-2xl font-black text-white">Import from AniList</h3>
-          <p className="mt-2 max-w-xl text-sm leading-relaxed text-gray-400">Review changes from a public AniList anime list before importing. This won’t change your AniList account.</p>
-        </div>
-        <div className="rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-xs text-gray-400">
-          Existing AniLog entries are preserved by default.
+          <h3>Import from AniList</h3>
+          <p className="mt-2 max-w-xl text-sm leading-relaxed text-gray-400">Review a public AniList anime list before importing. Existing AniLog entries are preserved by default.</p>
         </div>
       </div>
 
-      <form onSubmit={loadPreview} className="mt-6 flex flex-col gap-3 sm:flex-row">
+      <form onSubmit={loadPreview} className="account-form">
         <input
           type="text"
+          aria-label="AniList username"
           value={anilistUsername}
           disabled={loadingPreview || importing}
           onChange={event => { setAniListUsername(event.target.value); setPreview(null); setError(''); }}
           placeholder="AniList username"
-          className="min-w-0 flex-1 rounded-2xl border border-white/10 bg-black/40 px-5 py-4 text-white placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-blue-500/50"
+          className="anilog-control"
         />
-        <button type="submit" disabled={importing || loadingPreview || !anilistUsername.trim()} className="rounded-2xl bg-blue-600 px-6 py-4 text-sm font-black text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50">
+        <button type="submit" disabled={importing || loadingPreview || !anilistUsername.trim()} className="anilog-control">
           {loadingPreview ? "Checking…" : "Review Import"}
         </button>
       </form>
@@ -2333,7 +2329,7 @@ function AniListImportPanel({ db, userId, myList, onImported, showToast }) {
           </button>
         </div>
       )}
-    </div>
+    </section>
   );
 }
 
@@ -2343,6 +2339,7 @@ function LibraryResetPanel({ db, userId, username, onReset, showToast }) {
   const [confirmation, setConfirmation] = useState('');
   const [isResetting, setIsResetting] = useState(false);
   const [backupReady, setBackupReady] = useState(true);
+  const resetDialog = useDialogFocus(() => setIsOpen(false), isResetting, isOpen);
 
   const downloadBackup = (payload) => {
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -2397,23 +2394,24 @@ function LibraryResetPanel({ db, userId, username, onReset, showToast }) {
   };
 
   return (
-    <div className="rounded-xl border border-red-500/20 bg-[#181214] p-8">
-      <h3 className="text-xl font-black text-white mb-3 flex items-center gap-3">
+    <section className="account-panel border-red-500/25">
+      <h3 className="flex items-center gap-2">
         <TrashIcon className="text-red-400" size={20} />
         Reset Library
       </h3>
       <p className="text-xs text-gray-400 leading-relaxed font-medium">Remove your library and tracking activity while keeping your account, profile favorites, and follows. Useful before a clean AniList re-import.</p>
-      <button onClick={() => setIsOpen(true)} className="mt-6 w-full py-4 flex items-center justify-center gap-3 bg-red-500/10 border border-red-500/25 rounded-2xl text-sm font-black text-red-300 uppercase tracking-widest transition-colors hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-40">
+      <button type="button" onClick={() => setIsOpen(true)} className="anilog-control w-fit !text-rose-200">
         <ResetIcon size={18} /> Reset Tracking Data
       </button>
 
       {isOpen && createPortal(
-        <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/90 p-4 backdrop-blur-xl" onClick={() => !isResetting && setIsOpen(false)}>
-          <div className="w-full max-w-lg rounded-xl border border-red-500/25 bg-[#0b0b0d] p-7 shadow-2xl" onClick={event => event.stopPropagation()}>
+        <div className="anilog-scrim fixed inset-0 z-[1000] flex items-center justify-center p-4" onClick={() => !isResetting && setIsOpen(false)}>
+          <div ref={resetDialog} role="dialog" aria-modal="true" aria-labelledby="reset-library-heading" tabIndex={-1}
+            className="anilog-glass anilog-panel-enter w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl p-5 sm:p-7" onClick={event => event.stopPropagation()}>
             <div className="flex items-start gap-4">
               <div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-red-500/10 text-red-400"><AlertTriangleIcon /></div>
               <div>
-                <h4 className="text-2xl font-black text-white">Start with a clean library?</h4>
+                <h4 id="reset-library-heading" className="text-xl font-bold text-white">Reset tracking data?</h4>
                 <p className="mt-2 text-sm leading-relaxed text-gray-400">This permanently removes your library entries and activity. Your profile favorites and social connections stay intact.</p>
               </div>
             </div>
@@ -2436,12 +2434,12 @@ function LibraryResetPanel({ db, userId, username, onReset, showToast }) {
         </div>,
         document.body
       )}
-    </div>
+    </section>
   );
 }
 
 export function ProfilePage({ db, userId, username, setUsername, showToast, openUserProfile }) {
-  const { theme, setThemeId, viewMode, setViewMode, density, setDensity, showTrail, setShowTrail, showAmbient, setShowAmbient, backdrop, setBackdrop } = useContext(ThemeContext);
+  const { theme, viewMode, density, showTrail, showAmbient, backdrop, reduceEffects, solidSurfaces } = useContext(ThemeContext);
   const [newUsername, setNewUsername] = useState(username);
   const [activityData, setActivityData] = useState([]); 
   const [myList, setMyList] = useState([]);
@@ -2451,34 +2449,51 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
   const [accountDataError, setAccountDataError] = useState('');
   const [libraryVisibility, setLibraryVisibility] = useState<LibraryVisibility>('friends');
   const [privacySaving, setPrivacySaving] = useState(false);
+  const [privacyStatus, setPrivacyStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   
   const [profileSelection, setProfileSelection] = useState(null);
-  const [activeTab, setActiveTab] = useState("settings");
+  const [activeTab, setActiveTab] = useState('settings');
+  const [settingsSection, setSettingsSection] = useState('appearance');
+  const [dataRequested, setDataRequested] = useState(false);
+  const [libraryRequested, setLibraryRequested] = useState(false);
+  const [activityError, setActivityError] = useState(false);
+  const [nameSaving, setNameSaving] = useState(false);
+  const namePending = useRef(false);
+  const openTab = (tab: string) => {
+    if (tab !== 'settings' && !libraryRequested) {
+      setAccountLoading(true);
+      setLibraryRequested(true);
+    }
+    setActiveTab(tab);
+  };
 
   useEffect(() => {
       if(!db || !userId) return;
-      const unsub = onSnapshot(doc(db, `artifacts/${appId}/public/data/users/${userId}`), (doc) => {
-          setLibraryVisibility(getLibraryVisibility(doc.data()));
-      });
+      const unsub = onSnapshot(doc(db, `artifacts/${appId}/public/data/users/${userId}`), snapshot => {
+          setLibraryVisibility(getLibraryVisibility(snapshot.data()));
+          setPrivacyStatus('ready');
+      }, () => setPrivacyStatus('error'));
       return () => unsub();
   }, [db, userId]);
 
   useEffect(() => {
-    if (!db || !userId || activeTab === 'settings') return;
-    let active = true;
+    if (!db || !userId || !libraryRequested) return;
     setAccountLoading(true);
     setAccountDataError('');
-    const library = getDocs(collection(db, `artifacts/${appId}/public/data/users/${userId}/animeList`));
-    const activity = activeTab === 'overview'
-      ? getDocs(query(collection(db, `artifacts/${appId}/public/data/activity`), where('userId', '==', userId), limit(100)))
-      : Promise.resolve(null);
-    Promise.all([library, activity]).then(([entries, history]) => {
-      if (!active) return;
-      setMyList(entries.docs.map(entry => ({ ...entry.data(), id: entry.id })));
-      if (history) setActivityData(history.docs.map(entry => entry.data()));
-    }).catch(() => { if (active) setAccountDataError('Could not load your account data.'); })
-      .finally(() => { if (active) setAccountLoading(false); });
-    return () => { active = false; };
+    return onSnapshot(collection(db, `artifacts/${appId}/public/data/users/${userId}/animeList`), snapshot => {
+      setMyList(snapshot.docs.map(entry => ({ ...entry.data(), id: entry.id })));
+      setAccountLoading(false);
+    }, () => {
+      setAccountDataError('Could not load your library.');
+      setAccountLoading(false);
+    });
+  }, [db, userId, libraryRequested]);
+
+  useEffect(() => {
+    if (!db || !userId || activeTab !== 'overview') return;
+    setActivityError(false);
+    const recent = query(collection(db, `artifacts/${appId}/public/data/activity`), where('userId', '==', userId), orderBy('timestamp', 'desc'), limit(100));
+    return onSnapshot(recent, snapshot => setActivityData(snapshot.docs.map(entry => entry.data())), () => setActivityError(true));
   }, [db, userId, activeTab]);
 
   const handleExport = async () => {
@@ -2487,7 +2502,7 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
     setExporting(true);
     try {
       const { library, activity, decks, profile } = await loadAccountExport(db, appId, userId);
-      exportUserData(library, username, activity, { decks, profile, preferences: { libraryVisibility, libraryPublic: libraryVisibility === 'public', theme: theme.id, viewMode, density, backdrop, showAmbient, showTrail } });
+      exportUserData(library, username, activity, { decks, profile, preferences: { libraryVisibility, libraryPublic: libraryVisibility === 'public', theme: theme.id, viewMode, density, backdrop, showAmbient, showTrail, reduceEffects, solidSurfaces } });
       showToast('Account export prepared.');
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Could not export your data.', 'error');
@@ -2500,13 +2515,16 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
   const handleUpdate = async (e) => {
     e.preventDefault();
     const name = newUsername.trim();
-    if (name === username || name.length < 3 || name.length > 80) return;
+    if (namePending.current || name === username || name.length < 3 || name.length > 80) return;
+    namePending.current = true;
+    setNameSaving(true);
     try {
       if (await isUsernameTaken(db, appId, name, userId)) { showToast("Username taken.", 'error'); return; }
       await updateDoc(doc(db, `artifacts/${appId}/public/data/users/${userId}`), { username: name, usernameSearch: usernameSearchKey(name) });
       setUsername(name);
       showToast("Profile Updated!", 'success');
     } catch { showToast('Could not update your username. Please try again.', 'error'); }
+    finally { namePending.current = false; setNameSaving(false); }
   };
 
   const { catalogue, state: runtimeState } = useFranchiseCatalogue(activeTab === 'overview' ? myList : []);
@@ -2536,39 +2554,26 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
   };
 
   return (
-    <div className="max-w-6xl mx-auto space-y-8 pt-6">
-      {/* Profile Header & Tabs */}
-      <div className="flex flex-col sm:flex-row justify-between items-end pb-4 border-b border-white/10 gap-4">
-           <div>
-               <div className="flex items-center gap-3">
-                   <h2 className="text-4xl font-black text-white tracking-tighter">{username}</h2>
-                   <button 
-                       onClick={() => openUserProfile({uid: userId, username})}
-                       className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold text-white transition-colors flex items-center gap-1"
-                   >
-                       <UserIcon size={14} /> Back to profile
-                   </button>
-               </div>
-               <p className="text-gray-400 text-xs mt-2">Account settings · Library: {libraryVisibilityLabels[libraryVisibility]}</p>
-           </div>
-           <div className="flex flex-wrap gap-1 bg-white/5 p-1 rounded-lg">
-               {([['settings', 'Settings'], ['overview', 'Library overview'], ['statistics', 'Statistics'], ['journal', 'Private journal']] as const).map(([tab, label]) => (
-                   <button
-                    key={tab}
-                    onClick={() => setActiveTab(tab)}
-                    aria-pressed={activeTab === tab}
-                    className={`min-h-10 rounded-lg px-3 text-xs font-bold transition-colors ${activeTab === tab ? 'bg-white text-black' : 'text-gray-300 hover:text-white'}`}
-                   >
-                       {label}
-                   </button>
-               ))}
-           </div>
-      </div>
+    <div className="account-settings mx-auto max-w-6xl">
+      <header className="account-header">
+        <div className="min-w-0">
+          <h1>Account settings</h1>
+          <p>{username}{privacyStatus === 'ready' && ` · ${{ public: 'Visible to everyone', friends: 'Library shared with mutual follows', private: 'Private library' }[libraryVisibility]}`}</p>
+        </div>
+        <div className="account-header-actions">
+          <button type="button" className="anilog-control" onClick={() => openUserProfile({ uid: userId, username })}><UserIcon size={16} aria-hidden="true" />View profile</button>
+          <button type="button" className="anilog-control" onClick={() => openUserProfile({ uid: userId, username }, true)}>Customize profile</button>
+        </div>
+      </header>
+      <nav aria-label="Account views" className="anilog-segments">
+        {([['settings', 'Settings'], ['overview', 'Library overview'], ['statistics', 'Statistics'], ['journal', 'Private journal']] as const).map(([tab, label]) =>
+          <button key={tab} type="button" onClick={() => openTab(tab)} aria-pressed={activeTab === tab}>{label}</button>)}
+      </nav>
       {activeTab !== 'settings' && accountDataError && <p role="alert" className="text-sm text-rose-300">{accountDataError}</p>}
       {activeTab !== 'settings' && accountLoading && <p role="status" className="text-sm text-gray-400">Loading account data…</p>}
       {activeTab === 'statistics' && !accountLoading && !accountDataError && <AnalyticsDashboard key={userId} entries={myList} userId={userId} onSelect={setProfileSelection} />}
       {profileSelection && <AnimeDetailsModal key={profileSelection.kitsuId || profileSelection.id} anime={profileSelection} onClose={() => setProfileSelection(null)} db={db} userId={userId} ownerId={userId} username={username} />}
-      {activeTab === 'overview' && !accountLoading && !accountDataError && <section className="border-b border-white/10 pb-6"><div className="flex items-center justify-between gap-4 mb-4"><h3 className="text-lg font-semibold">Library activity</h3><button onClick={() => setActiveTab('statistics')} className="text-sm text-cyan-200 hover:text-white">View statistics</button></div><div className="grid grid-cols-2 sm:grid-cols-5 gap-3">{Object.entries(analyze(myList, {}, false, { catalogue }).statuses).map(([status, count]) => <div key={status} className="border-l-2 border-cyan-300/40 pl-3"><p className="text-2xl font-semibold">{count}</p><p className="text-xs text-gray-400 capitalize">{status === 'watching' ? 'Watching / reading' : status}</p></div>)}</div><div className="mt-5 flex flex-wrap gap-3">{myList.filter(entry => entry.status === 'watching').map(entry => <button key={entry.kitsuId || entry.id} onClick={() => setProfileSelection(entry)} className="flex items-center gap-3 text-left min-w-0 max-w-full"><img src={entry.imageUrl} alt="" className="w-10 h-14 object-cover rounded" /><span className="text-sm break-words">{entry.title}</span></button>)}</div></section>}
+      {activeTab === 'overview' && !accountLoading && !accountDataError && <section className="border-b border-white/10 pb-6"><div className="flex items-center justify-between gap-4 mb-4"><h3 className="text-lg font-semibold">Library activity</h3><button onClick={() => openTab('statistics')} className="text-sm text-cyan-200 hover:text-white">View statistics</button></div><div className="grid grid-cols-2 sm:grid-cols-5 gap-3">{Object.entries(analyze(myList, {}, false, { catalogue }).statuses).map(([status, count]) => <div key={status} className="border-l-2 border-cyan-300/40 pl-3"><p className="text-2xl font-semibold">{count}</p><p className="text-xs text-gray-400 capitalize">{status === 'watching' ? 'Watching / reading' : status}</p></div>)}</div><div className="mt-5 flex flex-wrap gap-3">{myList.filter(entry => entry.status === 'watching').map(entry => <button key={entry.kitsuId || entry.id} onClick={() => setProfileSelection(entry)} className="flex items-center gap-3 text-left min-w-0 max-w-full"><img src={entry.imageUrl} alt="" className="w-10 h-14 object-cover rounded" /><span className="text-sm break-words">{entry.title}</span></button>)}</div></section>}
       
       {activeTab === 'overview' && !accountLoading && !accountDataError && (
           <div className="anilog-stats space-y-4">
@@ -2586,7 +2591,7 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
             </section>
             <section className="stats-panel">
                 <div className="stats-panel-heading mb-3"><h3 className="font-semibold">Activity heatmap</h3><span>Last 60 days</span></div>
-                <ActivityHeatmap data={activityData} />
+                {activityError ? <p role="status" className="text-sm text-gray-400">Recent activity could not be loaded.</p> : <ActivityHeatmap data={activityData} />}
             </section>
           </div>
       )}
@@ -2595,154 +2600,61 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
            <JournalView list={myList} />
       )}
 
-      {activeTab === 'settings' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <AniListImportPanel
-              db={db}
-              userId={userId}
-              myList={myList}
-              onImported={(entries) => setMyList(current => {
-                const importedIds = new Set(entries.map(entry => String(entry.kitsuId)));
-                return [...current.filter(item => !importedIds.has(String(item.kitsuId || item.id))), ...entries];
-              })}
-              showToast={showToast}
-            />
-            <div className="p-6 bg-white/5 backdrop-blur-xl border border-white/10 rounded-3xl shadow-2xl space-y-6">
-                <div>
-                    <h3 className="text-xl font-black text-white mb-4">Themes</h3>
-                    <div className="grid grid-cols-2 gap-3">
-                        {Object.values(THEMES).map(t => (
-                            <button 
-                                key={t.id} 
-                                onClick={() => setThemeId(t.id)}
-                                className={`relative p-3 rounded-xl border transition-all overflow-hidden group text-left ${theme.id === t.id ? 'border-white ring-1 ring-white/50' : 'border-white/10 hover:border-white/30'}`}
-                            >
-                                <div className={`absolute inset-0 bg-gradient-to-br ${t.gradient} opacity-20 group-hover:opacity-30 transition-opacity`}></div>
-                                <div className="relative flex items-center justify-between mb-2">
-                                    <span className="font-bold text-xs text-white uppercase tracking-wider">{t.name}</span>
-                                    {theme.id === t.id && <div className="w-1.5 h-1.5 rounded-full bg-white shadow-[0_0_8px_white]"></div>}
-                                </div>
-                                <div className={`h-1 w-full rounded-full ${t.progressbar}`}></div>
-                            </button>
-                        ))}
-                    </div>
-                </div>
-                <div className="border-t border-white/5 pt-5">
-                    <h3 className="mb-4 text-sm font-black text-white">Display Preferences</h3>
-                    <div className="space-y-3">
-                        <label className="block"><span className="mb-2 block text-[10px] font-bold uppercase tracking-wider text-gray-500">Content density</span><span className="grid grid-cols-2 gap-2 rounded-lg bg-black/25 p-1">{['comfortable', 'compact'].map(option => <button type="button" key={option} onClick={() => setDensity(option)} className={`rounded-md px-3 py-2 text-xs font-bold capitalize transition-colors ${density === option ? 'bg-white text-black' : 'text-gray-500 hover:text-white'}`}>{option}</button>)}</span></label>
-                        <label className="block"><span className="mb-2 block text-[10px] font-bold uppercase tracking-wider text-gray-500">Default library view</span><span className="grid grid-cols-3 gap-2 rounded-lg bg-black/25 p-1">{['grid', 'list', 'journal'].map(option => <button type="button" key={option} onClick={() => setViewMode(option)} className={`rounded-md px-3 py-2 text-xs font-bold capitalize transition-colors ${viewMode === option ? 'bg-white text-black' : 'text-gray-500 hover:text-white'}`}>{option}</button>)}</span></label>
-                        <div role="group" aria-label="Backdrop">
-                            <span className="mb-2 block text-xs font-semibold text-gray-400">Backdrop</span>
-                            <div className="grid grid-cols-2 gap-2 rounded-lg bg-black/25 p-1">{[['tinted', 'Theme tint'], ['graphite', 'Graphite']].map(([id, label]) => <button key={id} type="button" aria-pressed={backdrop === id} onClick={() => setBackdrop(id)} className={`rounded-md px-3 py-2 text-xs font-semibold ${backdrop === id ? 'bg-white text-black' : 'text-gray-400 hover:text-white'}`}>{label}</button>)}</div>
-                        </div>
-                        <div className="divide-y divide-white/10 border-y border-white/10">
-                            {([['Ambient stars', showAmbient, setShowAmbient], ['Pointer glow', showTrail, setShowTrail]] as const).map(([label, checked, update]) => <label key={label} className="flex items-center justify-between gap-4 py-3 text-sm text-gray-200"><span>{label}</span><input type="checkbox" role="switch" className="anilog-switch" checked={checked} onChange={event => update(event.target.checked)} /></label>)}
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div className="space-y-8">
-                <div className="p-8 bg-white/5 backdrop-blur-xl border border-white/10 rounded-[2rem] shadow-2xl">
-                    <h3 className="text-xl font-black text-white mb-6 flex items-center gap-3">
-                        <UserIcon className="text-blue-400" size={20} />
-                        Identity
-                    </h3>
-                    <form onSubmit={handleUpdate} className="space-y-6">
-                        <div className="space-y-2">
-                            <label className="text-[10px] font-black text-gray-500 uppercase tracking-[0.2em]">Display Name</label>
-                            <input 
-                                type="text" 
-                                value={newUsername} 
-                                onChange={e => setNewUsername(e.target.value)}
-                                className="w-full bg-black/40 border border-white/10 rounded-2xl px-5 py-4 text-white focus:outline-none focus:ring-2 focus:ring-blue-500/50 transition-all font-medium"
-                                placeholder="Enter new username..."
-                            />
-                        </div>
-                        <motion.button 
-                            whileHover={{ scale: 1.02 }}
-                            whileTap={{ scale: 0.98 }}
-                            type="submit" 
-                            disabled={newUsername === username}
-                            className={`w-full py-4 rounded-2xl font-black uppercase tracking-widest text-white shadow-xl transition-all disabled:opacity-50 ${theme.button}`}
-                        >
-                            Update Profile
-                        </motion.button>
-                    </form>
-                </div>
-
-                <div className="p-8 bg-white/5 backdrop-blur-xl border border-white/10 rounded-[2rem] shadow-2xl">
-                    <h3 className="text-xl font-black text-white mb-6 flex items-center gap-3">
-                        <ShieldIcon className="text-emerald-400" size={20} />
-                        Security & Privacy
-                    </h3>
-                    <div className="space-y-4 relative z-10">
-                        <div className="grid gap-3 rounded-lg border border-white/10 bg-white/5 p-5 sm:grid-cols-[1fr_auto] sm:items-center">
-                            <div><label htmlFor="library-visibility" className="text-sm font-bold text-white">Library visibility</label><p id="library-visibility-help" className="mt-1 text-xs text-gray-400">Who can see your tracked titles and stats. Personal notes and journal entries stay private.</p></div>
-                            <select id="library-visibility" aria-describedby="library-visibility-help" value={libraryVisibility} disabled={privacySaving} onChange={event => void handleLibraryVisibility(event.target.value as LibraryVisibility)} className="anilog-control">
-                                {Object.entries(libraryVisibilityLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                            </select>
-                        </div>
-                        <div className="p-5 bg-black/40 rounded-2xl border border-white/5 hover:border-emerald-500/30 transition-colors">
-                            <p className="text-sm font-bold text-white mb-1 flex items-center gap-2">
-                                <LockIcon size={14} className="text-emerald-500" />
-                                Encrypted Session
-                            </p>
-                            <p className="text-xs text-gray-400 leading-relaxed font-medium">Your session is protected by Firebase Authentication. We never store or see your password.</p>
-                        </div>
-                        <div className="p-5 bg-black/40 rounded-2xl border border-white/5 hover:border-emerald-500/30 transition-colors">
-                            <p className="text-sm font-bold text-white mb-1 flex items-center gap-2">
-                                <EyeOffIcon size={14} className="text-emerald-500" />
-                                Privacy First
-                            </p>
-                            <p className="text-xs text-gray-400 leading-relaxed font-medium">Only your public username and anime list are visible to others. Your email remains strictly private.</p>
-                        </div>
-                        <div className="p-5 bg-black/40 rounded-2xl border border-white/5 hover:border-emerald-500/30 transition-colors">
-                            <p className="text-sm font-bold text-white mb-1 flex items-center gap-2">
-                                <GlobeIcon size={14} className="text-emerald-500" />
-                                Safe Sharing
-                            </p>
-                            <p className="text-xs text-gray-400 leading-relaxed font-medium">Shared profile URLs do not contain any sensitive API keys or personal identifiers.</p>
-                        </div>
-                    </div>
-                </div>
-
-                <div className="p-8 bg-white/5 backdrop-blur-xl border border-white/10 rounded-[2rem] shadow-2xl">
-                    <h3 className="text-xl font-black text-white mb-6 flex items-center gap-3">
-                        <DownloadIcon className="text-orange-400" size={20} />
-                        Data Portability
-                    </h3>
-                    <p className="text-xs text-gray-400 mb-6 leading-relaxed font-medium">
-                        Download your anime and VN library, including private notes, plus your activity, decks, profile customization, and current display preferences. Keep the file private.
-                    </p>
-                    <motion.button 
-                        whileHover={{ scale: 1.02, backgroundColor: 'rgba(255,255,255,0.1)' }}
-                        whileTap={{ scale: 0.98 }}
-                        onClick={handleExport}
-                        disabled={exporting}
-                        aria-busy={exporting}
-                        className="w-full py-4 flex items-center justify-center gap-3 bg-white/5 border border-white/10 rounded-2xl text-sm font-black text-white uppercase tracking-widest transition-all"
-                    >
-                        <DownloadIcon size={18} />
-                        {exporting ? 'Preparing export…' : 'Export my data'}
-                    </motion.button>
-                </div>
-
-                <LibraryResetPanel
-                    db={db}
-                    userId={userId}
-                    username={username}
-                    onReset={() => {
-                        setMyList([]);
-                        setActivityData([]);
-                    }}
-                    showToast={showToast}
-                />
-            </div>
+      <div className="space-y-4" hidden={activeTab !== 'settings'}>
+        <div className="anilog-segments" role="group" aria-label="Settings sections">
+          {[['appearance', 'Appearance'], ['privacy', 'Profile & privacy'], ['data', 'Import & export']].map(([id, label]) =>
+            <button key={id} type="button" aria-pressed={settingsSection === id} onClick={() => {
+              if (id === 'data') setDataRequested(true);
+              setSettingsSection(id);
+            }}>{label}</button>)}
         </div>
-      )}
-      
+        <div key={settingsSection} className="anilog-panel-enter">
+          {settingsSection === 'appearance' && <AccountAppearance />}
+          {settingsSection === 'privacy' && <div className="account-settings-grid">
+            <section className="account-panel">
+              <h3>Display name</h3>
+              <form onSubmit={handleUpdate} className="account-form">
+                <label htmlFor="display-name" className="sr-only">Display name</label>
+                <input id="display-name" type="text" required minLength={3} maxLength={80} className="anilog-control"
+                  value={newUsername} onChange={event => setNewUsername(event.target.value)} autoComplete="nickname" disabled={nameSaving} />
+                <button type="submit" className="anilog-control" disabled={nameSaving || newUsername.trim() === username || newUsername.trim().length < 3}>{nameSaving ? 'Saving…' : 'Save name'}</button>
+              </form>
+            </section>
+            <section className="account-panel">
+              <h3>Library privacy</h3>
+              <div className="account-preference">
+                <label htmlFor="library-visibility">Library visibility</label>
+                <select id="library-visibility" aria-describedby="library-visibility-help" value={privacyStatus === 'ready' ? libraryVisibility : ''} disabled={privacySaving || privacyStatus !== 'ready'}
+                  onChange={event => void handleLibraryVisibility(event.target.value as LibraryVisibility)} className="anilog-control">
+                  {privacyStatus !== 'ready' && <option value="">{privacyStatus === 'error' ? 'Unavailable' : 'Loading…'}</option>}
+                  {Object.entries(libraryVisibilityLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              </div>
+              <p id="library-visibility-help" className="text-sm text-gray-400">Controls who can see your library and stats. Notes and the private journal are visible only to you.</p>
+              <p className="text-sm text-gray-400">Your public profile showcases and follower activity have separate visibility from your library.</p>
+            </section>
+          </div>}
+        </div>
+        {dataRequested && <div hidden={settingsSection !== 'data'}>
+          <div className="account-settings-grid">
+            <AniListImportPanel db={db} userId={userId} myList={myList} onImported={entries => setMyList(current => {
+              const importedIds = new Set(entries.map(entry => String(entry.kitsuId)));
+              return [...current.filter(item => !importedIds.has(String(item.kitsuId || item.id))), ...entries];
+            })} showToast={showToast} />
+            <section className="account-panel">
+              <h3>Export your data</h3>
+              <p className="text-sm text-gray-400">Download your anime, manga, visual novels, private notes, activity, decks, profile, and display preferences.</p>
+              <button type="button" className="anilog-control w-fit" onClick={handleExport} disabled={exporting} aria-busy={exporting}>
+                <DownloadIcon size={17} aria-hidden="true" />{exporting ? 'Preparing export…' : 'Export my data'}
+              </button>
+            </section>
+            <LibraryResetPanel db={db} userId={userId} username={username} onReset={() => {
+              setMyList([]);
+              setActivityData([]);
+            }} showToast={showToast} />
+          </div>
+        </div>}
+      </div>
     </div>
   );
 }
@@ -2787,11 +2699,11 @@ function ActivityHeatmap({ data }) {
     )
 }
 
-export function UserProfilePage({ db, currentUserId, currentUsername, targetUser, showToast, setPage, onLogout = undefined, readOnly = false }) {
+export function UserProfilePage({ db, currentUserId, currentUsername, targetUser, showToast, setPage, onLogout = undefined, readOnly = false, customize = false }) {
     const targetUid = targetUser?.uid;
     const targetUsername = targetUser?.username;
     const [visitorPreview, setVisitorPreview] = useState(false);
-    const [editingIdentity, setEditingIdentity] = useState(false);
+    const [editingIdentity, setEditingIdentity] = useState(customize && !readOnly && targetUid === currentUserId);
     const identityState = useProfileIdentity(db, appId, targetUid);
     const identity = identityState.identity;
     const visitor = readOnly || visitorPreview || targetUid !== currentUserId;
@@ -2979,7 +2891,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
   <div className="profile-identity min-w-0 max-w-6xl mx-auto space-y-7 pb-8" style={{ '--profile-accent': ACCENTS[identity.accent] } as React.CSSProperties}>
     {identityState.error && <p role="alert" className="text-amber-300">{identityState.error}</p>}
     {targetUid === currentUserId && !readOnly && <ProfileOwnerTools preview={visitorPreview} busy={loading || identityState.loading || !!identityState.error} onPreview={() => setVisitorPreview(value => !value)} onCustomize={() => setEditingIdentity(true)} onAccount={() => setPage('profile')} onLogout={onLogout} />}
-    {editingIdentity && !visitor && <ProfileIdentityEditor db={db} appId={appId} uid={currentUserId} name={targetUsername} initial={identity} revision={identityState.revision} entries={list} libraryPublic={targetLibraryPublic} onClose={() => setEditingIdentity(false)} onSaved={result => { setEditingIdentity(false); showToast(result.cleanupPending ? 'Profile saved. Image cleanup will retry next time.' : 'Profile saved.'); }} />}
+    {editingIdentity && !visitor && !loading && !identityState.loading && !identityState.error && <ProfileIdentityEditor db={db} appId={appId} uid={currentUserId} name={targetUsername} initial={identity} revision={identityState.revision} entries={list} libraryPublic={targetLibraryPublic} onClose={() => setEditingIdentity(false)} onSaved={result => { setEditingIdentity(false); showToast(result.cleanupPending ? 'Profile saved. Image cleanup will retry next time.' : 'Profile saved.'); }} />}
     <PublicProfileHeader identity={identity} name={targetUsername} entries={list} stats={stats} privateLibrary={libraryPrivate} loading={loading} tab={tab} onTab={setTab} onBack={() => setPage('social')} onRefresh={() => setRefresh(value => value + 1)} canFollow={targetUid !== currentUserId && currentUserId && !readOnly} following={isFriend} followBusy={friendBusy} onFollow={handleFriendAction} canCompare={targetUid !== currentUserId && currentUserId && !readOnly} />
     {loadError && <p role="alert" className="text-rose-300">{loadError}</p>}
     {libraryPrivate && <div className="border-y border-white/10 py-12 text-center"><LockIcon className="mx-auto h-6 w-6 text-gray-600" /><p className="mt-3 font-semibold text-white">This library isn’t shared with you</p></div>}

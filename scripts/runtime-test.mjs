@@ -86,5 +86,5 @@ test('library visibility keeps its old value when saving fails and blocks repeat
   assert.deepEqual(writes[0][1], { libraryVisibility: 'friends', libraryPublic: false });
   assert.equal(writes.length, 1); assert.equal(changes.some(c => c[0] === 'visibility'), false); assert.deepEqual(changes.at(-1), ['busy', false]);
   await handler({ ...bindings, privacySaving: true })('private'); assert.equal(writes.length, 1);
-  assert.match(pagesSource, /<select id="library-visibility"[^>]+disabled=\{privacySaving\}/);
+  assert.match(pagesSource, /<select id="library-visibility"[^>]+disabled=\{privacySaving \|\| privacyStatus !== 'ready'\}/);
 });

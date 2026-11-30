@@ -2,14 +2,14 @@ import { useEffect, useRef } from 'react';
 
 const focusable = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary, [tabindex="0"]';
 
-export function useDialogFocus<T extends HTMLElement = HTMLDivElement>(onClose: () => void, blocked = false) {
+export function useDialogFocus<T extends HTMLElement = HTMLDivElement>(onClose: () => void, blocked = false, enabled = true) {
   const dialog = useRef<T>(null);
   const dismiss = useRef({ onClose, blocked });
   useEffect(() => { dismiss.current = { onClose, blocked }; }, [onClose, blocked]);
 
   useEffect(() => {
     const element = dialog.current;
-    if (!element) return;
+    if (!enabled || !element) return;
     const previousFocus = document.activeElement;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -35,6 +35,6 @@ export function useDialogFocus<T extends HTMLElement = HTMLDivElement>(onClose: 
       document.body.style.overflow = previousOverflow;
       if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus({ preventScroll: true });
     };
-  }, []);
+  }, [enabled]);
   return dialog;
 }

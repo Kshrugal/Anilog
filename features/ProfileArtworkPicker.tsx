@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Search, Check, BookOpen, Tv, Users, Library, Globe, Loader2 } from 'lucide-react';
 import { getAnimeCast, libraryArtwork, searchProfileArtwork, type Artwork } from '../services/profile-artwork';
 
@@ -57,11 +57,16 @@ export function ProfileArtworkPicker({ entries, kind: fixedKind, onSelect, selec
       if (!controller.signal.aborted) setLoading(false);
     }
   }
-  const seen = new Set<string>();
-  const local = entries.map(libraryArtwork).filter((item): item is Artwork => {
-    if (!item || item.kind !== kind || !item.title.toLowerCase().includes(query.toLowerCase()) || seen.has(item.id)) return false;
-    seen.add(item.id); return true;
-  });
+  const localArtwork = useMemo(() => {
+    if (view !== 'library') return [];
+    const seen = new Map<string, Artwork>();
+    for (const entry of entries) {
+      const item = libraryArtwork(entry);
+      if (item?.kind === kind && !seen.has(item.id)) seen.set(item.id, item);
+    }
+    return [...seen.values()];
+  }, [entries, kind, view]);
+  const local = localArtwork.filter(item => item.title.toLowerCase().includes(query.trim().toLowerCase()));
   const items = cast?.items ?? (view === 'library' ? local : results);
   const choosingAnime = byAnime && !cast;
   const placeholder = byAnime ? 'Find an anime title...' : kind === 'characters' ? 'Find a character...' : view === 'library' ? 'Filter your library...' : 'Find a title...';

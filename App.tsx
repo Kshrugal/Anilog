@@ -55,6 +55,7 @@ import { setLogLevel } from "firebase/firestore";
 import { 
     motion, 
     AnimatePresence, 
+    MotionConfig,
     useSpring, 
     useTransform, 
     useMotionValue,
@@ -306,6 +307,10 @@ export const ThemeContext = createContext({
   setShowAmbient: (_value: boolean) => {},
   backdrop: 'tinted',
   setBackdrop: (_value: string) => {},
+  reduceEffects: false,
+  setReduceEffects: (_value: boolean) => {},
+  solidSurfaces: false,
+  setSolidSurfaces: (_value: boolean) => {},
   setShowTrail: (show) => {},
   setPage: (page) => {},
   sidebarCollapsed: false,
@@ -629,7 +634,7 @@ export function AnimeCarouselSkeleton({ title }) {
 }
 
 export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, incrementPending = false, viewMode = 'grid', catalogueMeta = undefined }) {
-    const { theme } = useContext(ThemeContext);
+    const { theme, reduceEffects } = useContext(ThemeContext);
     
     const mouseX = useMotionValue(0);
     const mouseY = useMotionValue(0);
@@ -644,7 +649,7 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
     )`;
     const tiltFrame = useRef(null);
     const handleMouseMove = (e) => {
-        if (viewMode === 'list' || !window.matchMedia('(hover: hover) and (pointer: fine)').matches || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        if (viewMode === 'list' || reduceEffects || !window.matchMedia('(hover: hover) and (pointer: fine)').matches || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
         const element = e.currentTarget;
         const { clientX, clientY } = e;
         if (tiltFrame.current !== null) cancelAnimationFrame(tiltFrame.current);
@@ -669,7 +674,7 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
             if (tiltFrame.current !== null) cancelAnimationFrame(tiltFrame.current);
             tiltFrame.current = null;
         };
-    }, [viewMode, mouseX, mouseY]);
+    }, [viewMode, reduceEffects, mouseX, mouseY]);
 
     const title = anime.title || anime.canonicalTitle || anime.attributes?.canonicalTitle || "Unknown Anime";
     const image = anime.imageUrl || 
@@ -1278,10 +1283,10 @@ export default function App() {
     navigate(PAGE_PATHS[nextPage] || '/');
   }, [navigate]);
 
-  const openUserProfile = useCallback((targetUser) => {
+  const openUserProfile = useCallback((targetUser, customize = false) => {
     if (!targetUser?.uid) return;
     setViewTargetUser(targetUser);
-    navigate(`/users/${encodeURIComponent(targetUser.uid)}`);
+    navigate(`/users/${encodeURIComponent(targetUser.uid)}`, { state: customize ? { customize: true } : null });
   }, [navigate]);
 
   const enterGuestMode = useCallback(() => {
@@ -1299,7 +1304,10 @@ export default function App() {
   }, [navigate, sharedTitle]);
   
   // Persistent State
-  const [themeId, setThemeId] = useState(() => localStorage.getItem('anilog_theme') || 'neon');
+  const [themeId, setThemeId] = useState(() => {
+    const saved = localStorage.getItem('anilog_theme');
+    return Object.hasOwn(THEMES, saved) ? saved : 'neon';
+  });
   const [viewMode, setViewMode] = useState(() => localStorage.getItem('anilog_view') || 'grid');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem('anilog_sidebar_collapsed') === 'true');
   const [density, setDensity] = useState(() => localStorage.getItem('anilog_density') || 'comfortable');
@@ -1307,7 +1315,20 @@ export default function App() {
   const [showTrail, setShowTrail] = useState(() => localStorage.getItem('anilog_trail') !== 'false');
   const [showAmbient, setShowAmbient] = useState(() => localStorage.getItem('anilog_ambient') !== 'false');
   const [backdrop, setBackdrop] = useState(() => localStorage.getItem('anilog_backdrop') === 'graphite' ? 'graphite' : 'tinted');
-  const reducedMotion = useReducedMotion();
+  const [reduceEffects, setReduceEffects] = useState(() => localStorage.getItem('anilog_reduce_motion') === 'true');
+  const [solidSurfaces, setSolidSurfaces] = useState(() => localStorage.getItem('anilog_solid_surfaces') === 'true');
+  const systemReducedMotion = useReducedMotion();
+  const reducedMotion = reduceEffects || systemReducedMotion;
+  useEffect(() => {
+    document.documentElement.toggleAttribute('data-anilog-reduce-motion', reduceEffects);
+    localStorage.setItem('anilog_reduce_motion', String(reduceEffects));
+    return () => document.documentElement.removeAttribute('data-anilog-reduce-motion');
+  }, [reduceEffects]);
+  useEffect(() => {
+    document.documentElement.toggleAttribute('data-anilog-solid', solidSurfaces);
+    localStorage.setItem('anilog_solid_surfaces', String(solidSurfaces));
+    return () => document.documentElement.removeAttribute('data-anilog-solid');
+  }, [solidSurfaces]);
   useEffect(() => { localStorage.setItem('anilog_ambient', String(showAmbient)); }, [showAmbient]);
   useEffect(() => { localStorage.setItem('anilog_backdrop', backdrop); }, [backdrop]);
   const appearanceError = usePrivateAppearance(db, appId, guestMode ? null : userId,
@@ -1570,7 +1591,7 @@ export default function App() {
         ? cataloguePage
         : <ProfilePage key={userId} db={db} userId={userId} username={username} setUsername={setUsername} showToast={showToast} openUserProfile={openUserProfile} />;
       case "user_profile": return viewTargetUser && viewTargetUser.uid === targetProfileUid
-        ? <UserProfilePage key={targetProfileUid} db={db} currentUserId={userId} currentUsername={username} targetUser={viewTargetUser} showToast={showToast} setPage={setPage} onLogout={handleLogout} readOnly={guestMode} />
+        ? <UserProfilePage key={targetProfileUid} db={db} currentUserId={userId} currentUsername={username} targetUser={viewTargetUser} showToast={showToast} setPage={setPage} onLogout={handleLogout} readOnly={guestMode} customize={location.state?.customize === true} />
         : <div className="py-24 text-center text-gray-500">Loading profile…</div>;
       default: return <HomePage db={db} userId={userId} username={username} showToast={showToast} />;
     }
@@ -1578,7 +1599,8 @@ export default function App() {
 
   return (
     <ErrorBoundary>
-      <ThemeContext.Provider value={{ theme, setThemeId, viewMode, setViewMode, showTrail, setShowTrail, setPage, sidebarCollapsed, setSidebarCollapsed, density, setDensity, showQuickTip, setShowQuickTip, showAmbient, setShowAmbient, backdrop, setBackdrop }}>
+      <MotionConfig reducedMotion={reducedMotion ? 'always' : 'never'}>
+      <ThemeContext.Provider value={{ theme, setThemeId, viewMode, setViewMode, showTrail, setShowTrail, setPage, sidebarCollapsed, setSidebarCollapsed, density, setDensity, showQuickTip, setShowQuickTip, showAmbient, setShowAmbient, backdrop, setBackdrop, reduceEffects, setReduceEffects, solidSurfaces, setSolidSurfaces }}>
       <div className="min-h-screen bg-[#050505] text-gray-100 font-sans flex flex-col relative overflow-hidden selection:bg-white/20" style={{ '--scene-accent': theme.scrollbarThumb } as React.CSSProperties}>
         <ToastContainer toasts={toasts.filter(toast => !toast.action || (!guestMode && toast.action.userId === userId))} removeToast={removeToast} />
         <CommandPalette isOpen={isCmdOpen} onClose={() => setIsCmdOpen(false)} setPage={setPage} setThemeId={setThemeId} userId={guestMode ? null : userId} />
@@ -1659,6 +1681,7 @@ export default function App() {
         </div>
       </div>
     </ThemeContext.Provider>
+    </MotionConfig>
     </ErrorBoundary>
   );
 }
