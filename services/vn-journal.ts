@@ -6,7 +6,7 @@ export const VN_MILESTONES = { reading: 'In progress', main: 'Main story finishe
 export const VN_ROUTE_STATES = { planned: 'Not started', reading: 'Reading', finished: 'Finished' } as const;
 
 export type VnRoute = { id: string; name: string; state: keyof typeof VN_ROUTE_STATES };
-export type VnSession = { id: string; date: string; minutes: number; routeId: string };
+export type VnSession = { id: string; date: string; minutes: number; routeId: string; progress?: number };
 export type VnEnding = { id: string; name: string; unlocked: boolean };
 export type VnRun = { id: string; name: string; platform: string; milestone: keyof typeof VN_MILESTONES; bookmark: string; routes: VnRoute[]; endings: VnEnding[]; sessions: VnSession[] };
 export type VnJournal = { version: 1; revision: number; baselineMinutes: number; baselineEndings: number; activeId: string; runs: VnRun[] };
@@ -22,6 +22,7 @@ export function vnDateValid(value: unknown): value is string {
 }
 
 export const newVnRun = (id: string, name: string): VnRun => ({ id, name, platform: '', milestone: 'reading', bookmark: '', routes: [], endings: [], sessions: [] });
+export const validVnProgress = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 100;
 const unique = <T extends { id: string }>(items: T[]) => [...new Map(items.map(item => [item.id, item])).values()];
 
 export function readVnJournal(entry?: Record<string, any> | null): VnJournal {
@@ -33,6 +34,7 @@ export function readVnJournal(entry?: Record<string, any> | null): VnJournal {
       })));
       const sessions = unique<VnSession>(list(run.sessions).filter(row => validId(row?.id) && vnDateValid(row.date) && bounded(row.minutes, 1440) > 0).slice(0, VN_SESSION_LIMIT).map(row => ({
         id: row.id, date: row.date, minutes: bounded(row.minutes, 1440), routeId: routes.some(route => route.id === row.routeId) ? row.routeId : '',
+        ...(validVnProgress(row.progress) ? { progress: row.progress } : {}),
       })));
       const endings = unique<VnEnding>(list(run.endings).filter(ending => validId(ending?.id) && clean(ending.name, 80)).slice(0, VN_ENDING_LIMIT).map(ending => ({
         id: ending.id, name: clean(ending.name, 80), unlocked: ending.unlocked === true,

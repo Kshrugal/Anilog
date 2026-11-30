@@ -3,6 +3,21 @@ import { FOLLOWER_ACTIVITY_AUDIENCE, recentActivityId } from './community-activi
 import { profileIsVn } from './profile';
 import { nextProgress } from './tracking';
 
+export function progressActivityData(userId: string, username: string, title: string, mediaId: string, imageUrl: string, isVn: boolean, progress: number) {
+  return {
+    userId,
+    username: username || 'AniLog member',
+    type: 'progress',
+    animeTitle: title || 'Title',
+    animeKitsuId: String(mediaId),
+    animeImageUrl: typeof imageUrl === 'string' ? imageUrl : '',
+    context: isVn ? `read ${progress}% of` : `watched episode ${progress} of`,
+    sharedBy: userId,
+    audience: FOLLOWER_ACTIVITY_AUDIENCE,
+    timestamp: serverTimestamp(),
+  };
+}
+
 export async function saveQuickProgress(db: Firestore, appId: string, userId: string, username: string, entryId: string, fallbackMediaId: string) {
   const root = `artifacts/${appId}/public/data`;
   const entryRef = doc(db, `${root}/users/${userId}/animeList`, entryId);
@@ -25,18 +40,7 @@ export async function saveQuickProgress(db: Firestore, appId: string, userId: st
 
     const title = typeof current.title === 'string' && current.title ? current.title : 'Title';
     transaction.update(entryRef, { ...next.changes, updatedAt, quickProgressActivityId: activityRef.id });
-    transaction.set(activityRef, {
-      userId,
-      username: username || 'AniLog member',
-      type: 'progress',
-      animeTitle: title,
-      animeKitsuId: String(mediaId),
-      animeImageUrl: typeof current.imageUrl === 'string' ? current.imageUrl : '',
-      context: isVn ? `read ${next.progress}% of` : `watched episode ${next.progress} of`,
-      sharedBy: userId,
-      audience: FOLLOWER_ACTIVITY_AUDIENCE,
-      timestamp: serverTimestamp(),
-    });
+    transaction.set(activityRef, progressActivityData(userId, username, title, mediaId, current.imageUrl, isVn, next.progress));
 
     const changedFields = Object.keys(next.changes).filter(field => field !== 'updatedAt');
     // Restore the original values, including fields absent on legacy entries.

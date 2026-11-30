@@ -10,6 +10,7 @@ import { createPortal } from "react-dom";
 import { useSearchParams } from 'react-router-dom';
 import {
   createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
 } from "firebase/auth";
 import {
@@ -74,14 +75,14 @@ import {
 } from "../App";
 import { getAniListAiringSchedule, getAniListDiscovery, getAniListPersonalized, getAniListSeasonal, getAniListUserAnimeList, searchAniList } from "../services/anilist";
 import { planImport, importPayload, resetBackup } from "../services/tracking";
-import { saveQuickProgress } from '../services/quick-progress';
+import { progressActivityData, saveQuickProgress } from '../services/quick-progress';
 import { MediaFollowing } from './MediaFollowing';
 import { activityTitle, mediaFollowingId } from '../services/media-following';
 import { saveActivityInteraction } from '../services/activity-interactions';
 import { VnJournal } from './VnJournal';
 import { VnDiscovery } from './VnDiscovery';
 import { VN_LANGUAGES, VN_PLATFORMS, vnSynopsis } from '../services/vndb';
-import { readVnJournal, vnJournalFields } from '../services/vn-journal';
+import { readVnJournal, validVnProgress, vnJournalFields } from '../services/vn-journal';
 import { AnalyticsDashboard } from './Analytics';
 import { followedIds, followingPeople, FOLLOWER_ACTIVITY_AUDIENCE, groupProgressActivity, recentActivityId, subscribeCommunityActivity } from '../services/community-activity';
 import { setFollowing } from '../services/follows';
@@ -111,10 +112,33 @@ export function AuthPage({ db, setPage, showToast, onContinueGuest }) {
   const [username, setUsername] = useState("");
   const [isLogin, setIsLogin] = useState(true);
   const [error, setError] = useState("");
+  const [resetMode, setResetMode] = useState(false);
+  const [resetSent, setResetSent] = useState(false);
+  const [resetPending, setResetPending] = useState(false);
+  const sendingReset = useRef(false);
+
+  const requestPasswordReset = async () => {
+    if (sendingReset.current || resetSent) return;
+    sendingReset.current = true;
+    setResetPending(true);
+    try {
+      await sendPasswordResetEmail(auth, email.trim());
+      setResetSent(true);
+    } catch (err) {
+      if (err.code === 'auth/user-not-found') setResetSent(true);
+      else setError(err.code === 'auth/too-many-requests'
+        ? 'Too many requests. Please try again later.'
+        : 'Could not request a reset link. Check your email address and try again.');
+    } finally {
+      sendingReset.current = false;
+      setResetPending(false);
+    }
+  };
 
   const handleAuthAction = async (e) => {
     e.preventDefault();
     setError("");
+    if (resetMode) return requestPasswordReset();
     if (isLogin) {
       try {
         await signInWithEmailAndPassword(auth, email, password);
@@ -147,25 +171,31 @@ export function AuthPage({ db, setPage, showToast, onContinueGuest }) {
           <h1 className="text-5xl font-black text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-purple-400 tracking-tighter">
             {APP_NAME}
           </h1>
-          <p className="text-gray-400 text-sm">Track. Discover. Share.</p>
+          <p className="text-gray-400 text-sm">{resetMode ? 'Reset your password' : 'Track. Discover. Share.'}</p>
         </div>
         
         <form onSubmit={handleAuthAction} className="space-y-4">
-          {!isLogin && (
+          {!isLogin && !resetMode && (
             <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="Username" required className="w-full px-5 py-4 bg-white/5 border border-white/10 rounded-2xl text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500/50 transition-all" />
           )}
-          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email" required className="w-full px-5 py-4 bg-white/5 border border-white/10 rounded-2xl text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500/50 transition-all" />
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password" required className="w-full px-5 py-4 bg-white/5 border border-white/10 rounded-2xl text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500/50 transition-all" />
-          {error && <p className="text-sm text-red-400 text-center">{error}</p>}
-          <motion.button whileTap={{ scale: 0.95 }} type="submit" className="w-full px-5 py-4 font-bold text-white bg-blue-600 rounded-2xl hover:bg-blue-500 transition-all shadow-lg shadow-blue-900/20">
-            {isLogin ? "Sign In" : "Create Account"}
-          </motion.button>
+          {!resetSent && <input type="email" aria-label="Email" autoComplete="email" disabled={resetPending} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email" required className="w-full px-5 py-4 bg-white/5 border border-white/10 rounded-2xl text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500/50 transition-all" />}
+          {!resetMode && <input type="password" aria-label="Password" autoComplete={isLogin ? 'current-password' : 'new-password'} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password" required className="w-full px-5 py-4 bg-white/5 border border-white/10 rounded-2xl text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500/50 transition-all" />}
+          {error && <p role="alert" className="text-sm text-red-400 text-center">{error}</p>}
+          {resetSent ? <p role="status" className="text-sm text-gray-200">If an account matches that email, you’ll receive a reset link. Check your inbox and spam folder.</p> :
+            <motion.button whileTap={{ scale: 0.95 }} type="submit" disabled={resetPending} className="w-full px-5 py-4 font-bold text-white bg-blue-600 rounded-2xl hover:bg-blue-500 transition-all shadow-lg shadow-blue-900/20 disabled:opacity-60">
+              {resetMode ? (resetPending ? 'Sending…' : 'Send reset link') : isLogin ? "Sign In" : "Create Account"}
+            </motion.button>}
+          {isLogin && !resetMode && <button type="button" onClick={() => { setResetMode(true); setPassword(''); setError(''); }} className="block min-h-10 w-full text-sm text-gray-300 hover:text-white">Forgot password?</button>}
         </form>
-        <button onClick={() => { setIsLogin(!isLogin); setError(""); }} className="w-full text-sm text-center text-gray-400 hover:text-white transition-colors">
-          {isLogin ? "New to AniLog? Create Account" : "Already have an account? Sign In"}
+        <button type="button" disabled={resetPending} onClick={() => {
+          if (resetMode) { setResetMode(false); setResetSent(false); }
+          else setIsLogin(!isLogin);
+          setError("");
+        }} className="min-h-10 w-full text-sm text-center text-gray-400 hover:text-white transition-colors disabled:opacity-60">
+          {resetMode ? 'Back to Sign In' : isLogin ? "New to AniLog? Create Account" : "Already have an account? Sign In"}
         </button>
         <div className="flex items-center gap-3 text-[10px] uppercase tracking-widest text-gray-600"><span className="h-px flex-1 bg-white/10" />or<span className="h-px flex-1 bg-white/10" /></div>
-        <button onClick={onContinueGuest} className="w-full rounded-2xl border border-white/10 bg-white/5 px-5 py-4 text-sm font-bold text-gray-200 transition-colors hover:bg-white/10 hover:text-white">
+        <button type="button" disabled={resetPending} onClick={onContinueGuest} className="w-full rounded-2xl border border-white/10 bg-white/5 px-5 py-4 text-sm font-bold text-gray-200 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-60">
           Explore as Guest
         </button>
       </div>
@@ -1245,9 +1275,10 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
         return () => { active = false; };
     }, [db, ownerId, kitsuId, isOwner, isVn, loadAttempt]);
 
-    const handleSave = async (journalToSave = vnJournal, keepOpen = false) => {
+    const handleSave = async (journalToSave = vnJournal, keepOpen = false, session?: { progress?: number }) => {
         if (!isOwner || readOnly || !db || !kitsuId || !logLoaded || savingRef.current) return false;
-        if (startedAt && completedAt && completedAt < startedAt) {
+        if (session?.progress !== undefined && !validVnProgress(session.progress)) return false;
+        if ((!session || !existingData) && startedAt && completedAt && completedAt < startedAt) {
             setLogError("The finish date cannot be earlier than the start date.");
             return false;
         }
@@ -1259,13 +1290,16 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
             const today = new Date().toISOString().slice(0, 10);
             const resolvedStartedAt = startedAt || (status === 'watching' || status === 'completed' ? today : '');
             const resolvedCompletedAt = completedAt || (status === 'completed' ? today : '');
+            const journalFields = isVn ? vnJournalFields(journalToSave) : {};
+            const sessionProgress = session?.progress;
+            const progress = session ? sessionProgress ?? (Number(existingData?.watchedEpisodes) || 0) : episodes;
             const data = {
                 kitsuId: String(kitsuId),
                 title,
                 imageUrl: poster,
                 totalEpisodes: totalEps,
                 status,
-                watchedEpisodes: Math.max(0, Math.min(isVn ? 100 : Number(totalEps) > 0 ? Number(totalEps) : Infinity, Math.floor(Number(episodes) || 0))),
+                watchedEpisodes: Math.max(0, Math.min(isVn ? 100 : Number(totalEps) > 0 ? Number(totalEps) : Infinity, Math.floor(Number(progress) || 0))),
                 score: Number(score),
                 notes,
                 favorite,
@@ -1275,7 +1309,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 completedAt: resolvedCompletedAt || null,
                 personalTags,
                 shareNoteActivity,
-                ...(isVn ? vnJournalFields(journalToSave) : {}),
+                ...journalFields,
                 genres: fetchedGenres, 
                 mediaType: isVn ? 'vn' : 'anime',
                 showType: isVn ? 'Visual Novel' : (anime.showType || anime.attributes?.showType || ''),
@@ -1285,6 +1319,15 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 nextAiringEpisode: details.nextAiringEpisode || anime.nextAiringEpisode || null,
                 updatedAt: Date.now(),
             };
+            // Existing sessions save only journal changes and explicitly entered progress.
+            const sessionFields = {
+                ...journalFields,
+                ...(sessionProgress === undefined ? {} : { watchedEpisodes: sessionProgress }),
+                updatedAt: data.updatedAt,
+            };
+            const advancingSession = sessionProgress > (Number(existingData?.watchedEpisodes) || 0);
+            const activities = advancingSession ? collection(db, `artifacts/${appId}/public/data/activity`) : null;
+            const activityRef = activities ? doc(activities, recentActivityId(doc(activities).id)) : null;
             
             if (isVn) {
                 const saved = await runTransaction(db, async tx => {
@@ -1292,8 +1335,10 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                     const current = latest.exists() ? latest.data() : null;
                     const updated = value => value?.toMillis?.() ?? value;
                     if (Boolean(current) !== Boolean(existingData) || (current?.vnJournal?.revision || 0) !== journalToSave.revision ||
+                        !Object.is(current?.watchedEpisodes, existingData?.watchedEpisodes) ||
                         updated(current?.updatedAt) !== updated(existingData?.updatedAt)) return false;
-                    tx.set(docRef, data, { merge: true });
+                    tx.set(docRef, session && existingData ? sessionFields : data, { merge: true });
+                    if (activityRef) tx.set(activityRef, progressActivityData(userId, username, title, kitsuId, poster, true, sessionProgress));
                     return true;
                 });
                 if (!saved) {
@@ -1302,10 +1347,10 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 }
             } else await setDoc(docRef, data, { merge: true });
 
-            if (!existingData) {
+            if (!existingData && !activityRef) {
                 const activityContext = isVn ? `added to ${status === 'watching' ? 'reading' : status}` : `added to ${status}`;
                 await logActivity({ userId, username, type: 'add', animeTitle: title, animeKitsuId: kitsuId, animeImageUrl: poster, context: activityContext });
-            } else {
+            } else if (existingData && !session) {
                 if (existingData.status !== status) {
                      const activityContext = isVn ? `moved to ${status === 'watching' ? 'reading' : status}` : `moved to ${status}`;
                      await logActivity({ userId, username, type: 'status_change', animeTitle: title, animeKitsuId: kitsuId, animeImageUrl: poster, context: activityContext });
@@ -1322,13 +1367,15 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 }
             }
 
-            if (status === 'completed' && (!existingData || existingData.status !== 'completed')) {
+            if ((!session || !existingData) && status === 'completed' && (!existingData || existingData.status !== 'completed')) {
                 if (onComplete) onComplete();
             }
 
             if (keepOpen) {
-                setExistingData(data);
-                setVnJournal(readVnJournal(data));
+                const savedData = session && existingData ? { ...existingData, ...sessionFields } : data;
+                setExistingData(savedData);
+                setVnJournal(readVnJournal(savedData));
+                if (sessionProgress !== undefined) setEpisodes(sessionProgress);
                 setJournalDirty(false);
                 setDiscardJournal(false);
             } else onClose();
@@ -1403,7 +1450,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                         <div>
                             <div className="flex items-start gap-4 pr-8 mb-4"><img src={poster} alt="" className="md:hidden w-20 h-28 shrink-0 object-cover rounded-lg border border-white/15 [@media(max-height:450px)]:hidden" referrerPolicy="no-referrer" /><div className="min-w-0"><p className="text-[10px] font-semibold uppercase text-cyan-200/70 mb-2">{isVn ? 'Visual novel' : String(details.showType || anime.showType || 'Anime').replaceAll('_', ' ')}</p><h2 className="text-2xl sm:text-3xl font-bold text-white leading-tight break-words">{title}</h2>{!isVn && resolvedRuntime.duration > 0 && <p className="text-xs text-gray-400 mt-3 flex items-center gap-2"><ClockIcon size={13} />{resolvedRuntime.film ? `${exactTime(resolvedRuntime.duration)} film` : `${resolvedRuntime.duration} min / episode${resolvedRuntime.total ? ` · ${resolvedRuntime.total} episodes` : ''}`}</p>}</div></div>
                             {detailsError && <p role="status" className="mb-3 text-xs text-amber-300">{detailsError}</p>}
-                            {isVn && isOwner && logLoaded && <VnJournal key={kitsuId} journal={vnJournal} busy={loading} onSave={value => handleSave(value, true)} onChange={value => { setVnJournal(value); setJournalDirty(true); }} />}
+                            {isVn && isOwner && logLoaded && <VnJournal key={kitsuId} journal={vnJournal} progress={Number(existingData?.watchedEpisodes) || 0} busy={loading} onSave={(value, session) => handleSave(value, true, session)} onChange={value => { setVnJournal(value); setJournalDirty(true); }} />}
                             {isVn && isOwner && logLoaded && <fieldset disabled={loading} className="mb-4 mt-3 flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3 disabled:opacity-60">
                                 <label htmlFor="vn-reading-progress" className="text-sm font-semibold text-gray-200">Reading progress</label>
                                 <div className="flex items-center gap-2 text-xs font-semibold text-gray-300">

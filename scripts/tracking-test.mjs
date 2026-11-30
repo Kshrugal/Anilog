@@ -46,7 +46,7 @@ test('progress caps, completes once, keeps dates, and handles unknown episode to
 });
 
 const quickSource = await readFile(new URL('../services/quick-progress.ts', import.meta.url), 'utf8');
-const quickCode = ts.transpileModule(quickSource.replace(/^import .+;$/gm, '').replace('export async function', 'async function'), {
+const quickCode = ts.transpileModule(quickSource.replace(/^import .+;$/gm, '').replace(/^export /gm, ''), {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
 }).outputText;
 const quickRoot = 'artifacts/app/public/data';

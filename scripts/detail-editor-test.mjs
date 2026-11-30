@@ -14,7 +14,7 @@ const compiled = ts.transpileModule(component.getText(parsed), {
 }).outputText;
 const compileService = text => ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
 const loadService = async name => import(`data:text/javascript;base64,${Buffer.from(compileService(await readFile(new URL(`../services/${name}.ts`, import.meta.url), 'utf8'))).toString('base64')}`);
-const { readVnJournal, vnJournalFields, newVnRun, vnDateValid, vnJournalWithTotal } = await loadService('vn-journal');
+const { readVnJournal, validVnProgress, vnJournalFields, newVnRun, vnDateValid, vnJournalWithTotal } = await loadService('vn-journal');
 const { publicLibraryEntry } = await loadService('profile-identity');
 const franchiseUrl = `data:text/javascript;base64,${Buffer.from(compileService(await readFile(new URL('../services/franchises.ts', import.meta.url), 'utf8'))).toString('base64')}`;
 const analyticsSource = compileService(await readFile(new URL('../services/analytics.ts', import.meta.url), 'utf8')).replace(/from ['"]\.\/franchises['"]/, `from '${franchiseUrl}'`);
@@ -48,7 +48,7 @@ function harness({ failSave = false, missingId = false, mediaPromise, animeOverr
     ThemeContext: {}, useContext: () => ({ theme: { progressbar: 'bg-blue-500', button: 'bg-blue-500' } }),
     useCallback: callback => callback,
     mediaFollowingId: anime => anime.id || '', MediaFollowing: 'MediaFollowing',
-    readVnJournal, vnJournalFields, VnJournal: 'VnJournal',
+    readVnJournal, validVnProgress, vnJournalFields, VnJournal: 'VnJournal',
     vnSynopsis: text => text, VN_PLATFORMS: {}, VN_LANGUAGES: {},
     auth: { currentUser: account ? { uid: 'test-owner', isAnonymous: account === 'anonymous' } : null },
     useRef: initial => { const index = cursor++; if (!(index in states)) states[index] = { current: initial }; return states[index]; },
@@ -67,7 +67,10 @@ function harness({ failSave = false, missingId = false, mediaPromise, animeOverr
     },
     createPortal: value => value,
     document: { body: { style: {} }, addEventListener() {}, removeEventListener() {} },
-    doc: (_db, path, id) => ({ path, id }),
+    collection: (_db, path) => ({ path }),
+    doc: (parent, path, id) => parent.path ? { path: parent.path, id: path || 'activity-id' } : { path, id },
+    recentActivityId: id => id,
+    progressActivityData: (_uid, _name, _title, _id, _poster, _isVn, progress) => ({ type: 'progress', context: `read ${progress}% of` }),
     getDocFromServer: () => pendingRead.promise,
     setDoc: async (ref, data) => { if (failSave) throw new Error('Offline'); writes.push({ ref, data }); },
     runTransaction: async (_db, update) => {
@@ -179,6 +182,32 @@ assert.equal(quickVn.closes, 0, 'saving from the time panel leaves the title ope
 assert.equal(quickVn.writes[0].data.vnPlaytimeHours, 3);
 assert.equal(timeFor(quickVn.writes[0].data).minutes, 180, 'Stats reads the new time without counting catalogue estimates or sessions twice');
 assert.equal(quickVn.nodes().find(node => node.type === 'VnJournal').props.journal.revision, 2);
+const combined = harness();
+combined.pendingRead.resolve({ exists: () => true, data: () => ({ ...saved, watchedEpisodes: 10 }) });
+await combined.flush();
+const combinedJournal = combined.nodes().find(node => node.type === 'VnJournal').props;
+const session = { id: 'four-hours', date: '2026-11-29', minutes: 240, routeId: '', progress: 20 };
+const withSession = { ...combinedJournal.journal, runs: [{ ...combinedJournal.journal.runs[0], sessions: [session] }] };
+combined.rateButton(2).props.onClick();
+combined.render();
+assert.equal(await combined.nodes().find(node => node.type === 'VnJournal').props.onSave(withSession, { progress: 20 }), true);
+combined.render();
+assert.equal(combined.writes[0].data.watchedEpisodes, 20);
+assert.equal(combined.writes[0].data.vnPlaytimeHours, 4);
+assert.deepEqual(combined.writes[0].data.vnJournal.runs[0].sessions[0], session);
+assert.ok(!('score' in combined.writes[0].data), 'an unfinished rating edit is not part of the session save');
+assert.deepEqual(combined.writes[1].data, { type: 'progress', context: 'read 20% of' });
+assert.equal(combined.activity.length, 0, 'all session writes were part of the same transaction');
+assert.equal(combined.nodes().find(node => node.props['aria-label'] === 'Reading progress').props.value, 20);
+assert.ok(!('vnJournal' in publicLibraryEntry(combined.writes[0].data)));
+
+const timeOnly = harness();
+timeOnly.pendingRead.resolve({ exists: () => true, data: () => ({ ...saved, watchedEpisodes: 10 }) });
+await timeOnly.flush();
+await timeOnly.nodes().find(node => node.type === 'VnJournal').props.onSave(withSession, {});
+assert.equal(timeOnly.writes.length, 1);
+assert.ok(!('watchedEpisodes' in timeOnly.writes[0].data));
+assert.equal(timeOnly.activity.length, 0);
 const projection = publicLibraryEntry(storedVn);
 assert.equal(projection.vnPlaytimeHours, 14);
 assert.ok(!('vnJournal' in projection) && !('vnRoute' in projection) && !('vnEndingsCompleted' in projection) && !('platform' in projection));

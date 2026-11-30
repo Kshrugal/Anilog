@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ChevronDown, Clock, Flag, GitBranch, Lock, Pencil, Plus, Trash2 } from 'lucide-react';
-import { newVnRun, vnDateValid, vnJournalWithTotal, vnTotals, VN_ENDING_LIMIT, VN_MILESTONES, VN_ROUTE_LIMIT, VN_ROUTE_STATES, VN_RUN_LIMIT, VN_SESSION_LIMIT, type VnJournal as Journal, type VnRun, type VnSession } from '../services/vn-journal';
+import { newVnRun, validVnProgress, vnDateValid, vnJournalWithTotal, vnTotals, VN_ENDING_LIMIT, VN_MILESTONES, VN_ROUTE_LIMIT, VN_ROUTE_STATES, VN_RUN_LIMIT, VN_SESSION_LIMIT, type VnJournal as Journal, type VnRun, type VnSession } from '../services/vn-journal';
 
 const field = 'min-h-10 w-full min-w-0 rounded-lg border border-white/15 bg-[#10121a] px-3 py-2 text-sm text-white';
 const label = 'grid min-w-0 gap-1.5 text-xs font-medium text-gray-300';
@@ -12,10 +12,16 @@ const today = () => {
 };
 const time = (minutes: number) => [Math.floor(minutes / 60) ? `${Math.floor(minutes / 60)}h` : '', minutes % 60 ? `${minutes % 60}m` : ''].filter(Boolean).join(' ') || '0m';
 
-export function VnJournal({ journal, onChange, onSave, busy = false }: { journal: Journal; onChange: (journal: Journal) => void; onSave: (journal: Journal) => Promise<boolean>; busy?: boolean }) {
+export function VnJournal({ journal, progress, onChange, onSave, busy = false }: {
+  journal: Journal; progress: number; onChange: (journal: Journal) => void;
+  onSave: (journal: Journal, session?: { progress?: number }) => Promise<boolean>; busy?: boolean;
+}) {
   const [removeRunId, setRemoveRunId] = useState('');
   const [mode, setMode] = useState<'session' | 'total' | null>(null);
   const [duration, setDuration] = useState('');
+  const [minutes, setMinutes] = useState('');
+  const [ending, setEnding] = useState('');
+  const [saved, setSaved] = useState('');
   const [invalid, setInvalid] = useState('');
   const run = journal.runs.find(item => item.id === journal.activeId) || journal.runs[0];
   const totals = vnTotals(journal);
@@ -37,23 +43,42 @@ export function VnJournal({ journal, onChange, onSave, busy = false }: { journal
   const changeMode = (next: typeof mode) => {
     setMode(next === mode ? null : next);
     setInvalid('');
+    setSaved('');
+    setMinutes('');
+    setEnding('');
     setDuration(next === 'total' && totals.minutes > 0 ? String(Number((totals.minutes / 60).toFixed(4))) : '');
   };
   const saveTime = async () => {
-    if (busy || !mode || !duration.trim()) return;
+    if (busy || !mode || (mode === 'total' && !duration.trim())) return;
     const value = Number(duration);
     if (!Number.isFinite(value) || value < 0) { setInvalid('Enter a valid amount of time.'); return; }
     let next: Journal | null;
+    let sessionChange: { progress?: number } | undefined;
     if (mode === 'session') {
-      if (!canAddSession || !Number.isInteger(value) || value < 1 || value > 1440) { setInvalid('Enter 1 to 1,440 minutes.'); return; }
-      const session = { id: crypto.randomUUID(), date: today(), minutes: value, routeId: '' };
+      const extraMinutes = Number(minutes);
+      const total = value * 60 + extraMinutes;
+      if (!canAddSession || !Number.isInteger(value) || !Number.isInteger(extraMinutes) || extraMinutes < 0 || extraMinutes > 59 || total < 1 || total > 1440) {
+        setInvalid('Enter a duration between 1 minute and 24 hours.');
+        return;
+      }
+      const end = ending.trim() ? Number(ending) : undefined;
+      if (end !== undefined && !validVnProgress(end)) { setInvalid('Enter a whole percentage from 0 to 100.'); return; }
+      sessionChange = end === undefined ? {} : { progress: end };
+      const session = { id: crypto.randomUUID(), date: today(), minutes: total, routeId: '', ...sessionChange };
       next = { ...journal, runs: journal.runs.map(item => item.id === run.id ? { ...item, sessions: [...item.sessions, session] } : item) };
     } else {
       next = vnJournalWithTotal(journal, Math.round(value * 60));
       if (!next) { setInvalid(value * 60 < totals.minutes - journal.baselineMinutes ? 'That’s less than your saved sessions. Edit those in Session history first.' : 'Enter a valid total in hours.'); return; }
     }
     setInvalid('');
-    if (await onSave(next)) { setMode(null); setDuration(''); }
+    if (await onSave(next, sessionChange)) {
+      setMode(null);
+      setDuration('');
+      setSaved(mode === 'session' ? 'Session saved.' : 'Total time updated.');
+    }
+  };
+  const saveOnEnter = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter') { event.preventDefault(); void saveTime(); }
   };
   return <fieldset aria-label="Reading journal" disabled={busy} className="mb-4 min-w-0 space-y-2 border-y border-white/10 py-3 disabled:opacity-60">
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
@@ -63,14 +88,20 @@ export function VnJournal({ journal, onChange, onSave, busy = false }: { journal
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
         <button type="button" aria-expanded={mode === 'total'} className={button} onClick={() => changeMode('total')}><Pencil size={14} />Set total</button>
-        <button type="button" aria-expanded={mode === 'session'} disabled={!canAddSession} className={`${button} border border-white/15 bg-white/5 text-white`} onClick={() => changeMode('session')}><Plus size={15} />Log time</button>
+        <button type="button" aria-expanded={mode === 'session'} disabled={!canAddSession} className={`${button} border border-white/15 bg-white/5 text-white`} onClick={() => changeMode('session')}><Plus size={15} />Log session</button>
       </div>
     </div>
     {mode && <div className="flex flex-wrap items-end gap-2 pt-2">
-      <label className={`${label} flex-1 basis-32`}>{mode === 'total' ? 'Total hours' : 'Minutes today'}<input className={field} type="number" min={mode === 'total' ? 0 : 1} max={mode === 'total' ? undefined : 1440} step={mode === 'total' ? 'any' : 1} value={duration} onChange={event => { setDuration(event.target.value); setInvalid(''); }} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void saveTime(); } }} /></label>
-      <button type="button" disabled={!duration.trim() || busy} onClick={saveTime} className={`${button} bg-white/10 text-white`}>{busy ? 'Saving…' : 'Save log'}</button>
+      <label className={`${label} flex-1 basis-24`}>{mode === 'total' ? 'Total hours' : 'Hours played'}<input className={field} type="number" min={0} max={mode === 'session' ? 24 : undefined} step={mode === 'total' ? 'any' : 1} value={duration} placeholder="0" onChange={event => { setDuration(event.target.value); setInvalid(''); }} onKeyDown={saveOnEnter} /></label>
+      {mode === 'session' && <>
+        <label className={`${label} flex-1 basis-24`}>Minutes played<input className={field} type="number" min={0} max={59} step={1} value={minutes} placeholder="0" onChange={event => { setMinutes(event.target.value); setInvalid(''); }} onKeyDown={saveOnEnter} /></label>
+        <label className={`${label} flex-1 basis-28`}>Ending progress (%)<input className={field} type="number" min={0} max={100} step={1} value={ending} placeholder={`Current: ${progress}%`} onChange={event => { setEnding(event.target.value); setInvalid(''); }} onKeyDown={saveOnEnter} /></label>
+        <p className="basis-full text-xs text-gray-400">Leave ending progress blank to log time only.</p>
+      </>}
+      <button type="button" disabled={(!duration.trim() && (mode === 'total' || !minutes.trim())) || busy} onClick={saveTime} className={`${button} bg-white/10 text-white`}>{busy ? 'Saving…' : mode === 'session' ? 'Save session' : 'Save total'}</button>
       {invalid && <p role="alert" className="basis-full text-xs text-amber-200">{invalid}</p>}
     </div>}
+    {saved && <p role="status" className="text-xs text-cyan-200">{saved}</p>}
     <details className="group/journal">
       <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded px-1 py-2 text-xs font-semibold text-gray-400 hover:text-white [&::-webkit-details-marker]:hidden">Session history &amp; playthroughs<ChevronDown size={13} className="group-open/journal:rotate-180" /></summary>
       <div className="space-y-4 border-t border-white/10 pt-3">
@@ -122,7 +153,8 @@ function VnPlaythrough({ run, change, allSessions }: { run: VnRun; change: (run:
   };
   const saveSession = () => {
     if (!canSaveSession) return;
-    const session = { id: editingId || crypto.randomUUID(), date, minutes: Number(minutes), routeId: run.routes.some(route => route.id === routeId) ? routeId : '' };
+    const previous = run.sessions.find(row => row.id === editingId);
+    const session = { ...previous, id: editingId || crypto.randomUUID(), date, minutes: Number(minutes), routeId: run.routes.some(route => route.id === routeId) ? routeId : '' };
     change({ ...run, sessions: editingId ? run.sessions.map(row => row.id === editingId ? session : row) : [...run.sessions, session] });
     resetSession();
   };
@@ -169,7 +201,7 @@ function VnPlaythrough({ run, change, allSessions }: { run: VnRun; change: (run:
       <ul className="mt-2 divide-y divide-white/10">
         {sorted.slice(0, showAll ? undefined : 5).map(row => <li key={row.id} className="flex items-center gap-2 py-1.5">
           <div className="min-w-0 flex-1"><time className="text-xs text-gray-400" dateTime={row.date}>{row.date}</time><p className="break-words text-sm text-gray-200">{run.routes.find(route => route.id === row.routeId)?.name || 'Reading session'}</p></div>
-          <span className="shrink-0 text-xs font-semibold text-gray-300">{time(row.minutes)}</span>
+          <span className="shrink-0 text-xs font-semibold text-gray-300">{time(row.minutes)}{row.progress !== undefined && ` · ${row.progress}%`}</span>
           <button type="button" className={iconButton} title="Edit session" aria-label={`Edit session on ${row.date}`} onClick={() => { setEditingId(row.id); setDate(row.date); setMinutes(String(row.minutes)); setRouteId(row.routeId); }}><Pencil size={14} /></button>
           <button type="button" className={iconButton} title="Remove session" aria-label={`Remove session on ${row.date}`} onClick={() => { if (editingId === row.id) resetSession(); setDeleted(row); change({ ...run, sessions: run.sessions.filter(item => item.id !== row.id) }); }}><Trash2 size={15} /></button>
         </li>)}
