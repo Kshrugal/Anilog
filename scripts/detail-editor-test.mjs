@@ -35,7 +35,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function harness({ failSave = false, missingId = false, mediaPromise, animeOverride, account, latest } = {}) {
+function harness({ failSave = false, missingId = false, mediaPromise, animeOverride, account, latest, reducedMotion = true } = {}) {
   const pendingRead = deferred();
   const states = [];
   const dependencies = [];
@@ -51,7 +51,7 @@ function harness({ failSave = false, missingId = false, mediaPromise, animeOverr
   };
   const sandbox = {
     React: { createElement: (type, attributes, ...children) => ({ type, props: attributes || {}, children }) },
-    motion: { div: 'div', button: 'button' },
+    motion: { div: 'div', button: 'button' }, AnimatePresence: 'AnimatePresence', DetailBanner: 'DetailBanner', useReducedMotion: () => reducedMotion,
     CloseIcon: 'CloseIcon', StarIcon: 'StarIcon', HeartIcon: 'HeartIcon', ClockIcon: 'ClockIcon', MinusIcon: 'MinusIcon', PlusIcon: 'PlusIcon', ChevronDownIcon: 'ChevronDownIcon', CopyIcon: 'CopyIcon', runtimeFor, exactTime,
     ThemeContext: {}, useContext: () => ({ theme: { progressbar: 'bg-blue-500', button: 'bg-blue-500' } }),
     useCallback: callback => callback,
@@ -111,6 +111,19 @@ function harness({ failSave = false, missingId = false, mediaPromise, animeOverr
 }
 
 assert.equal(harness({ account: 'member' }).nodes().find(node => node.type === 'MediaFollowing')?.props.mediaId, 'v123');
+const animated = harness({ reducedMotion: false });
+const exit = () => animated.nodes().find(node => node.type === 'AnimatePresence');
+animated.nodes().find(node => node.props['aria-label'] === 'Close details').props.onClick();
+animated.render();
+assert.equal(animated.closes, 0, 'the overlay stays mounted for exit');
+assert.equal(animated.nodes().some(node => node.props.role === 'dialog'), false);
+exit().props.onExitComplete();
+assert.equal(animated.closes, 1);
+
+const portrait = 'https://example.test/poster.jpg';
+const artwork = cover => harness({ animeOverride: { id: 'anilist:20', title: 'Anime', attributes: { posterImage: { original: portrait }, coverImage: { original: cover } } } }).nodes().find(node => node.type === 'DetailBanner');
+assert.equal(artwork(portrait), undefined, 'portrait covers are not painted behind the dialog');
+assert.equal(artwork('https://example.test/banner.jpg')?.props.src, 'https://example.test/banner.jpg');
 for (const account of [undefined, 'anonymous', 'visitor-preview']) {
   assert.ok(!harness({ account }).nodes().some(node => node.type === 'MediaFollowing'));
 }

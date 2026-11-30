@@ -123,7 +123,7 @@ const cards = vm.createContext({
   ...cardMedia,
   React: { createElement: (type, props, ...children) => ({ type, props, children }) },
   motion: { div: 'div' }, ThemeContext: {}, useContext: () => ({ theme: {} }),
-  useMotionValue: () => ({ set() {} }), useTransform: () => 0, useMotionTemplate: () => '',
+  useMotionValue: () => ({ set() {} }), useSpring: value => value, useTransform: () => 0, useMotionTemplate: () => '',
   useRef: () => ({ current: null }), useEffect: effect => cardCleanups.push(effect()), useMemo: fn => fn(),
   window: { matchMedia: query => ({ matches: !query.includes('reduced-motion') }) },
   requestAnimationFrame: callback => { frames.set(++nextFrame, callback); return nextFrame; },

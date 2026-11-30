@@ -13,7 +13,16 @@ export function CatalogueFilter({ label, icon: Icon, value, options, onChange }:
   const trigger = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const selected = Math.max(0, options.findIndex(option => option.value === value));
-  const focusOption = (index: number) => list.current?.querySelectorAll<HTMLElement>('[role="option"]')[index]?.focus();
+  const focusOption = (index: number) => {
+    const panel = list.current;
+    const option = panel?.querySelectorAll<HTMLElement>('[role="option"]')[index];
+    if (!panel || !option) return;
+    option.focus({ preventScroll: true });
+    const view = panel.getBoundingClientRect();
+    const row = option.getBoundingClientRect();
+    if (row.top < view.top) panel.scrollTop -= view.top - row.top;
+    else if (row.bottom > view.bottom) panel.scrollTop += row.bottom - view.bottom;
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -57,7 +66,7 @@ export function CatalogueFilter({ label, icon: Icon, value, options, onChange }:
       onKeyDown={event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); openMenu(); } }}>
       <Icon size={16} aria-hidden="true" /><span id={`${id}-value`} className="min-w-0 line-clamp-2 break-words leading-tight">{options[selected]?.label}</span><ChevronDown size={15} aria-hidden="true" className={open ? 'rotate-180' : ''} />
     </button>
-    {menu && <div id={id} ref={list} role="listbox" aria-labelledby={`${id}-label`} className="anilog-glass catalogue-filter-menu" data-side={menu.above ? 'top' : 'bottom'} style={{ maxHeight: menu.maxHeight }}>
+    {menu && <div id={id} ref={list} role="listbox" aria-labelledby={`${id}-label`} className="anilog-glass anilog-popover catalogue-filter-menu" data-side={menu.above ? 'top' : 'bottom'} style={{ maxHeight: menu.maxHeight }}>
       {options.map((option, index) => <button type="button" key={option.value} role="option" aria-selected={value === option.value}
         tabIndex={-1} onKeyDown={event => navigate(event, index)} onClick={() => { close(); onChange(option.value); }}
         className="catalogue-filter-option">

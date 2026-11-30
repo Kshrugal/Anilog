@@ -31,7 +31,7 @@ for (const [name, expected] of Object.entries(visualFingerprints)) {
 assert.doesNotMatch(source, /ScrambleText|>AL<|<aside className=\{`sticky/);
 assert.doesNotMatch(source, /Made by|Support the Dev|paypal\.me|FooterInfo/);
 const card = text('AnimeCard');
-for (const effect of ['onMouseMove={handleMouseMove}', 'onMouseLeave={handleMouseLeave}', 'style={{ rotateX, rotateY', 'background: sheenGradient', 'group-hover:scale-110']) {
+for (const effect of ['onMouseMove={handleMouseMove}', 'onMouseLeave={handleMouseLeave}', 'style={{ rotateX, rotateY', 'background: sheenGradient', 'anilog-poster-motion']) {
   assert.ok(card.includes(effect), `Live card effect: ${effect}`);
 }
 assert.match(card, /toLocaleDateString\('en-US', \{ weekday: 'short' \}\)/);
@@ -39,7 +39,9 @@ assert.doesNotMatch(card, /idNum|% 7/);
 for (const field of ['favorite', 'priority', 'personalTags', 'onQuickIncrement']) assert.ok(card.includes(field));
 
 const app = text('App');
-assert.doesNotMatch(app.slice(app.indexOf('const pageVariants'), app.indexOf('const pageTransition')), /filter:|blur\(/, 'navigation must not rasterize a full-page blur');
+assert.match(app, /<div key=\{page\} className="anilog-page"/);
+const shellStyle = readFileSync(new URL('../styles/shell.css', import.meta.url), 'utf8');
+assert.doesNotMatch(shellStyle.match(/@keyframes anilog-page-enter[\s\S]+?(?=@keyframes)/)[0], /filter:|blur\(/, 'navigation must not rasterize a full-page blur');
 assert.match(app, /guestMode \? \['search'\] : \['home', 'search', 'social', 'stats'\]/);
 assert.match(app, /navItem === 'stats' && <StatsIcon/);
 assert.match(app, /onClick=\{\(\) => setPage\(navItem\)\}/);

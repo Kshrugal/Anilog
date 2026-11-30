@@ -523,9 +523,9 @@ function ToastContainer({ toasts, removeToast }: { toasts: ToastMessage[]; remov
                 {messages.map((toast) => (
                     <motion.div
                         key={toast.id}
-                        initial={{ opacity: 0, y: -20, scale: 0.9, filter: 'blur(10px)' }}
-                        animate={{ opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }}
-                        exit={{ opacity: 0, y: -20, scale: 0.9, filter: 'blur(10px)' }}
+                        initial={{ opacity: 0, y: -6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -3, transition: { duration: 0.12 } }}
                         layout
                         className={`pointer-events-auto flex items-center gap-2 rounded-xl border bg-[#14151b]/95 p-3 shadow-2xl backdrop-blur-xl ${
                             toast.type === 'error' 
@@ -633,12 +633,14 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
     
     const mouseX = useMotionValue(0);
     const mouseY = useMotionValue(0);
-    const rotateX = useTransform(mouseY, [-0.5, 0.5], ["15deg", "-15deg"]);
-    const rotateY = useTransform(mouseX, [-0.5, 0.5], ["-15deg", "15deg"]);
+    const tiltX = useSpring(mouseX, { stiffness: 360, damping: 30 });
+    const tiltY = useSpring(mouseY, { stiffness: 360, damping: 30 });
+    const rotateX = useTransform(tiltY, [-0.5, 0.5], ["5deg", "-5deg"]);
+    const rotateY = useTransform(tiltX, [-0.5, 0.5], ["-5deg", "5deg"]);
     const sheenGradient = useMotionTemplate`radial-gradient(
-      circle at ${useTransform(mouseX, [-0.5, 0.5], ["0%", "100%"])} ${useTransform(mouseY, [-0.5, 0.5], ["0%", "100%"])},
-      rgba(255, 255, 255, 0.15),
-      transparent 80%
+      circle at ${useTransform(tiltX, [-0.5, 0.5], ["10%", "90%"])} ${useTransform(tiltY, [-0.5, 0.5], ["10%", "90%"])},
+      rgba(255, 255, 255, 0.09),
+      transparent 65%
     )`;
     const tiltFrame = useRef(null);
     const handleMouseMove = (e) => {
@@ -718,8 +720,7 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
             <motion.div 
                 layout="position"
                 {...cardKeyboardProps}
-                initial={{ opacity: 0, x: -10 }}
-                animate={{ opacity: 1, x: 0 }}
+                initial={false}
                 onClick={onCardClick}
                 className="flex items-center gap-4 p-3 bg-white/5 border border-white/5 rounded-xl hover:bg-white/10 transition-colors cursor-pointer group relative overflow-hidden focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400"
             >
@@ -766,8 +767,7 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
         <motion.div 
             layout="position"
             {...cardKeyboardProps}
-            initial={{ opacity: 0, scale: 0.9 }} 
-            animate={{ opacity: 1, scale: 1 }} 
+            initial={false}
             style={{
                 perspective: 1000
             }}
@@ -778,12 +778,12 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
         >
             <motion.div 
                 style={{ rotateX, rotateY, transformStyle: "preserve-3d" }}
-                className="relative aspect-[2/3] rounded-xl overflow-hidden mb-3 shadow-lg border border-white/5 bg-gray-900"
+                className="anilog-poster-frame relative aspect-[2/3] rounded-xl overflow-hidden mb-3 shadow-lg border border-white/5 bg-gray-900"
             >
-                <MediaPoster src={image} className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110 motion-reduce:transform-none" alt={title} />
+                <MediaPoster src={image} className="anilog-poster-motion w-full h-full object-cover" alt={title} />
                 
-                <motion.div style={{ background: sheenGradient }} className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none z-20 mix-blend-overlay" />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent opacity-60 group-hover:opacity-80 transition-opacity z-10"></div>
+                <motion.div style={{ background: sheenGradient }} className="anilog-poster-sheen absolute inset-0 pointer-events-none z-20" />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent opacity-60 z-10"></div>
                 
                 {score > 0 && (
                     <div className="absolute top-2 right-2 bg-black/60 backdrop-blur-md px-2 py-0.5 rounded-md flex items-center gap-1 text-[10px] font-bold text-yellow-400 border border-white/10 z-30 shadow-lg translate-z-10">
@@ -812,7 +812,7 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
                             disabled={incrementPending}
                             title={incrementLabel}
                             onClick={(e) => { e.stopPropagation(); onQuickIncrement(); }}
-                            className={`w-12 h-12 rounded-full bg-white/20 backdrop-blur-md flex items-center justify-center text-white hover:bg-white/30 hover:scale-110 transition-all border border-white/20 shadow-xl disabled:opacity-50 disabled:cursor-wait ${theme.accentText}`}
+                            className={`w-12 h-12 rounded-full bg-white/20 backdrop-blur-md flex items-center justify-center text-white hover:bg-white/30 transition-colors border border-white/20 shadow-xl disabled:opacity-50 disabled:cursor-wait ${theme.accentText}`}
                          >
                              <span aria-hidden="true" className="flex items-center gap-0.5"><PlusIcon className="h-4 w-4" /><span className="text-xs font-bold">{isVn ? '5%' : '1'}</span></span>
                          </button>
@@ -901,10 +901,10 @@ function CommandPalette({ isOpen, onClose, setPage, setThemeId, userId }) {
     if (!isOpen) return null;
 
     return (
-        <div className="fixed inset-0 z-[999] bg-black/80 backdrop-blur-md flex items-start justify-center pt-[20vh]" onClick={onClose}>
+        <div className="anilog-scrim fixed inset-0 z-[999] flex items-start justify-center px-4 pt-[20vh]" onClick={onClose}>
             <motion.div 
-                initial={{ opacity: 0, scale: 0.9, y: -20 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
                 className="anilog-glass w-full max-w-lg rounded-2xl overflow-hidden"
                 onClick={e => e.stopPropagation()}
             >
@@ -1140,8 +1140,8 @@ function NotificationCenter({ db, userId, onClose, setPage, openUserProfile, onO
   }, [onClose]);
 
   return createPortal(
-    <div className="fixed inset-0 z-[120] bg-black/50" onClick={onClose}>
-      <motion.aside initial={{ opacity: 0, x: 30 }} animate={{ opacity: 1, x: 0 }} className="anilog-glass absolute right-3 top-20 flex max-h-[calc(100dvh-6rem)] w-[min(420px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl text-gray-100" onClick={event => event.stopPropagation()}>
+    <div className="anilog-scrim fixed inset-0 z-[120]" onClick={onClose}>
+      <motion.aside initial={{ opacity: 0, x: 8, y: -4 }} animate={{ opacity: 1, x: 0, y: 0 }} className="anilog-glass absolute right-3 top-20 flex max-h-[calc(100dvh-6rem)] w-[min(420px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl text-gray-100" onClick={event => event.stopPropagation()}>
         <div className="flex items-center justify-between border-b border-white/5 p-4"><h2 className="text-lg font-bold text-white">Notifications</h2><button autoFocus aria-label="Close notifications" title="Close notifications" onClick={onClose} className="anilog-toolbar-icon"><CloseIcon size={17} /></button></div>
         <div className="overflow-y-auto p-2">
           {noticeError && <p role="alert" className="px-3 py-2 text-sm text-gray-400">Notifications could not be loaded.</p>}
@@ -1211,11 +1211,11 @@ function HeaderTools({ guestMode, setPage, onCommands, onNotifications, unreadNo
   return (
     <>
       <div className="hidden items-center space-x-2 sm:flex">
-        {tools.map(({ label, Icon, action, unread }) => <motion.button key={label} whileTap={{ scale: 0.9 }} onClick={action} title={label} aria-label={unread ? 'Notifications, unread' : label} className="anilog-toolbar-icon relative"><Icon className="w-5 h-5" />{unread && unreadDot}</motion.button>)}
+        {tools.map(({ label, Icon, action, unread }) => <motion.button key={label} whileTap={{ scale: 0.97 }} onClick={action} title={label} aria-label={unread ? 'Notifications, unread' : label} className="anilog-toolbar-icon relative"><Icon className="w-5 h-5" />{unread && unreadDot}</motion.button>)}
       </div>
       <div ref={menuRef} className="relative sm:hidden">
-        <motion.button ref={triggerRef} type="button" whileTap={{ scale: 0.9 }} onClick={() => setIsOpen(open => !open)} title="More tools" aria-label={unreadNotifications ? 'More tools, unread notifications' : 'More tools'} aria-expanded={isOpen} aria-controls="header-tools-menu" className="anilog-toolbar-icon relative"><MenuIcon className="h-5 w-5" />{unreadNotifications && unreadDot}</motion.button>
-        {isOpen && <nav id="header-tools-menu" aria-label="More tools" className="anilog-glass absolute right-0 top-full z-50 mt-2 w-48 rounded-2xl p-2">
+        <motion.button ref={triggerRef} type="button" whileTap={{ scale: 0.97 }} onClick={() => setIsOpen(open => !open)} title="More tools" aria-label={unreadNotifications ? 'More tools, unread notifications' : 'More tools'} aria-expanded={isOpen} aria-controls="header-tools-menu" className="anilog-toolbar-icon relative"><MenuIcon className="h-5 w-5" />{unreadNotifications && unreadDot}</motion.button>
+        {isOpen && <nav id="header-tools-menu" aria-label="More tools" className="anilog-glass anilog-popover absolute right-0 top-full z-50 mt-2 w-48 rounded-2xl p-2">
           {tools.map(({ label, Icon, action, unread }) => <button key={label} type="button" aria-label={unread ? 'Notifications, unread' : undefined} onClick={() => { setIsOpen(false); triggerRef.current?.focus(); action(); }} className="relative flex w-full items-center gap-3 rounded-lg p-3 text-left text-sm text-gray-300 hover:bg-white/10 hover:text-white"><Icon className="h-5 w-5" />{label}{unread && unreadDot}</button>)}
         </nav>}
       </div>
@@ -1380,9 +1380,9 @@ export default function App() {
 
   const triggerConfetti = useCallback(() => {
       const colors = ['#ef4444', '#3b82f6', '#22c55e', '#f59e0b', '#ec4899'];
-      for(let i = 0; i < 50; i++) {
+      for (let i = 0; !reducedMotion && i < 18; i++) {
         const el = document.createElement('div');
-        el.className = 'fixed w-3 h-3 rounded-sm z-[100]';
+        el.className = 'pointer-events-none fixed w-2 h-2 rounded-sm z-[100]';
         el.style.backgroundColor = colors[Math.floor(Math.random() * colors.length)];
         el.style.left = Math.random() * 100 + 'vw';
         el.style.top = '-20px';
@@ -1391,13 +1391,13 @@ export default function App() {
           { transform: 'translateY(0) rotate(0deg)', opacity: 1 },
           { transform: `translateY(100vh) rotate(${Math.random() * 720}deg)`, opacity: 0 }
         ], {
-          duration: 1500 + Math.random() * 1000,
+          duration: 900 + Math.random() * 500,
           easing: 'cubic-bezier(0,0,0.2,1)'
         });
         anim.onfinish = () => el.remove();
       }
       showToast("🎉 Activity Completed! 🎉", "success");
-  }, [showToast]);
+  }, [reducedMotion, showToast]);
 
   const removeToast = (id) => setToasts(prev => prev.filter(t => t.id !== id));
 
@@ -1407,11 +1407,7 @@ export default function App() {
   useEffect(() => {
     const style = document.createElement("style");
     style.innerHTML = `
-      @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
-      @keyframes slide-up { from { transform: translateY(30px); opacity: 0; } to { transform: translateY(0px); opacity: 1; } }
       @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
-      .fade-in { animation: fade-in 0.3s ease-out forwards; }
-      .slide-up { animation: slide-up 0.3s ease-out forwards; }
       .animate-pulse-fast { animation: pulse 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
       input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
       input[type=number] { -moz-appearance: textfield; }
@@ -1552,14 +1548,6 @@ export default function App() {
     );
   }
 
-  const pageVariants = {
-    initial: { opacity: 0, y: 10 },
-    in: { opacity: 1, y: 0 },
-    out: { opacity: 0, y: -10 },
-  };
-
-  const pageTransition = { type: "spring", stiffness: 100, damping: 20, duration: 0.3 } as any;
-
   const renderPage = () => {
     if (!db && ['social', 'decks', 'user_profile'].includes(page)) {
       return <div className="py-24 text-center"><h1 className="text-xl font-bold text-white">Community unavailable</h1><p role="status" className="mt-3 text-sm text-gray-400">Discover and Schedule are still available.</p><button onClick={() => setPage('search')} className="mt-5 rounded-lg bg-white px-4 py-2.5 text-sm font-bold text-black">Open Discover</button></div>;
@@ -1609,10 +1597,10 @@ export default function App() {
             </button>
             <div className="ml-auto flex shrink-0 items-center space-x-0.5 sm:space-x-2">
               <HeaderTools guestMode={guestMode} setPage={setPage} onCommands={() => setIsCmdOpen(true)} onNotifications={() => setIsNotificationsOpen(true)} unreadNotifications={followInbox.unread} />
-              {!guestMode && <motion.button whileTap={{ scale: 0.9 }} onClick={() => openUserProfile({ uid: userId, username })} title="Profile" aria-label="Profile" className={`anilog-toolbar-icon ${page === "user_profile" && targetProfileUid === userId ? `bg-white/10 text-white ${theme.glow}` : ""}`}>
+              {!guestMode && <motion.button whileTap={{ scale: 0.97 }} onClick={() => openUserProfile({ uid: userId, username })} title="Profile" aria-label="Profile" className={`anilog-toolbar-icon ${page === "user_profile" && targetProfileUid === userId ? `bg-white/10 text-white ${theme.glow}` : ""}`}>
                 {ownIdentity.identity.avatar.url ? <IdentityImage image={ownIdentity.identity.avatar} className="h-6 w-6 rounded-full" /> : <ProfileIcon />}
               </motion.button>}
-              {guestMode && <motion.button whileTap={{ scale: 0.9 }} onClick={leaveGuestMode} title="Sign in" className="anilog-toolbar-icon">
+              {guestMode && <motion.button whileTap={{ scale: 0.97 }} onClick={leaveGuestMode} title="Sign in" className="anilog-toolbar-icon">
                 <LogoutIcon />
               </motion.button>}
             </div>
@@ -1628,13 +1616,11 @@ export default function App() {
         <main className={`flex-grow min-w-0 w-full container mx-auto p-4 pb-32 z-10 ${density === "compact" ? "sm:px-3" : "sm:px-4"}`}>
           {publicLibraryError && <p role="status" className="text-sm text-amber-300 mb-4">{publicLibraryError}</p>}
           {appearanceError && <p role="status" className="text-sm text-amber-300 mb-4">{appearanceError}</p>}
-          <AnimatePresence mode="popLayout">
-            <motion.div key={page} initial="initial" animate="in" exit="out" variants={pageVariants} transition={pageTransition}>
-              <Suspense fallback={<PageLoadingFallback />}>
-                {renderPage()}
-              </Suspense>
-            </motion.div>
-          </AnimatePresence>
+          <div key={page} className="anilog-page">
+            <Suspense fallback={<PageLoadingFallback />}>
+              {renderPage()}
+            </Suspense>
+          </div>
           
         </main>
 
@@ -1649,20 +1635,17 @@ export default function App() {
                       title={{home:"Home",search:"Discover",social:"Social",schedule:"Schedule",decks:"Decks",stats:"Stats"}[navItem]}
                       aria-label={{home:"Home",search:"Discover",social:"Social",schedule:"Schedule",decks:"Decks",stats:"Stats"}[navItem]}
                       aria-current={isActive ? "page" : undefined}
-                      whileHover={{ scale: 1.1, y: -2 }}
-                      whileTap={{ scale: 0.95 }} 
+                      whileTap={{ scale: 0.96 }}
                       onClick={() => setPage(navItem)} 
-                      className={`anilog-toolbar-icon relative shrink-0 transition-colors group overflow-hidden ${isActive ? "text-white" : ""}`}
+                      className={`anilog-toolbar-icon relative shrink-0 ${isActive ? "text-white" : ""}`}
                   >
                       {isActive && (
                           <motion.div 
-                              layoutId="nav-glow"
+                              layoutId={reducedMotion ? undefined : "nav-glow"}
                               className="anilog-dock-selection absolute inset-0 rounded-full"
-                              transition={{ type: "spring", bounce: 0.2, duration: 0.6 }}
+                              transition={{ duration: 0.25 }}
                           />
                       )}
-                      {/* Spotlight Effect */}
-                      <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity bg-gradient-to-t from-white/10 to-transparent pointer-events-none" />
                       <div className="relative z-10 [&>svg]:h-6 [&>svg]:w-6">
                           {navItem === 'home' && <HomeIcon />}
                           {navItem === 'search' && <SearchIcon />}

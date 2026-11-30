@@ -3,6 +3,7 @@ import './styles/tailwind.css';
 import './styles/shell.css';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
+import { MotionConfig } from 'framer-motion';
 import App from './App';
 
 const rootElement = document.getElementById('root');
@@ -13,8 +14,10 @@ if (!rootElement) {
 const root = ReactDOM.createRoot(rootElement);
 root.render(
   <React.StrictMode>
-    <BrowserRouter>
-      <App />
-    </BrowserRouter>
+    <MotionConfig reducedMotion="user" transition={{ type: 'tween', duration: 0.2, ease: [0.22, 0.72, 0.25, 1] }}>
+      <BrowserRouter>
+        <App />
+      </BrowserRouter>
+    </MotionConfig>
   </React.StrictMode>
 );
