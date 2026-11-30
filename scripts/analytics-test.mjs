@@ -9,7 +9,12 @@ const compile = source => ts.transpileModule(source, { compilerOptions: { target
 const source = await readFile(new URL('../services/analytics.ts', import.meta.url), 'utf8');
 const franchiseSource = await readFile(new URL('../services/franchises.ts', import.meta.url), 'utf8');
 const franchiseUrl = `data:text/javascript;base64,${Buffer.from(compile(franchiseSource)).toString('base64')}`;
-const helpers = await import(`data:text/javascript;base64,${Buffer.from(compile(source).replace(/from ['"]\.\/franchises['"]/, `from '${franchiseUrl}'`)).toString('base64')}`);
+const analyticsUrl = `data:text/javascript;base64,${Buffer.from(compile(source).replace(/from ['"]\.\/franchises['"]/, `from '${franchiseUrl}'`)).toString('base64')}`;
+const helpers = await import(analyticsUrl);
+const tasteSource = compile(await readFile(new URL('../services/taste.ts', import.meta.url), 'utf8'))
+  .replace("'./franchises'", `'${franchiseUrl}'`).replace("'./analytics'", `'${analyticsUrl}'`);
+const { analyzeTaste } = await import(`data:text/javascript;base64,${Buffer.from(tasteSource).toString('base64')}`);
+
 const { analyze, timeFor, suggestedGroup, remainingAnime, remainingManga } = helpers;
 const entries = [
   { id: '1', title: 'Story', status: 'completed', totalEpisodes: '12', watchedEpisodes: '99', durationMinutes: 20, score: 8.5, completedAt: '2026-11-01', repeatCount: 2 },
@@ -113,13 +118,13 @@ function render(tab, format = 'all', data = entries, { editableGroups = true, pr
   let index = 0;
   const state = { 1: tab, ...(format ? { 3: format } : {}), ...(selectedInsight ? { 9: selectedInsight } : {}), ...(spotlight ? { 11: spotlight } : {}) };
   const iconBindings = Object.fromEntries(dashboardSource.match(/import \{([^}]+)\} from 'lucide-react'/)[1].split(',').map(name => name.trim()).map(name => [name, icons[name]]));
-  const binding = { React, ...helpers, ...iconBindings, useFranchiseCatalogue: () => ({ catalogue: {}, state: { loading: false, done: 0, total: data.length }, retry() {} }), useEffect() {}, useMemo: callback => callback(), useState: initial => [Object.hasOwn(state, index) ? state[index++] : (index++, typeof initial === 'function' ? initial() : initial), () => {}], localStorage: { getItem: key => key === 'anilog:stats-view:test' ? JSON.stringify(preferences) : '{}' } };
+  const binding = { TastePanel: () => React.createElement('div', null, 'Taste profile'), React, ...helpers, ...iconBindings, useFranchiseCatalogue: () => ({ catalogue: {}, state: { loading: false, done: 0, total: data.length }, retry() {} }), useEffect() {}, useMemo: callback => callback(), useState: initial => [Object.hasOwn(state, index) ? state[index++] : (index++, typeof initial === 'function' ? initial() : initial), () => {}], localStorage: { getItem: key => key === 'anilog:stats-view:test' ? JSON.stringify(preferences) : '{}' } };
   const js = compile(body).replace(/export \{\};?/, '');
   const Dashboard = new Function(...Object.keys(binding), `${js}\nreturn AnalyticsDashboard;`)(...Object.values(binding));
   return renderToStaticMarkup(React.createElement(Dashboard, { entries: data, userId: 'test', editableGroups, onSelect() {} }));
 }
 test('all analytics tabs render real fixture and empty states without invalid numbers', () => {
-  for (const tab of ['overview', 'franchises', 'timeline', 'insights']) for (const data of [entries, []]) {
+  for (const tab of ['overview', 'franchises', 'timeline', 'insights', 'taste']) for (const data of [entries, []]) {
     const html = render(tab, 'all', data); assert.ok(!/NaN|Infinity/.test(html)); assert.match(html, /Counting &amp; estimates/);
   }
   assert.match(render('overview'), /stats-score-chart/);
@@ -136,10 +141,10 @@ test('saved Stats preferences are opt-in and own-account only', () => {
   const preferences = { remember: true, format: 'manga', repeats: true };
   const owner = render('overview', null, entries, { preferences });
   assert.match(owner, /value="manga" selected="">Manga/);
-  assert.match(owner, /Rewatches included/);
+  assert.match(owner, /type="checkbox" checked=""\s*\/?>Include logged anime rewatches/);
   const visitor = render('overview', null, entries, { preferences, editableGroups: false });
   assert.match(visitor, /value="all" selected="">All media/);
-  assert.doesNotMatch(visitor, /Remember my Stats preferences|Rewatches included/);
+  assert.doesNotMatch(visitor, /Remember Stats preferences|type="checkbox" checked=""/);
   assert.doesNotMatch(render('franchises', 'all', entries, { editableGroups: false }), /Edit group for/);
 });
 test('shared Stats dashboard shows manga progress throughout personal and public views', () => {
@@ -192,4 +197,30 @@ test('insight shelves rank real saved progress and skip open-ended or unstarted 
   assert.match(html, /95% complete/);
   assert.ok(html.indexOf('Near finish VN') < html.indexOf('Near finish anime'));
   assert.doesNotMatch(html, /Open manga|Planned title/);
+});
+
+test('taste separates medium averages, explicit favorites, ratings, and drops', () => {
+  const data = [
+    { id: 'anilist:20', title: 'Pinned show', status: 'completed', score: 7.5, genres: ['Drama', 'Drama'] },
+    { id: 'anilist:21', title: 'Rated show', status: 'watching', score: 8.5, genres: ['Drama'] },
+    { id: 'manga:30', title: 'Dropped manga', status: 'dropped', score: 4, genres: ['Comedy'] },
+    { id: 'manga:31', title: 'Unrated drop', status: 'dropped', score: 0, genres: ['Comedy'] },
+    { id: 'v12', title: 'Pinned novel', status: 'reading', score: 6, genres: ['Mystery'] },
+    { id: 'v13', title: 'Invalid score', status: 'planned', score: 12 },
+  ];
+  const pins = { anime: [{ id: 'anilist:20' }], vn: [{ id: 'vndb:v12' }], characters: [] };
+  const all = analyzeTaste(data, 'all', pins);
+  assert.deepEqual(all.media.map(({ mean, rated, started, dropped }) => [mean, rated, started, dropped]), [[8, 2, 2, 0], [4, 1, 2, 2], [6, 1, 1, 0]]);
+  assert.deepEqual(all.affinities.map(row => [row.name, row.liked.length]), [['Drama', 2]]);
+  assert.deepEqual(all.dropPatterns.map(row => [row.name, row.dropped.length]), [['Comedy', 2]]);
+  assert.deepEqual(all.picks.map(entry => entry.title), ['Pinned show', 'Pinned novel']);
+  assert.deepEqual(analyzeTaste(data, 'manga', pins).low.map(entry => entry.title), ['Dropped manga']);
+});
+
+test('franchise and timeline layout rules stay independent of catalogue filters', async () => {
+  const styles = await readFile(new URL('../styles/shell.css', import.meta.url), 'utf8');
+  assert.match(styles, /\.stats-franchise-heading \{ display:grid; grid-template-columns:/);
+  assert.match(styles, /\.stats-year-grid \{ display:grid; grid-template-columns:/);
+  assert.doesNotMatch(styles, /\.stats-franchise,\.catalogue-filter-trigger/);
+  assert.match(render('timeline'), /stats-settings-panel/);
 });

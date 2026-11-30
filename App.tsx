@@ -1581,7 +1581,7 @@ export default function App() {
       case "search": return cataloguePage;
       case "stats": return guestMode
         ? cataloguePage
-        : <StatsPage db={db} userId={userId} username={username} />;
+        : <StatsPage db={db} userId={userId} username={username} showcases={ownIdentity.identity.showcases} />;
       case "social": return guestMode
         ? cataloguePage
         : <SocialPage key={userId} db={db} userId={userId} username={username} showToast={showToast} openUserProfile={openUserProfile} />;
@@ -1589,7 +1589,7 @@ export default function App() {
       case "decks": return <DecksPage db={db} userId={userId} username={username} showToast={showToast} readOnly={guestMode} />;
       case "profile": return guestMode
         ? cataloguePage
-        : <ProfilePage key={userId} db={db} userId={userId} username={username} setUsername={setUsername} showToast={showToast} openUserProfile={openUserProfile} />;
+        : <ProfilePage key={userId} db={db} userId={userId} username={username} showcases={ownIdentity.identity.showcases} setUsername={setUsername} showToast={showToast} openUserProfile={openUserProfile} />;
       case "user_profile": return viewTargetUser && viewTargetUser.uid === targetProfileUid
         ? <UserProfilePage key={targetProfileUid} db={db} currentUserId={userId} currentUsername={username} targetUser={viewTargetUser} showToast={showToast} setPage={setPage} onLogout={handleLogout} readOnly={guestMode} customize={location.state?.customize === true} />
         : <div className="py-24 text-center text-gray-500">Loading profile…</div>;

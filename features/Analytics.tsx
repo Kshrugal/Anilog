@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { BarChart3, CalendarDays, ChevronDown, Compass, Pencil, RotateCcw, Search, Settings2, Star, X, Clock3, Layers3, Check, BookOpen, Tv } from 'lucide-react';
+import { BarChart3, CalendarDays, ChevronDown, Compass, Pencil, RotateCcw, Search, Settings2, Star, X, Clock3, Layers3, Check, BookOpen, Tv, Sparkles } from 'lucide-react';
 import { analyze, entryId, exactTime, finite, statusOf, visualNovel, mangaEntry, type LibraryEntry } from '../services/analytics';
 import { useFranchiseCatalogue } from './useFranchiseCatalogue';
+import { TastePanel } from './TastePanel';
+import type { ProfileIdentity } from '../services/profile-identity';
 
 const hours = (minutes: number) => `${(minutes / 60).toLocaleString(undefined, { maximumFractionDigits: 1 })}h`;
 const button = 'px-3 py-2 rounded-lg text-sm transition-colors disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300';
@@ -9,13 +11,13 @@ const input = 'anilog-control';
 const cover = (entry: LibraryEntry) => entry.imageUrl || entry.attributes?.posterImage?.small;
 const views = [
   ['overview', 'Overview', BarChart3], ['franchises', 'Franchises', Layers3],
-  ['timeline', 'Timeline', CalendarDays], ['insights', 'Library insights', Compass],
+  ['timeline', 'Timeline', CalendarDays], ['insights', 'Library insights', Compass], ['taste', 'Taste', Sparkles],
 ] as const;
 const formats = ['all', 'anime', 'manga', 'vn'];
 const completionDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 const countLabel = (count: number, unit: string) => `${count.toLocaleString()} ${unit}${count === 1 ? '' : 's'}`;
 
-export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your Stats', editableGroups = true }: { entries: LibraryEntry[]; userId: string; onSelect: (entry: LibraryEntry) => void; title?: string; editableGroups?: boolean }) {
+export function AnalyticsDashboard({ entries, userId, onSelect, showcases, title = 'Your Stats', editableGroups = true }: { entries: LibraryEntry[]; userId: string; onSelect: (entry: LibraryEntry) => void; title?: string; editableGroups?: boolean; showcases?: ProfileIdentity['showcases'] }) {
   const preferencesKey = `anilog:stats-view:${userId}`;
   const [savedPreferences] = useState(() => {
     if (!editableGroups) return null;
@@ -48,6 +50,7 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
   const [editorTrigger, setEditorTrigger] = useState<HTMLButtonElement | null>(null);
   const [remember, setRemember] = useState(Boolean(savedPreferences));
   const [preferenceError, setPreferenceError] = useState(false);
+  const [groupLimit, setGroupLimit] = useState(20);
   useEffect(() => {
     if (!editableGroups || !remember) return;
     try {
@@ -70,6 +73,7 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
     setScorePreview(null);
     setSpotlight(null);
     setInsightLimit(12);
+    setGroupLimit(20);
     setMetric(current => next === 'manga' && current === 'time' ? 'chapters' : next !== 'all' && next !== 'manga' && current === 'chapters' ? 'time' : current);
   }
   const filtered = useMemo(() => entries.filter(e => format === 'all' || (format === 'manga' ? mangaEntry(e) : format === 'vn' ? visualNovel(e) : !visualNovel(e) && !mangaEntry(e))), [entries, format]);
@@ -97,7 +101,7 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
   const contribution = mangaMode ? 'chapters' : 'minutes';
   const spotlightTitles = selectedUniverse?.entries.filter(entry => stats.times[entryId(entry)][contribution] > 0)
     .sort((a, b) => stats.times[entryId(b)][contribution] - stats.times[entryId(a)][contribution]).slice(0, 5) ?? [];
-  const openRanking = (name = '') => { setQuery(name); setMetric(overviewMetric); setTab('franchises'); };
+  const openRanking = (name = '') => { setQuery(name); setGroupLimit(20); setMetric(overviewMetric); setTab('franchises'); };
   const summaryMetrics = [
     ...(format === 'all' || format === 'anime' ? [{ label: 'Completed anime', value: stats.completedAnime, Icon: Tv }] : []),
     ...(format === 'all' || format === 'manga' ? [{ label: 'Completed manga', value: stats.completedManga, Icon: BookOpen }] : []),
@@ -137,17 +141,19 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
       <div className="min-w-0"><h1 className="text-3xl font-bold [overflow-wrap:anywhere]">{title}</h1><p className="text-gray-400 text-sm mt-1">{countLabel(filtered.length, 'title')} · {stats.rated.toLocaleString()} rated</p></div>
       <label className="stats-media"><span className="sr-only">Stats media</span><select className={input} aria-label="Stats media" value={format} onChange={e => changeFormat(e.target.value)}><option value="all">All media</option><option value="anime">Anime</option><option value="manga">Manga</option><option value="vn">Visual novels</option></select></label>
     </header>
-    <nav aria-label="Analytics views" className="anilog-segments stats-nav">
-      {views.map(([id, label, Icon]) => <button key={id} aria-pressed={tab === id} onClick={() => { setScorePreview(null); setTab(id); }}><Icon size={16} aria-hidden="true" />{label}</button>)}
-    </nav>
-    <details className="stats-disclosure">
-      <summary><Settings2 size={16} aria-hidden="true" /> View settings {repeats && <span className="text-xs text-gray-300">· Rewatches included</span>}</summary>
-      <div className="grid gap-3 px-4 pb-4 text-sm text-gray-300">
-        <label className="flex items-center gap-2"><input type="checkbox" checked={repeats} onChange={e => setRepeats(e.target.checked)} />Include logged anime rewatches</label>
-        {editableGroups && <label className="flex items-center gap-2"><input type="checkbox" checked={remember} onChange={e => changeRemember(e.target.checked)} />Remember my Stats preferences on this browser</label>}
-        {editableGroups && preferenceError && <p className="text-xs text-amber-200" role="alert">Browser storage is unavailable.</p>}
-      </div>
-    </details>
+    <div className="stats-view-toolbar">
+      <nav aria-label="Analytics views" className="anilog-segments stats-nav">
+        {views.map(([id, label, Icon]) => <button type="button" key={id} aria-pressed={tab === id} onClick={() => { setScorePreview(null); setTab(id); }}><Icon size={16} aria-hidden="true" />{label}</button>)}
+      </nav>
+      <details className="stats-settings">
+        <summary className="anilog-control"><Settings2 size={16} aria-hidden="true" /> View settings <ChevronDown size={14} aria-hidden="true" /></summary>
+        <div className="anilog-glass stats-settings-panel">
+          <label><input type="checkbox" checked={repeats} onChange={e => setRepeats(e.target.checked)} />Include logged anime rewatches</label>
+          {editableGroups && <label><input type="checkbox" checked={remember} onChange={e => changeRemember(e.target.checked)} />Remember Stats preferences on this browser</label>}
+          {editableGroups && preferenceError && <p className="py-2 text-xs text-amber-200" role="alert">Browser storage is unavailable.</p>}
+        </div>
+      </details>
+    </div>
     {tab === 'overview' && <>
       <dl className="stats-metrics">
         {summaryMetrics.map(({ label, value, Icon }) => <div key={label} className="stats-metric">
@@ -158,7 +164,7 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
     </>}
     {(tab === 'overview' || tab === 'franchises') && <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 items-center">
       <div className="flex flex-wrap items-center gap-2"><span className="text-xs text-gray-400">Group by</span>
-        <div className="anilog-segments stats-nav-small" role="group" aria-label="Group franchises by">{(['universe', 'franchise'] as const).map(value => <button key={value} aria-pressed={grouping === value} onClick={() => setGrouping(value)}>{value === 'universe' ? 'Universe' : 'Series'}</button>)}</div>
+        <div className="anilog-segments stats-nav-small" role="group" aria-label="Group franchises by">{(['universe', 'franchise'] as const).map(value => <button key={value} aria-pressed={grouping === value} onClick={() => { setGrouping(value); setGroupLimit(20); }}>{value === 'universe' ? 'Universe' : 'Series'}</button>)}</div>
       </div>
       <div className="flex items-center gap-2 text-xs text-gray-400"><span role="status">{catalogueState.loading ? `Checking catalogue relationships · ${catalogueState.done}/${catalogueState.total}` : `${catalogueState.done}/${catalogueState.total} catalogue identities checked`}</span><button type="button" title="Check catalogue relationships" aria-label="Check catalogue relationships" disabled={catalogueState.loading || !catalogueState.total} onClick={retryCatalogue} className="anilog-control size-11 shrink-0 !p-0"><RotateCcw size={15} aria-hidden="true" /></button></div>
       {catalogueState.error && <p role="alert" className="basis-full text-xs text-amber-300">{catalogueState.error} Reviewed identities and cached relationships remain available.</p>}
@@ -234,21 +240,22 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
       </div>
       {selectedInsight.entries.length > insightLimit && <button type="button" className="anilog-control" onClick={() => setInsightLimit(limit => limit + 12)}>Show more titles</button>}
     </section>}
+    {tab === 'taste' && <TastePanel entries={entries} format={format} showcases={showcases} onFormat={changeFormat} onSelect={onSelect} />}
     {tab === 'franchises' && <section className="stats-panel space-y-3">
       <div className="stats-panel-heading"><h2>Franchise rankings</h2><span>{grouping === 'universe' ? countLabel(groups.length, 'universe') : `${groups.length.toLocaleString()} series`}</span></div>
-      <div className="stats-controls"><label className="anilog-search-field"><Search size={16} aria-hidden="true" /><input aria-label="Search franchises" placeholder="Search franchises or titles" className={input} value={query} onChange={e => setQuery(e.target.value)} /></label><select aria-label="Rank franchises by" value={metric} onChange={e => setMetric(e.target.value)} className={input}><option value="time">Time invested</option>{(format === 'all' || mangaMode) && <option value="chapters">Chapters read</option>}<option value="titles">Title count</option><option value="score">Mean score</option></select></div>
+      <div className="stats-controls"><label className="anilog-search-field"><Search size={16} aria-hidden="true" /><input aria-label="Search franchises" placeholder="Search franchises or titles" className={input} value={query} onChange={e => { setQuery(e.target.value); setGroupLimit(20); }} /></label><select aria-label="Rank franchises by" value={metric} onChange={e => { setMetric(e.target.value); setGroupLimit(20); }} className={input}><option value="time">Time invested</option>{(format === 'all' || mangaMode) && <option value="chapters">Chapters read</option>}<option value="titles">Title count</option><option value="score">Mean score</option></select></div>
       {storageError && <p role="alert" className="text-amber-300 text-sm">{storageError}</p>}
-      {groups.map(g => {
+      {groups.slice(0, groupLimit).map(g => {
         const onlyManga = g.entries.every(mangaEntry);
         return <details key={g.id} className="stats-franchise">
         <summary className="stats-franchise-heading">
           <ChevronDown size={15} className="stats-franchise-chevron shrink-0" aria-hidden="true" />
-          {cover(g.entries[0]) && <img src={cover(g.entries[0])} alt="" loading="lazy" decoding="async" className="w-9 h-12 rounded object-cover shrink-0" />}
+          <span className="stats-franchise-art" aria-hidden="true">{cover(g.entries[0]) && <img src={cover(g.entries[0])} alt="" loading="lazy" decoding="async" />}</span>
           <div className="flex-1 min-w-0"><span className="text-sm font-semibold [overflow-wrap:anywhere]">{g.name}</span>
             <p className="text-xs text-gray-300 mt-1">{countLabel(g.entries.length, 'listing')} · {g.completed.toLocaleString()} completed · {g.scores.length ? `${average(g.scores).toFixed(2)} mean` : 'Unrated'}</p>
             {g.franchises.length > 1 && <p className="text-xs stats-link mt-1">{g.franchises.length} connected series</p>}
           </div>
-          <span className="text-sm font-semibold shrink-0 text-right tabular-nums">
+          <span className="stats-franchise-total text-sm font-semibold tabular-nums">
             {(metric === 'chapters' || onlyManga) ? countLabel(g.chapters, 'chapter') : (g.minutes || !g.unknownTimeCount ? hours(g.minutes) : 'Unlogged')}
             {metric !== 'chapters' && g.chapters > 0 && !onlyManga && <span className="block text-xs font-normal text-gray-300">{countLabel(g.chapters, 'chapter')}</span>}
             {metric === 'time' && onlyManga && g.minutes > 0 && <span className="block text-xs font-normal text-gray-300">{hours(g.minutes)}</span>}
@@ -266,6 +273,7 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
         </div>
         </details>;
       })}{!groups.length && <p className="text-gray-400 py-4">No matching franchises.</p>}
+      {groups.length > groupLimit && <button type="button" className="anilog-control" onClick={() => setGroupLimit(limit => limit + 20)}>Show more groups</button>}
       <details className="stats-disclosure text-xs"><summary>How rankings work</summary><p className="px-4 pb-3 text-gray-300">Only saved library entries contribute to totals.{editableGroups ? ' Custom group edits stay in this browser.' : ''}</p></details>
     </section>}
     {tab === 'timeline' && <section className="stats-panel space-y-4">
@@ -278,8 +286,8 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
       {yearRows.length > 0 && <div className="stats-year-grid">
         {yearRows.map(([value, row]) => <button key={value} onClick={() => setYear(year === value ? 'all' : value)} aria-pressed={year === value} className="stats-year">
           <span className="text-sm font-semibold">{value}</span>
-          <span className="text-sm text-gray-300">{countLabel(row.entries.length, 'title')}{(row.minutes > 0 || (!mangaMode && !row.chapters)) && ` · ${hours(row.minutes)}`}</span>
-          {(mangaMode || row.chapters > 0) && <span className="text-xs text-emerald-200">{countLabel(row.chapters, 'chapter')} read</span>}
+          <span className="grid gap-1"><span className="text-sm text-gray-300">{countLabel(row.entries.length, 'title')}{(row.minutes > 0 || (!mangaMode && !row.chapters)) && ` · ${hours(row.minutes)}`}</span>
+          {(mangaMode || row.chapters > 0) && <span className="text-xs text-emerald-200">{countLabel(row.chapters, 'chapter')} read</span>}</span>
           <span className="stats-progress" aria-hidden="true"><span style={{ width: `${row.entries.length / maxYear * 100}%` }} /></span>
         </button>)}
       </div>}

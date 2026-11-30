@@ -1,4 +1,4 @@
-import { safeArtwork, type ShowcaseItem } from './profile-identity';
+import { safeArtwork, validShowcaseId, type ShowcaseItem } from './profile-identity';
 import { profileMediaId, profileIsVn } from './profile';
 
 export type Artwork = ShowcaseItem;
@@ -63,4 +63,32 @@ export async function searchProfileArtwork(query: string, kind: 'anime' | 'vn' |
     id: `anilist:${item.id}`, title: String(item.title?.english || item.title?.romaji || '').slice(0, 200),
     imageUrl: item.coverImage.large, source: 'anilist', kind,
   }));
+}
+
+export async function loadCharacterTitleLinks(characterIds: string[], source: 'anilist' | 'vndb') {
+  const ids = [...new Set(characterIds.filter(id => validShowcaseId(id, source, 'characters')))].slice(0, 8);
+  if (!ids.length) return {};
+  const signal = AbortSignal.timeout(15000);
+  if (source === 'anilist') {
+    const data = await requestAniListArtwork(`query ($ids: [Int]) {
+      Page(perPage: 8) { characters(id_in: $ids) {
+        id
+        media(perPage: 20, sort: POPULARITY_DESC) { nodes { id isAdult } }
+      } }
+    }`, { ids: ids.map(id => Number(id.slice(8))) }, signal);
+    return Object.fromEntries((data?.Page?.characters || []).map(character => [
+      `anilist:${character.id}`, (character.media?.nodes || []).filter(media => !media.isAdult).map(media => `anilist:${media.id}`),
+    ])) as Record<string, string[]>;
+  }
+
+  const filters = ids.map(id => ['id', '=', id.slice(5)]);
+  const response = await fetch('https://api.vndb.org/kana/character', {
+    method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ filters: filters.length > 1 ? ['or', ...filters] : filters[0], fields: 'vns.id,vns.spoiler', results: 8 }),
+  });
+  if (!response.ok) throw new Error('VNDB character appearances are unavailable.');
+  const { results } = await response.json();
+  return Object.fromEntries((results || []).map(character => [
+    `vndb:${character.id}`, (character.vns || []).filter(vn => vn.spoiler === 0).map(vn => vn.id),
+  ])) as Record<string, string[]>;
 }
