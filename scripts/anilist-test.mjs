@@ -71,6 +71,20 @@ test('Discover shares its public request and reuses recent results', async t => 
   assert.equal(fetch.mock.callCount(), 1);
 });
 
+test('combined title search requests both media types and cancels when the caller changes queries', async t => {
+  const caller = new AbortController();
+  t.mock.method(globalThis, 'fetch', async (_url, { body, signal }) => {
+    const { query, variables } = JSON.parse(body);
+    assert.match(query, /anime: Page[\s\S]+type: ANIME/);
+    assert.match(query, /manga: Page[\s\S]+type: MANGA/);
+    assert.deepEqual(variables, { search: 'Steins Gate', perPage: 20 });
+    return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+  });
+  const search = api.searchAniListTitles('Steins Gate', 20, caller.signal);
+  caller.abort();
+  await assert.rejects(search, { name: 'AbortError' });
+});
+
 test('search keeps its timeout active through body parsing and maps results', async t => {
   const timer = mockTimeout(t);
   t.mock.method(globalThis, 'fetch', async (url, options) => {

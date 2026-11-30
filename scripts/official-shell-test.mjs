@@ -40,7 +40,7 @@ for (const field of ['favorite', 'priority', 'personalTags', 'onQuickIncrement']
 
 const app = text('App');
 assert.doesNotMatch(app.slice(app.indexOf('const pageVariants'), app.indexOf('const pageTransition')), /filter:|blur\(/, 'navigation must not rasterize a full-page blur');
-assert.match(app, /guestMode \? \['search', 'discovery'\] : \['home', 'search', 'discovery', 'social', 'stats'\]/);
+assert.match(app, /guestMode \? \['search'\] : \['home', 'search', 'social', 'stats'\]/);
 assert.match(app, /navItem === 'stats' && <StatsIcon/);
 assert.match(app, /onClick=\{\(\) => setPage\(navItem\)\}/);
 assert.match(app, /<MouseTrail themeId=\{themeId\} active=\{showTrail && !reducedMotion\}/);
@@ -62,7 +62,8 @@ for (const page of ['SearchPage', 'SchedulePage', 'DecksPage']) {
 }
 assert.match(app, /isNotificationsOpen && !guestMode && <NotificationCenter key=\{userId\}/);
 for (const action of ["setPage('schedule')", "setPage('decks')"]) assert.ok(text('CommandPalette').includes(action));
-assert.match(app, /case "social": return guestMode\s*\? <DiscoveryPage[^>]+readOnly[^>]*>\s*:\s*<SocialPage/);
+assert.match(app, /case "social": return guestMode\s*\? cataloguePage\s*:\s*<SocialPage/);
+assert.match(text('getPageFromPath'), /pathname === '\/discover'.+return 'search'/);
 assert.match(text('NotificationCenter'), /subscribeCommunityActivity\(db, appId, userId, authors/);
 assert.match(text('fetchMediaDetails'), /AbortSignal.timeout\(15_000\)/);
 assert.match(text('exportUserData'), /URL.revokeObjectURL\(url\)/);

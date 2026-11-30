@@ -75,7 +75,7 @@ import {
   DeciderModal, JournalView, exportUserData,
   fetchMediaDetails, logActivity, normalizeTitle,
 } from "../App";
-import { getAniListAiringSchedule, getAniListDiscovery, getAniListPersonalized, getAniListSeasonal, getAniListUserAnimeList, getPopularAniListTitles, searchAniList, searchAniListManga, searchAniListTitles } from "../services/anilist";
+import { getAniListAiringSchedule, getAniListDiscovery, getAniListPersonalized, getAniListSeasonal, getAniListUserAnimeList, getPopularAniListTitles, searchAniListTitles } from "../services/anilist";
 import { planImport, importPayload, progressActivityContext, resetBackup } from "../services/tracking";
 import { progressActivityData, saveQuickProgress } from '../services/quick-progress';
 import { MediaFollowing } from './MediaFollowing';
@@ -592,16 +592,16 @@ function VnCatalogue({ onSelect }) {
         renderTile={(novel, open) => <AnimeCard anime={novel} onCardClick={open} catalogueMeta={vnCatalogueMeta(novel)} />} />;
 }
 
-const searchTypes = [['anime', 'Anime'], ['manga', 'Manga'], ['vn', 'Visual novels'], ['all', 'All titles']] as const;
-const searchStarters = [
-    { type: 'anime', heading: 'Anime', titles: ['Frieren', 'Cowboy Bebop', 'Attack on Titan'] },
-    { type: 'manga', heading: 'Manga', titles: ['One Piece', 'Berserk', 'Witch Hat Atelier'] },
-    { type: 'vn', heading: 'Visual novels', titles: ['Steins;Gate', 'The House in Fata Morgana', 'The Silver Case'] },
-] as const;
+const searchTypes = [['all', 'All titles'], ['anime', 'Anime'], ['manga', 'Manga'], ['vn', 'Visual novels']] as const;
+const mediaNames = { anime: 'Anime', manga: 'Manga', vn: 'Visual novel' };
+const catalogueTitle = (item: Awaited<ReturnType<typeof searchAniListTitles>>[number]) => ({
+    ...item.attributes, id: item.id, kitsuId: item.id, mediaType: item.mediaType,
+});
+type CatalogueSearchTitle = ReturnType<typeof catalogueTitle> | Awaited<ReturnType<typeof browseVns>>['items'][number];
 
-export function SearchPage({ db, userId, username, onConfetti, onSignIn = undefined, onDismissSharedTitle = undefined, readOnly = false }) {
+export function SearchPage({ db, userId, username, onConfetti = undefined, onSignIn = undefined, onDismissSharedTitle = undefined, readOnly = false }) {
     const [query, setQuery] = useState('');
-    const [searchType, setSearchType] = useState<(typeof searchTypes)[number][0]>('all');
+    const [filter, setFilter] = useState<(typeof searchTypes)[number][0]>('all');
     const [recentSearches, setRecentSearches] = useState<string[]>(() => {
         try {
             const value = JSON.parse(localStorage.getItem('anilog_recent_title_search') || '[]');
@@ -609,33 +609,45 @@ export function SearchPage({ db, userId, username, onConfetti, onSignIn = undefi
         } catch { return []; }
     });
     const [searchAttempt, setSearchAttempt] = useState(0);
-    const [result, setResult] = useState<{ key: string; titles: any[]; failures: string[] }>(null);
+    const [result, setResult] = useState<{ key: string; titles: CatalogueSearchTitle[]; failures: string[] }>(null);
     const [selected, setSelected] = useState(null);
     const [params, setParams] = useSearchParams();
     const linkedTitle = params.get('title');
-    const { theme, setPage } = useContext(ThemeContext);
+    const [browseStarted, setBrowseStarted] = useState(linkedTitle === null);
+    const input = useRef<HTMLInputElement>(null);
+    const { theme } = useContext(ThemeContext);
     const term = query.trim();
     const ready = term.length >= 2;
-    const key = JSON.stringify([term, searchType, searchAttempt]);
-    const current = result?.key === key ? result : null;
+    const key = JSON.stringify([term, searchAttempt]);
+    const current = ready && result?.key === key ? result : null;
+    const counts = { all: current?.titles.length || 0, anime: 0, manga: 0, vn: 0 };
+    for (const title of current?.titles || []) counts[title.mediaType]++;
+    const visible = (current?.titles || []).filter(title => filter === 'all' || title.mediaType === filter);
+
+    useEffect(() => {
+        if (linkedTitle === null) setBrowseStarted(true);
+    }, [linkedTitle]);
 
     useEffect(() => {
         if (!ready) return;
         const controller = new AbortController();
         const timer = setTimeout(async () => {
-            const requests: [string, Promise<any[]>][] = [];
-            if (searchType !== 'vn') {
-                const lookup = searchType === 'all' ? searchAniListTitles : searchType === 'manga' ? searchAniListManga : searchAniList;
-                const label = searchType === 'all' ? 'Anime and manga' : searchType === 'manga' ? 'Manga' : 'Anime';
-                const asTitles = (items: Awaited<ReturnType<typeof searchAniList>>) =>
-                    items.map(item => ({ ...item.attributes, id: item.id, kitsuId: item.id, mediaType: item.mediaType }));
-                requests.push([label, findSimilarTitles(term, text => lookup(text).then(asTitles), controller.signal, () => getPopularAniListTitles(searchType).then(asTitles))]);
-            }
-            if (searchType === 'vn' || searchType === 'all') {
-                const lookup = (text: string) => browseVns(text, VN_FILTER_DEFAULTS, 1,
-                    AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])).then(result => result.items);
-                requests.push(['Visual novels', findSimilarTitles(term, lookup, controller.signal, () => lookup(''))]);
-            }
+            // Share AniList requests across anime and manga, including overlapping retry terms.
+            const aniListRequests = new Map<string, ReturnType<typeof searchAniListTitles>>();
+            const lookupAniList = (text: string) => {
+                if (!aniListRequests.has(text)) aniListRequests.set(text, searchAniListTitles(text, 20, controller.signal));
+                return aniListRequests.get(text);
+            };
+            const lookupByType = (type: 'anime' | 'manga') => findSimilarTitles(term, text =>
+                lookupAniList(text).then(items => items.filter(item => item.mediaType === type).map(catalogueTitle)), controller.signal,
+                () => getPopularAniListTitles('all').then(items => items.filter(item => item.mediaType === type).map(catalogueTitle)));
+            const lookupVn = (text: string) => browseVns(text, VN_FILTER_DEFAULTS, 1,
+                AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])).then(data => data.items);
+            const requests: [string, Promise<CatalogueSearchTitle[]>][] = [
+                ['Anime', lookupByType('anime')],
+                ['Manga', lookupByType('manga')],
+                ['Visual novels', findSimilarTitles(term, lookupVn, controller.signal, () => lookupVn(''))],
+            ];
             const settled = await Promise.allSettled(requests.map(([, request]) => request));
             if (controller.signal.aborted) return;
             setResult({
@@ -645,8 +657,12 @@ export function SearchPage({ db, userId, username, onConfetti, onSignIn = undefi
             });
         }, 350);
         return () => { clearTimeout(timer); controller.abort(); };
-    }, [key, ready, searchType, term]);
+    }, [key, ready, term]);
 
+    function search(value: string) {
+        setQuery(value);
+        setFilter('all');
+    }
     function closeLinkedTitle() {
         const next = new URLSearchParams(params);
         next.delete('title');
@@ -661,55 +677,59 @@ export function SearchPage({ db, userId, username, onConfetti, onSignIn = undefi
     }
 
     return <div className="min-w-0 space-y-5">
-        <h1 className="text-3xl font-black tracking-tight text-white sm:text-4xl">Search</h1>
-        <div role="group" aria-label="Search media type" className="flex w-fit max-w-full flex-wrap gap-1 rounded-xl border border-white/10 bg-white/5 p-1">
-            {searchTypes.map(([id, label]) => <button key={id} type="button" aria-pressed={searchType === id}
-                onClick={() => setSearchType(id)} className={`min-h-10 rounded-lg px-3 text-xs font-bold transition-colors sm:px-4 ${searchType === id ? 'bg-white text-black' : 'text-gray-400 hover:text-white'}`}>{label}</button>)}
-        </div>
-        <div className="relative">
-            <SearchIcon aria-hidden="true" className={`pointer-events-none absolute left-3 top-1/2 size-5 -translate-y-1/2 ${theme.accentText}`} />
-            <input type="search" aria-label="Search titles" maxLength={100} value={query} onChange={event => setQuery(event.target.value)}
-                placeholder={searchType === 'anime' ? 'Search anime…' : searchType === 'manga' ? 'Search manga…' : searchType === 'vn' ? 'Search visual novels…' : 'Search anime, manga, and visual novels…'}
-                className="block min-h-12 w-full min-w-0 rounded-xl border border-white/15 bg-white/5 py-2 pl-11 pr-4 text-white placeholder:text-gray-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/70" />
-        </div>
+        <header className="space-y-4">
+            <h1 className="text-3xl font-black tracking-tight text-white sm:text-4xl">Discover</h1>
+            <div className="relative">
+                <SearchIcon aria-hidden="true" className={`pointer-events-none absolute left-3 top-1/2 size-5 -translate-y-1/2 ${theme.accentText}`} />
+                <input ref={input} type="search" aria-label="Search titles" maxLength={100} value={query} onChange={event => search(event.target.value)}
+                    placeholder="Search anime, manga, and visual novels…"
+                    className="block min-h-12 w-full min-w-0 rounded-xl border border-white/15 bg-white/5 py-2 pl-11 pr-14 text-white placeholder:text-gray-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/70 [&::-webkit-search-cancel-button]:appearance-none" />
+                {query && <button type="button" aria-label="Clear search" onClick={() => { search(''); input.current?.focus(); }} className="absolute right-0.5 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-lg text-gray-400 hover:bg-white/10 hover:text-white"><CloseIcon size={17} aria-hidden="true" /></button>}
+            </div>
+        </header>
         {!ready && term && <p className="text-sm text-gray-400">Enter at least 2 characters.</p>}
-        {!term && <div className="space-y-5">
-            {recentSearches.length > 0 && <section aria-label="Recent searches" className="rounded-2xl border border-white/10 bg-white/5 p-4 sm:p-5">
-                <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold text-white">Recent searches</h2><button type="button" className="min-h-10 px-2 text-xs text-gray-300 hover:text-white" onClick={() => {
+        {!term && !linkedTitle && recentSearches.length > 0 && <details className="rounded-xl border border-white/10 bg-white/[0.035] px-4">
+            <summary className="min-h-11 cursor-pointer content-center text-sm font-semibold text-gray-300">Recent searches</summary>
+            <div className="flex flex-wrap items-center gap-2 pb-3">
+                {recentSearches.map(value => <button key={value} type="button" onClick={() => search(value)} className="min-h-11 max-w-full rounded-lg bg-white/5 px-3 text-sm text-gray-200 [overflow-wrap:anywhere] hover:bg-white/10">{value}</button>)}
+                <button type="button" className="min-h-11 px-2 text-xs text-gray-300 hover:text-white" onClick={() => {
                     setRecentSearches([]);
                     try { localStorage.removeItem('anilog_recent_title_search'); } catch { /* Storage may be disabled. */ }
-                }}>Clear recent searches</button></div>
-                <div className="flex flex-wrap gap-2">{recentSearches.map(value => <button key={value} type="button" onClick={() => { setSearchType('all'); setQuery(value); }} className="min-h-11 max-w-full rounded-lg bg-white/5 px-3 text-sm text-gray-200 [overflow-wrap:anywhere] hover:bg-white/10">{value}</button>)}</div>
-            </section>}
-            <section aria-label="Search ideas">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="text-lg font-semibold text-white">Try a title</h2>
-                    <button type="button" className={`min-h-11 rounded-lg px-2 text-sm font-semibold hover:bg-white/5 ${theme.accentText}`} onClick={() => setPage('discovery')}>Browse Discover</button>
-                </div>
-                <div className="grid gap-3 sm:grid-cols-3">{searchStarters.map(group => <div key={group.type} className="rounded-2xl border border-white/10 bg-white/5 p-4 sm:p-5">
-                    <h3 className={`mb-2 text-sm font-bold ${theme.accentText}`}>{group.heading}</h3>
-                    <ul className="divide-y divide-white/10">{group.titles.map(value => <li key={value}><button type="button" className="flex min-h-11 w-full items-center justify-between gap-3 rounded-md px-2 text-left text-sm text-gray-200 hover:bg-white/10" onClick={() => { setSearchType(group.type); setQuery(value); }}>
-                        {value}<SearchIcon size={15} aria-hidden="true" className="shrink-0 text-gray-400" />
-                    </button></li>)}</ul>
-                </div>)}</div>
-            </section>
+                }}>Clear recent searches</button>
+            </div>
+        </details>}
+        {(browseStarted || linkedTitle === null) && <div hidden={Boolean(term || linkedTitle)}>
+            <DiscoveryPage db={db} userId={userId} readOnly={readOnly} onSelect={setSelected} />
         </div>}
-        {ready && !current && <p role="status" className="py-10 text-sm text-gray-400">Searching…</p>}
-        {ready && current?.failures.length > 0 && <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-rose-500/25 p-3 text-sm text-rose-200">
-            <span>Could not search {current.failures.join(' and ').toLowerCase()}.</span>
+        {ready && !current && <p role="status" className="py-10 text-sm text-gray-400">Searching anime, manga, and visual novels…</p>}
+        {current && <div role="group" aria-label="Filter search results" className="flex w-fit max-w-full flex-wrap gap-1 rounded-xl border border-white/10 bg-white/5 p-1">
+            {searchTypes.map(([id, label]) => <button key={id} type="button" aria-pressed={filter === id}
+                onClick={() => setFilter(id)} className={`min-h-11 rounded-lg px-3 text-xs font-bold transition-colors sm:px-4 ${filter === id ? 'bg-white text-black' : 'text-gray-300 hover:bg-white/10 hover:text-white'}`}>
+                {label} <span className="ml-1 tabular-nums opacity-60">{counts[id]}</span>
+            </button>)}
+        </div>}
+        {current?.failures.length > 0 && <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-rose-500/25 p-3 text-sm text-rose-200">
+            <span>Could not search {current.failures.join(', ').toLowerCase()}.</span>
             <button type="button" onClick={() => setSearchAttempt(value => value + 1)} className="min-h-10 rounded-lg bg-white/10 px-3 font-semibold text-white">Retry</button>
         </div>}
-        {ready && current && !current.failures.length && !current.titles.length && <p role="status" className="break-words py-10 text-gray-400">No results for “{term}”.</p>}
-        {ready && current?.titles.length > 0 && <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-5 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-            {current.titles.map(media => <div key={media.id} className="min-w-0">
-                <AnimeCard anime={media} onCardClick={() => openResult(media)} catalogueMeta={media.mediaType === 'vn' ? vnCatalogueMeta(media) : undefined} />
-                {searchType === 'all' && <p className={`mt-1 text-xs ${theme.accentText}`}>{media.mediaType === 'vn' ? 'Visual novel' : media.mediaType === 'manga' ? 'Manga' : 'Anime'}</p>}
-            </div>)}
+        {current && !visible.length && (!current.failures.length || current.titles.length > 0) &&
+            <p role="status" className="break-words py-10 text-gray-400">{filter === 'all' ? 'No' : `No ${searchTypes.find(([id]) => id === filter)[1].toLowerCase()}`} results for “{term}”.</p>}
+        {visible.length > 0 && <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-5 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+            {visible.map(media => {
+                const rating = 'averageRating' in media ? Number(media.averageRating) : 0;
+                const meta = media.mediaType === 'vn' ? vnCatalogueMeta(media) : {
+                    communityScore: rating > 0 ? `${(rating / 10).toFixed(1)}/10` : '',
+                };
+                return <div key={media.id} className="min-w-0">
+                    <AnimeCard anime={media} onCardClick={() => openResult(media)} catalogueMeta={{ ...meta, mediaLabel: filter === 'all' ? mediaNames[media.mediaType] : undefined }} />
+                    {filter === 'all' && <p className="mt-1"><ActivityMediaBadge mediaId={media.id} /></p>}
+                </div>;
+            })}
         </div>}
         {linkedTitle !== null ? <SharedTitlePopup key={linkedTitle} id={sharedTitleId(linkedTitle)} onClose={closeLinkedTitle}
             {...{ db, userId, username, onConfetti, onSignIn, readOnly }} /> :
-            selected && <AnimeDetailsModal anime={selected} db={db} userId={userId} ownerId={userId} username={username}
-                onClose={() => setSelected(null)} onComplete={onConfetti} readOnly={readOnly} />}
+            selected && <AnimeDetailsModal key={selected.kitsuId || selected.id} anime={selected} db={db} userId={userId} ownerId={userId} username={username}
+                onClose={() => setSelected(null)} onComplete={onConfetti} onSignIn={onSignIn} readOnly={readOnly} />}
     </div>;
 }
 
@@ -1740,16 +1760,31 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
 }
 
 // --- Discovery Page (Seasonal Hub) ---
-export function DiscoveryPage({ db, userId, username, readOnly = false }) {
+function DiscoveryPage({ db, userId, readOnly, onSelect }) {
     const [type, setType] = useState('anime');
-    const [selected, setSelected] = useState(null);
-    return <div className="space-y-5 pb-20">
-        <div role="group" aria-label="Discover media type" className="flex w-fit gap-2 rounded-xl border border-white/10 bg-white/5 p-1">
-            {[['anime', 'Anime'], ['vn', 'Visual novels']].map(([value, label]) => <button key={value} type="button" aria-pressed={type === value} onClick={() => setType(value)} className={`rounded-lg px-4 py-1.5 text-xs font-bold transition-colors ${type === value ? 'bg-white text-black shadow' : 'text-gray-400 hover:text-white'}`}>{label}</button>)}
+    return <section aria-label="Browse catalogue" className="min-w-0 space-y-5">
+        <div role="group" aria-label="Browse media type" className="flex w-fit max-w-full flex-wrap gap-1 rounded-xl border border-white/10 bg-white/5 p-1">
+            {searchTypes.slice(1).map(([value, label]) => <button key={value} type="button" aria-pressed={type === value} onClick={() => setType(value)} className={`min-h-11 rounded-lg px-4 text-xs font-bold transition-colors ${type === value ? 'bg-white text-black' : 'text-gray-300 hover:bg-white/10 hover:text-white'}`}>{label}</button>)}
         </div>
-        {type === 'anime' ? <AnimeDiscoveryPage db={db} userId={userId} username={username} readOnly={readOnly} /> : <VnCatalogue onSelect={setSelected} />}
-        {selected && <AnimeDetailsModal key={selected.id} anime={selected} db={db} userId={userId} ownerId={userId} username={username} readOnly={readOnly} onClose={() => setSelected(null)} />}
-    </div>;
+        {type === 'anime' ? <AnimeDiscoveryPage db={db} userId={userId} readOnly={readOnly} onSelect={onSelect} />
+            : type === 'manga' ? <MangaDiscovery onSelect={onSelect} /> : <VnCatalogue onSelect={onSelect} />}
+    </section>;
+}
+
+function MangaDiscovery({ onSelect }) {
+    const [manga, setManga] = useState(null);
+    const [failed, setFailed] = useState(false);
+    const [attempt, setAttempt] = useState(0);
+    useEffect(() => {
+        let active = true;
+        getPopularAniListTitles('manga').then(items => { if (active) setManga(items); })
+            .catch(() => { if (active) setFailed(true); });
+        return () => { active = false; };
+    }, [attempt]);
+    if (failed) return <p role="alert" className="py-8 text-sm text-rose-200">Manga charts could not be loaded. <button type="button" className="min-h-11 px-2 underline" onClick={() => { setFailed(false); setAttempt(value => value + 1); }}>Retry</button></p>;
+    if (!manga) return <AnimeCarouselSkeleton title="Loading popular manga…" />;
+    if (!manga.length) return <p role="status" className="py-8 text-sm text-gray-400">No manga in the chart right now.</p>;
+    return <AnimeCarousel title="Popular manga" animeList={manga} onAnimeClick={onSelect} isKitsuList />;
 }
 
 function SeasonalCharts({ onSelect }) {
@@ -1783,57 +1818,52 @@ function SeasonalCharts({ onSelect }) {
     </section>;
 }
 
-function AnimeDiscoveryPage({ db, userId, username, readOnly }) {
-    const [trending, setTrending] = useState([]);
-    const [topAiring, setTopAiring] = useState([]);
-    const [upcoming, setUpcoming] = useState([]);
-    const [topRated, setTopRated] = useState([]);
-    const [personalized, setPersonalized] = useState([]);
-    const [tasteGenres, setTasteGenres] = useState([]);
-    const [loading, setLoading] = useState(true);
-    const [selectedAnime, setSelectedAnime] = useState(null);
+function AnimeDiscoveryPage({ db, userId, readOnly, onSelect }) {
+    const [discovery, setDiscovery] = useState<Awaited<ReturnType<typeof getAniListDiscovery>>>(null);
+    const [chartError, setChartError] = useState(false);
+    const [attempt, setAttempt] = useState(0);
+    const [recommend, setRecommend] = useState(false);
+    const [recommendations, setRecommendations] = useState<{ items: Awaited<ReturnType<typeof getAniListPersonalized>>; genres: string[] } | null>(null);
+    const [recommendError, setRecommendError] = useState(false);
     const { theme } = useContext(ThemeContext);
 
     useEffect(() => {
-        let isMounted = true;
-        const fetchData = async () => {
-            setLoading(true);
+        let active = true;
+        getAniListDiscovery(10).then(data => { if (active) setDiscovery(data); })
+            .catch(() => { if (active) setChartError(true); });
+        return () => { active = false; };
+    }, [attempt]);
+
+    useEffect(() => {
+        if (!recommend || !db || !userId || readOnly) return;
+        let active = true;
+        const load = async () => {
             try {
-                const discovery = await getAniListDiscovery(10);
-                if (!isMounted) return;
-                setTrending(discovery.trending);
-                setTopAiring(discovery.airing);
-                setUpcoming(discovery.upcoming);
-                setTopRated(discovery.rated);
-                setLoading(false);
-                if (db && userId && !readOnly) {
-                  try {
-                    const listSnapshot = await getDocs(collection(db, `artifacts/${appId}/public/data/users/${userId}/animeList`));
-                    const entries: any[] = listSnapshot.docs.map(entryDoc => ({ ...entryDoc.data(), id: entryDoc.id }));
-                    const watchedIds = new Set(entries.map(entry => String(entry.kitsuId || entry.id)));
-                    const genreScores: Record<string, number> = {};
-                    entries.forEach(entry => (entry.genres || []).forEach(genre => {
-                        genreScores[genre] = (genreScores[genre] || 0) + Math.max(1, Number(entry.score || 5));
-                    }));
-                    const topTasteGenres = Object.entries(genreScores).sort((a, b) => Number(b[1]) - Number(a[1])).slice(0, 3).map(([genre]) => genre);
-                    const personalResults = (await getAniListPersonalized(topTasteGenres, 18)).filter(media => !watchedIds.has(String(media.id)));
-                    if (isMounted) { setPersonalized(personalResults); setTasteGenres(topTasteGenres); }
-                  } catch (error) {
-                    console.error('Personalized discovery unavailable:', error);
-                  }
-                }
-            } catch (err) {
-                console.error("Discovery fetch error:", err);
-                if (isMounted) setLoading(false);
-            }
+                const snapshot = await getDocsFromServer(collection(db, `artifacts/${appId}/public/data/users/${userId}/animeList`));
+                if (!active) return;
+                const entries = snapshot.docs.map(entry => ({ ...entry.data(), id: entry.id })).filter(entry => profileMediaType(entry) === 'anime');
+                const ids = new Set(entries.map(profileMediaId));
+                const genreScores = new Map<string, number>();
+                entries.forEach((entry: any) => (entry.genres || []).forEach(genre => {
+                    genreScores.set(genre, (genreScores.get(genre) || 0) + Math.max(1, Number(entry.score || 5)));
+                }));
+                const genres = [...genreScores].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([genre]) => genre);
+                const items = (await getAniListPersonalized(genres, 18)).filter(media => !ids.has(media.id));
+                if (active) setRecommendations({ items, genres });
+            } catch { if (active) setRecommendError(true); }
         };
-        fetchData();
-        return () => { isMounted = false; };
-    }, [db, userId, readOnly]);
+        void load();
+        return () => { active = false; };
+    }, [db, userId, readOnly, recommend]);
 
+    if (chartError) return <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-rose-500/25 p-4 text-sm text-rose-200">
+        Anime charts could not be loaded.
+        <button type="button" onClick={() => { setChartError(false); setAttempt(value => value + 1); }} className="min-h-11 rounded-lg bg-white/10 px-3 font-semibold text-white">Retry</button>
+    </div>;
+    if (!discovery) return <AnimeCarouselSkeleton title="Loading anime charts…" />;
+
+    const { trending, airing: topAiring, upcoming, rated: topRated } = discovery;
     const heroAnime = trending[0];
-
-    if (loading) return <div className="space-y-12"><AnimeCarouselSkeleton title="Loading Hub..." /><AnimeCarouselSkeleton title="..." /></div>;
 
     return (
         <div className="space-y-12 pb-20">
@@ -1841,23 +1871,23 @@ function AnimeDiscoveryPage({ db, userId, username, readOnly }) {
                 <motion.section initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="discover-feature group" aria-label="Trending spotlight">
                     <img src={heroAnime.attributes.coverImage?.original || heroAnime.attributes.coverImage?.large || heroAnime.attributes.posterImage?.large}
                         className="absolute inset-0 w-full h-full object-cover transition-transform duration-1000 group-hover:scale-105"
-                        alt="" fetchPriority="high" decoding="async" referrerPolicy="no-referrer" />
+                        alt="" {...{ fetchpriority: 'high' }} decoding="async" referrerPolicy="no-referrer" />
                     <div className="discover-feature-shade" />
                     <div className="discover-feature-copy space-y-3">
                         <p className="text-xs font-semibold uppercase text-cyan-200">Trending now</p>
                         <h2 className="discover-feature-title text-white">{heroAnime.attributes.canonicalTitle}</h2>
                         {heroAnime.attributes.synopsis && <p className="max-w-xl text-sm text-gray-200 leading-relaxed line-clamp-2">{heroAnime.attributes.synopsis}</p>}
                         <div className="flex flex-wrap items-center gap-4 pt-2">
-                            <button type="button" onClick={() => setSelectedAnime(heroAnime)} className="rounded-lg bg-white px-4 py-2.5 text-sm font-bold text-black transition hover:bg-gray-200 active:scale-[0.98]">View details</button>
+                            <button type="button" onClick={() => onSelect(heroAnime)} className="rounded-lg bg-white px-4 py-2.5 text-sm font-bold text-black transition hover:bg-gray-200 active:scale-[0.98]">View details</button>
                             {Number(heroAnime.attributes.averageRating) > 0 && <span className="flex items-center gap-1.5 text-sm font-semibold text-white"><StarIcon size={16} className="text-amber-300" />{heroAnime.attributes.averageRating}%</span>}
                         </div>
                     </div>
                 </motion.section>
             )}
 
-            <SeasonalCharts onSelect={setSelectedAnime} />
+            <SeasonalCharts onSelect={onSelect} />
 
-            <AnimeCarousel title="Trending Now" animeList={trending} onAnimeClick={setSelectedAnime} isKitsuList={true} />
+            <AnimeCarousel title="Trending Now" animeList={trending} onAnimeClick={onSelect} isKitsuList={true} />
             
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-12">
                 <div className="space-y-6">
@@ -1867,7 +1897,7 @@ function AnimeDiscoveryPage({ db, userId, username, readOnly }) {
                     </h3>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
                         {topAiring.slice(0, 6).map(anime => (
-                            <AnimeCard key={anime.id} anime={{...anime.attributes, id: anime.id, kitsuId: anime.id}} onCardClick={() => setSelectedAnime(anime)} />
+                            <AnimeCard key={anime.id} anime={{...anime.attributes, id: anime.id, kitsuId: anime.id}} onCardClick={() => onSelect(anime)} />
                         ))}
                     </div>
                 </div>
@@ -1878,27 +1908,24 @@ function AnimeDiscoveryPage({ db, userId, username, readOnly }) {
                     </h3>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
                         {upcoming.slice(0, 6).map(anime => (
-                            <AnimeCard key={anime.id} anime={{...anime.attributes, id: anime.id, kitsuId: anime.id}} onCardClick={() => setSelectedAnime(anime)} />
+                            <AnimeCard key={anime.id} anime={{...anime.attributes, id: anime.id, kitsuId: anime.id}} onCardClick={() => onSelect(anime)} />
                         ))}
                     </div>
                 </div>
             </div>
 
-            <AnimeCarousel title="All-Time Masterpieces" animeList={topRated} onAnimeClick={setSelectedAnime} isKitsuList={true} />
+            <AnimeCarousel title="All-Time Masterpieces" animeList={topRated} onAnimeClick={onSelect} isKitsuList={true} />
 
-            {personalized.length > 0 && <section className="space-y-4"><AnimeCarousel title="Personalized Picks" animeList={personalized} onAnimeClick={setSelectedAnime} isKitsuList={true} /><p className={`text-xs ${theme.accentText}`}>{tasteGenres.join(' · ')}</p></section>}
-
-            {selectedAnime && (
-                <AnimeDetailsModal 
-                    anime={selectedAnime.attributes ? selectedAnime : { ...selectedAnime, attributes: selectedAnime }}
-                    onClose={() => setSelectedAnime(null)} 
-                    db={db} 
-                    userId={userId} 
-                    ownerId={userId} 
-                    username={username} 
-                    readOnly={readOnly}
-                />
-            )}
+            {!readOnly && db && userId && <section className="space-y-4 rounded-xl border border-white/10 bg-white/[0.035] p-4 sm:p-5">
+                <h3 className="text-lg font-bold text-white">Personalized picks</h3>
+                {!recommend && <button type="button" onClick={() => { setRecommendError(false); setRecommend(true); }} className={`min-h-11 rounded-lg px-4 text-sm font-semibold text-white ${theme.button}`}>Show recommendations</button>}
+                {recommend && !recommendations && !recommendError && <p role="status" className="text-sm text-gray-400">Finding anime for your library…</p>}
+                {recommendError && <p role="alert" className="text-sm text-rose-200">Recommendations could not be loaded. <button type="button" className="min-h-11 px-2 underline" onClick={() => { setRecommendError(false); setRecommend(false); }}>Try again</button></p>}
+                {recommendations && (recommendations.items.length ? <>
+                    <AnimeCarousel title="Recommended anime" animeList={recommendations.items} onAnimeClick={onSelect} isKitsuList />
+                    {recommendations.genres.length > 0 && <p className={`text-xs ${theme.accentText}`}>{recommendations.genres.join(' · ')}</p>}
+                </> : <p role="status" className="text-sm text-gray-400">No new recommendations for your library right now.</p>)}
+            </section>}
         </div>
     );
 }
@@ -2507,50 +2534,43 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
                <p className="text-gray-400 text-xs mt-2">Account settings · Library: {libraryVisibilityLabels[libraryVisibility]}</p>
            </div>
            <div className="flex flex-wrap gap-1 bg-white/5 p-1 rounded-lg">
-               {['settings', 'overview', 'journal'].map(tab => (
-                   <button 
+               {([['settings', 'Settings'], ['overview', 'Library overview'], ['statistics', 'Statistics'], ['journal', 'Private journal']] as const).map(([tab, label]) => (
+                   <button
                     key={tab}
                     onClick={() => setActiveTab(tab)}
-                    className={`px-4 py-2 rounded-lg text-xs font-bold uppercase transition-all ${activeTab === tab ? 'bg-white text-black shadow-lg' : 'text-gray-400 hover:text-white'}`}
+                    aria-pressed={activeTab === tab}
+                    className={`min-h-10 rounded-lg px-3 text-xs font-bold transition-colors ${activeTab === tab ? 'bg-white text-black' : 'text-gray-300 hover:text-white'}`}
                    >
-                       {tab === 'overview' ? 'Library overview' : tab === 'journal' ? 'Private journal' : tab}
+                       {label}
                    </button>
                ))}
            </div>
       </div>
       {activeTab !== 'settings' && accountDataError && <p role="alert" className="text-sm text-rose-300">{accountDataError}</p>}
       {activeTab !== 'settings' && accountLoading && <p role="status" className="text-sm text-gray-400">Loading account data…</p>}
-      {activeTab === 'statistics' && !accountLoading && !accountDataError && <AnalyticsDashboard entries={myList} userId={userId} onSelect={setProfileSelection} />}
+      {activeTab === 'statistics' && !accountLoading && !accountDataError && <AnalyticsDashboard key={userId} entries={myList} userId={userId} onSelect={setProfileSelection} />}
       {profileSelection && <AnimeDetailsModal key={profileSelection.kitsuId || profileSelection.id} anime={profileSelection} onClose={() => setProfileSelection(null)} db={db} userId={userId} ownerId={userId} username={username} />}
       {activeTab === 'overview' && !accountLoading && !accountDataError && <section className="border-b border-white/10 pb-6"><div className="flex items-center justify-between gap-4 mb-4"><h3 className="text-lg font-semibold">Library activity</h3><button onClick={() => setActiveTab('statistics')} className="text-sm text-cyan-200 hover:text-white">View statistics</button></div><div className="grid grid-cols-2 sm:grid-cols-5 gap-3">{Object.entries(analyze(myList, {}, false, { catalogue }).statuses).map(([status, count]) => <div key={status} className="border-l-2 border-cyan-300/40 pl-3"><p className="text-2xl font-semibold">{count}</p><p className="text-xs text-gray-400 capitalize">{status === 'watching' ? 'Watching / reading' : status}</p></div>)}</div><div className="mt-5 flex flex-wrap gap-3">{myList.filter(entry => entry.status === 'watching').map(entry => <button key={entry.kitsuId || entry.id} onClick={() => setProfileSelection(entry)} className="flex items-center gap-3 text-left min-w-0 max-w-full"><img src={entry.imageUrl} alt="" className="w-10 h-14 object-cover rounded" /><span className="text-sm break-words">{entry.title}</span></button>)}</div></section>}
       
       {activeTab === 'overview' && !accountLoading && !accountDataError && (
-          <>
-            {/* Stats Panel */}
-            <div className="bg-[#0f111a] border border-white/5 rounded-xl p-8 shadow-xl">
-                <div className="grid grid-cols-3 divide-x divide-white/5">
-                    <div className="text-center">
-                        <p className="text-3xl font-black text-[#3db4f2] mb-1">{stats.total}</p>
-                        <p className="text-xs font-bold text-gray-500 uppercase tracking-widest">Total Titles</p>
-                    </div>
-                    <div className="text-center">
-                        <p className="text-3xl font-black text-[#3db4f2] mb-1">{stats.timePending ? '…' : stats.daysWatched}</p>
-                        <p className="text-xs font-bold text-gray-500 uppercase tracking-widest">Days Consumed</p>
-                    </div>
-                    <div className="text-center">
-                        <p className="text-3xl font-black text-[#3db4f2] mb-1">{stats.meanScore}</p>
-                        <p className="text-xs font-bold text-gray-500 uppercase tracking-widest">Mean Score</p>
-                    </div>
+          <div className="anilog-stats space-y-4">
+            <section className="stats-panel space-y-4">
+                <h3 className="font-semibold">Library summary</h3>
+                <dl className="stats-metrics">
+                    <div className="stats-metric"><dt>Total titles</dt><dd>{stats.total.toLocaleString()}</dd></div>
+                    <div className="stats-metric"><dt>Days of known time</dt><dd>{stats.timePending ? '…' : stats.daysWatched}</dd></div>
+                    <div className="stats-metric"><dt>Mean score</dt><dd>{stats.meanScore}</dd></div>
+                </dl>
+                <div className="space-y-1.5">
+                    <div className="flex justify-between gap-2 text-xs text-gray-300"><span>{stats.completed} completed</span><span>{stats.completionRate}% of library</span></div>
+                    <div className="stats-progress" aria-hidden="true"><span style={{ width: `${stats.completionRate}%` }} /></div>
                 </div>
-                <div className="mt-8 h-2 overflow-hidden rounded-full bg-white/5"><div className="h-full rounded-full bg-[#3db4f2]" style={{ width: `${stats.completionRate}%` }} /></div><div className="mt-2 flex justify-between text-[10px] font-bold text-gray-600"><span>{stats.completed} completed</span><span>{stats.completionRate}% of library</span></div>
-            </div>
-
-            {/* Activity Heatmap */}
-            <div className="p-6 bg-white/5 backdrop-blur-xl border border-white/10 rounded-3xl shadow-2xl">
-                <h3 className="text-xl font-black text-white mb-4">Activity Heatmap</h3>
-                <ActivityHeatmap data={activityData} theme={theme} />
-            </div>
-          </>
+            </section>
+            <section className="stats-panel">
+                <div className="stats-panel-heading mb-3"><h3 className="font-semibold">Activity heatmap</h3><span>Last 60 days</span></div>
+                <ActivityHeatmap data={activityData} />
+            </section>
+          </div>
       )}
 
       {activeTab === 'journal' && !accountLoading && !accountDataError && (
@@ -2709,7 +2729,7 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
   );
 }
 
-function ActivityHeatmap({ data, theme }) {
+function ActivityHeatmap({ data }) {
     const days = useMemo(() => {
         const today = new Date();
         today.setHours(0, 0, 0, 0);
@@ -2955,10 +2975,22 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
       {(['anime', 'vn', 'characters']).includes(module) && <IdentityShowcase kind={module as 'anime' | 'vn' | 'characters'} identity={identity} />}
       {!visitor && module === 'activity' && <div className="grid lg:grid-cols-2 gap-8 border-t border-white/10 pt-7">
         <section className="min-w-0"><h2 className="text-lg font-semibold mb-4">Recent activity</h2>
-          {activityLoading ? <p className="text-sm text-gray-500">Loading activity...</p> : activityError ? <p className="text-sm text-gray-500">{activityError}</p> : groupProgressActivity(activityData).slice(0, 5).map(item => <div key={item.id} className="flex gap-3 py-3 border-b border-white/5 min-w-0">{item.animeImageUrl && <img src={item.animeImageUrl} alt="" loading="lazy" className="w-9 h-12 rounded object-cover shrink-0" />}<div className="min-w-0"><p className="text-sm text-gray-300 break-words">{item.context} <ActivityMediaBadge mediaId={activityTitle(item)?.kitsuId} /><span className="text-white font-medium">{item.animeTitle}</span></p>{item.noteContent && <details className="text-xs text-gray-400 mt-2"><summary className="cursor-pointer">{item.spoiler ? 'Spoiler note' : 'Note'}</summary><p className="mt-2 break-words">{item.noteContent}</p></details>}<p className="text-xs text-gray-500 mt-1">{item.timestamp?.seconds ? new Date(item.timestamp.seconds * 1000).toLocaleDateString() : ''}</p></div></div>)}
+          {activityLoading ? <p className="text-sm text-gray-400">Loading activity…</p> : activityError ? <p role="alert" className="text-sm text-gray-400">{activityError}</p> : groupProgressActivity(activityData).slice(0, 5).map(item => {
+            const media = activityTitle(item);
+            return <div key={item.id} className="flex gap-3 py-3 border-b border-white/10 min-w-0">
+              {item.animeImageUrl && <img src={item.animeImageUrl} alt="" loading="lazy" decoding="async" className="w-9 h-12 rounded object-cover shrink-0" />}
+              <div className="min-w-0">
+                <p className="text-sm text-gray-300 [overflow-wrap:anywhere]">{item.context} <ActivityMediaBadge mediaId={media?.kitsuId} /> {media
+                  ? <button type="button" onClick={() => openEntry(media)} className={`text-left font-medium hover:underline ${theme.accentText}`}>{item.animeTitle}</button>
+                  : <span className="text-white font-medium">{item.animeTitle}</span>}</p>
+                {item.noteContent && <details className="text-xs text-gray-400 mt-2"><summary className="cursor-pointer">{item.spoiler ? 'Spoiler note' : 'Note'}</summary><p className="mt-2 break-words">{item.noteContent}</p></details>}
+                <ActivityTime timestamp={item.timestamp} />
+              </div>
+            </div>;
+          })}
           {!activityLoading && !activityError && !activityData.length && <p className="text-sm text-gray-500">No recent activity.</p>}
         </section>
-        <section className="min-w-0"><h2 className="text-lg font-semibold mb-4">Activity</h2><div className="overflow-x-auto">{!activityLoading && !activityError && <ActivityHeatmap data={activityData} theme={theme} />}</div><p className="text-xs text-gray-500 mt-3">Based on the most recent 20 activity events.</p></section>
+        <section className="min-w-0"><h2 className="text-lg font-semibold mb-4">Activity</h2><div className="overflow-x-auto">{!activityLoading && !activityError && <ActivityHeatmap data={activityData} />}</div><p className="text-xs text-gray-500 mt-3">Based on the most recent 20 activity events.</p></section>
       </div>}
       </React.Fragment>)}
     </div>}
@@ -2982,7 +3014,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
                     </div>
                 </div>
             )}
-    {tab === 'stats' && !libraryPrivate && !loadError && (loading ? <p role="status" className="py-12 text-gray-400">Loading statistics...</p> : <AnalyticsDashboard key={targetUid} entries={list} userId={targetUid} title={`${targetUsername}'s Statistics`} editableGroups={false} onSelect={openEntry} />)}
+    {tab === 'stats' && !libraryPrivate && !loadError && (loading ? <p role="status" className="py-12 text-gray-400">Loading statistics…</p> : <AnalyticsDashboard key={targetUid} entries={list} userId={targetUid} title={visitor ? `${targetUsername}'s Statistics` : 'Your Stats'} editableGroups={!visitor} onSelect={openEntry} />)}
     {tab === "compare" && !libraryPrivate && !readOnly && currentUserId && targetUid !== currentUserId && (
                 <div className="space-y-6">
                     {compareLoading && <p role="status" className="text-gray-400">Loading comparison...</p>}

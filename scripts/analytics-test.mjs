@@ -64,25 +64,36 @@ const dashboardSource = await readFile(new URL('../features/Analytics.tsx', impo
 const tree = ts.createSourceFile('Analytics.tsx', dashboardSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const declarations = tree.statements.filter(ts.isImportDeclaration).length;
 const body = tree.statements.slice(declarations).map(n => n.getText(tree).replace(/^export /, '')).join('\n');
-function render(tab, format = 'all', data = entries) {
+function render(tab, format = 'all', data = entries, { editableGroups = true, preferences } = {}) {
   let index = 0;
-  const state = { 0: tab, 2: format };
-  const iconBindings = Object.fromEntries(['ChevronDown', 'Pencil', 'RotateCcw', 'Search', 'X', 'Clock3', 'Layers3', 'Check', 'BookOpen', 'Tv'].map(name => [name, icons[name]]));
-  const binding = { React, ...helpers, ...iconBindings, useFranchiseCatalogue: () => ({ catalogue: {}, state: { loading: false, done: 0, total: data.length }, retry() {} }), useMemo: callback => callback(), useState: initial => [Object.hasOwn(state, index) ? state[index++] : (index++, typeof initial === 'function' ? initial() : initial), () => {}], localStorage: { getItem: () => '{}' } };
+  const state = { 1: tab, ...(format ? { 3: format } : {}) };
+  const iconBindings = Object.fromEntries(dashboardSource.match(/import \{([^}]+)\} from 'lucide-react'/)[1].split(',').map(name => name.trim()).map(name => [name, icons[name]]));
+  const binding = { React, ...helpers, ...iconBindings, useFranchiseCatalogue: () => ({ catalogue: {}, state: { loading: false, done: 0, total: data.length }, retry() {} }), useEffect() {}, useMemo: callback => callback(), useState: initial => [Object.hasOwn(state, index) ? state[index++] : (index++, typeof initial === 'function' ? initial() : initial), () => {}], localStorage: { getItem: key => key === 'anilog:stats-view:test' ? JSON.stringify(preferences) : '{}' } };
   const js = compile(body).replace(/export \{\};?/, '');
   binding.RuntimeAudit = () => React.createElement('div', null, 'Runtime audit');
   const Dashboard = new Function(...Object.keys(binding), `${js}\nreturn AnalyticsDashboard;`)(...Object.values(binding));
-  return renderToStaticMarkup(React.createElement(Dashboard, { entries: data, userId: 'test', onSelect() {} }));
+  return renderToStaticMarkup(React.createElement(Dashboard, { entries: data, userId: 'test', editableGroups, onSelect() {} }));
 }
 test('all analytics tabs render real fixture and empty states without invalid numbers', () => {
   for (const tab of ['overview', 'franchises', 'timeline', 'lab', 'runtimes']) for (const data of [entries, []]) {
     const html = render(tab, 'all', data); assert.ok(!/NaN|Infinity/.test(html)); assert.match(html, /Counting &amp; estimates/);
   }
-  assert.match(render('overview'), /h-24/);
+  assert.match(render('overview'), /stats-score-chart/);
   assert.match(render('overview'), /stats-status-ribbon/);
   assert.match(render('overview'), /stats-time-tile/);
   assert.match(render('overview'), /class="stats-media"/);
   assert.match(render('franchises'), /Edit group for Story/);
   assert.match(render('lab'), /Daily minutes/);
   assert.match(render('timeline'), /Completion year/);
+  assert.match(render('timeline'), /datetime="2026-11-01"/i);
+});
+test('saved Stats preferences are opt-in and own-account only; reading filters explain the anime forecast', () => {
+  const preferences = { remember: true, format: 'manga', daily: 75, repeats: true };
+  const owner = render('lab', null, entries, { preferences });
+  assert.match(owner, /View anime queue/);
+  assert.match(owner, /Rewatches included/);
+  const visitor = render('lab', null, entries, { preferences, editableGroups: false });
+  assert.match(visitor, /aria-label="Daily minutes"[^>]*value="45"/);
+  assert.doesNotMatch(visitor, /Remember my Stats preferences|Rewatches included/);
+  assert.doesNotMatch(render('franchises', 'all', entries, { editableGroups: false }), /Edit group for/);
 });

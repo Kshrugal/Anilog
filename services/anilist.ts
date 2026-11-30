@@ -26,7 +26,7 @@ const MEDIA_FIELDS = `
   siteUrl
 `;
 
-async function queryAniList(query: string, variables: Record<string, unknown> = {}) {
+async function queryAniList(query: string, variables: Record<string, unknown> = {}, signal?: AbortSignal) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15_000);
   try {
@@ -34,7 +34,7 @@ async function queryAniList(query: string, variables: Record<string, unknown> = 
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ query, variables }),
-      signal: controller.signal,
+      signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
     });
     const payload = await response.json();
     if (!response.ok || payload.errors?.length) {
@@ -43,7 +43,7 @@ async function queryAniList(query: string, variables: Record<string, unknown> = 
     }
     return payload.data;
   } catch (error) {
-    if ((error as Error)?.name === 'AbortError') throw new Error('AniList took too long to respond. Please try again.', { cause: error });
+    if (controller.signal.aborted && !signal?.aborted) throw new Error('AniList took too long to respond. Please try again.', { cause: error });
     throw error;
   } finally {
     clearTimeout(timeout);
@@ -156,7 +156,7 @@ export async function searchAniListManga(search: string, perPage = 20) {
   return (data.Page?.media || []).map(mapAniListMedia);
 }
 
-export async function searchAniListTitles(search: string, perPage = 20) {
+export async function searchAniListTitles(search: string, perPage = 20, signal?: AbortSignal) {
   const data = await queryAniList(`query ($search: String!, $perPage: Int!) {
     anime: Page(page: 1, perPage: $perPage) {
       media(search: $search, type: ANIME, isAdult: false, sort: [SEARCH_MATCH, POPULARITY_DESC]) { ${MEDIA_FIELDS} }
@@ -164,7 +164,7 @@ export async function searchAniListTitles(search: string, perPage = 20) {
     manga: Page(page: 1, perPage: $perPage) {
       media(search: $search, type: MANGA, format_in: [MANGA, ONE_SHOT], isAdult: false, sort: [SEARCH_MATCH, POPULARITY_DESC]) { ${MEDIA_FIELDS} }
     }
-  }`, { search, perPage });
+  }`, { search, perPage }, signal);
   return [...(data.anime?.media || []), ...(data.manga?.media || [])].map(mapAniListMedia);
 }
 

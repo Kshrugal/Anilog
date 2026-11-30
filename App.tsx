@@ -23,6 +23,7 @@ import { useProfileIdentity } from './features/useProfileIdentity';
 import { followedIds, FOLLOWER_ACTIVITY_AUDIENCE, recentActivityId, subscribeCommunityActivity } from './services/community-activity';
 import { activityTitle } from './services/media-following';
 import { ActivityMediaBadge } from './features/ActivityMediaBadge';
+import { ActivityTime } from './features/ActivityTime';
 import { setFollowing, type FollowNotice } from './services/follows';
 import { useFollowInbox } from './features/useFollowInbox';
 import { usernameSearchKey } from './services/people-search';
@@ -72,7 +73,6 @@ import {
   Dices as DiceIcon,
   Heart as HeartIcon,
   FileText as DocumentTextIcon,
-  Compass as CompassIcon,
   Bell as BellIcon,
   CalendarDays as ScheduleIcon,
   Layers3 as DecksIcon,
@@ -119,7 +119,6 @@ export function AniLogMark({ className = "text-2xl" }) {
 const PAGE_PATHS = {
   home: '/',
   search: '/search',
-  discovery: '/discover',
   social: '/social',
   schedule: '/schedule',
   decks: '/decks',
@@ -128,18 +127,18 @@ const PAGE_PATHS = {
 };
 
 const PAGE_META = {
-  home: ['AniLog — Your Anime & Visual Novel Tracker', 'Track your anime and visual novel progress, ratings, notes, and favorites.'],
-  search: ['Search Anime, Manga & Visual Novels — AniLog', 'Search AniList and VNDB to find your next anime, manga, or visual novel.'],
-  discovery: ['Discover Anime — AniLog', 'Explore trending, airing, upcoming, and top-rated anime powered by AniList.'],
+  home: ['AniLog — Anime, Manga & Visual Novel Tracker', 'Track your anime, manga, and visual novel progress, ratings, notes, and favorites.'],
+  search: ['Discover Anime, Manga & Visual Novels — AniLog', 'Search AniList and VNDB to find your next anime, manga, or visual novel.'],
   social: ['Anime Activity & Friends — AniLog', 'Explore community activity and public anime profiles on AniLog.'],
   schedule: ['Anime Airing Schedule — AniLog', 'See the next seven days of anime releases in your local timezone.'],
   decks: ['Community Anime & VN Decks — AniLog', 'Explore and publish shareable curated anime and visual novel collections.'],
-  stats: ['Your Anime Stats — AniLog', 'Explore your watch time, ratings, genres, milestones, and anime history.'],
+  stats: ['Your Stats — AniLog', 'Explore your library, watch and reading time, ratings, genres, and milestones.'],
   profile: ['Account Settings — AniLog', 'Manage your AniLog appearance, private journal, data, and favorites.'],
   user_profile: ['Community Profile — AniLog', 'View an AniLog community member’s public anime profile and library.'],
 };
 
 const getPageFromPath = (pathname) => {
+  if (pathname === '/discover' || pathname === '/discover/') return 'search';
   if (pathname.startsWith('/users/')) return 'user_profile';
   return Object.entries(PAGE_PATHS).find(([, path]) => path === pathname)?.[0] || 'home';
 };
@@ -693,7 +692,7 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
     const cardKeyboardProps = {
         role: 'button',
         tabIndex: 0,
-        'aria-label': `Open details for ${title}`,
+        'aria-label': `Open details for ${title}${catalogueMeta?.mediaLabel ? ` (${catalogueMeta.mediaLabel})` : ''}`,
         'aria-description': catalogueMeta ? [catalogueMeta.subtitle, catalogueMeta.communityScore && `Community score ${catalogueMeta.communityScore}`].filter(Boolean).join('. ') : undefined,
         onKeyDown: (event) => {
             if (event.target !== event.currentTarget || event.repeat) return;
@@ -828,11 +827,13 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
             </motion.div>
             
             <h3 className="h-9 font-bold text-sm text-gray-200 line-clamp-2 leading-tight group-hover:text-white transition-colors">{title}</h3>
-            {catalogueMeta && <p className="mt-1 min-h-4 truncate text-xs tabular-nums text-gray-400">{catalogueMeta.subtitle}</p>}
+            {catalogueMeta?.subtitle && <p className="mt-1 min-h-4 truncate text-xs tabular-nums text-gray-400">{catalogueMeta.subtitle}</p>}
             {isVn ? (
                 progress > 0 && <p className="text-[10px] font-bold text-gray-500 mt-1 uppercase tracking-wider">{progress}% READ</p>
             ) : (
-                (isManga ? total > 0 || progress > 0 : total > 0) && <p className="text-[10px] font-bold text-gray-500 mt-1 uppercase tracking-wider">{isManga ? profileProgress(anime) : `${progress} / ${total} EP`}</p>
+                (total > 0 || (isManga && progress > 0)) && <p className="text-[10px] font-bold text-gray-400 mt-1 uppercase tracking-wider">
+                    {anime.watchedEpisodes == null ? `${total.toLocaleString()} ${isManga ? (total === 1 ? 'chapter' : 'chapters') : (total === 1 ? 'episode' : 'episodes')}` : isManga ? profileProgress(anime) : `${progress} / ${total} EP`}
+                </p>
             )}
         </motion.div>
     );
@@ -867,7 +868,7 @@ export function AnimeCarousel({ title, animeList = [], onAnimeClick, isKitsuList
 }
 
 // --- Global Command Palette ---
-function CommandPalette({ isOpen, onClose, setPage, theme, setThemeId, userId }) {
+function CommandPalette({ isOpen, onClose, setPage, setThemeId, userId }) {
     const [query, setQuery] = useState("");
     const inputRef = useRef(null);
 
@@ -879,7 +880,7 @@ function CommandPalette({ isOpen, onClose, setPage, theme, setThemeId, userId })
         const q = query.toLowerCase();
         const actions = [
             { id: 'home', label: 'Go to Home', icon: <HomeIcon />, action: () => setPage('home') },
-            { id: 'search', label: 'Go to Search', icon: <SearchIcon />, action: () => setPage('search') },
+            { id: 'search', label: 'Search & Discover', icon: <SearchIcon />, action: () => setPage('search') },
             { id: 'stats', label: 'Go to Stats', icon: <StatsIcon />, action: () => setPage('stats') },
             ...(userId ? [{ id: 'social', label: 'Go to Social', icon: <SocialIcon />, action: () => setPage('social') }] : []),
             { id: 'schedule', label: 'Open Airing Schedule', icon: <ScheduleIcon />, action: () => setPage('schedule') },
@@ -895,7 +896,7 @@ function CommandPalette({ isOpen, onClose, setPage, theme, setThemeId, userId })
         }));
 
         return [...actions, ...themes].filter(a => a.label.toLowerCase().includes(q));
-    }, [query]);
+    }, [query, setPage, setThemeId, userId]);
 
     if (!isOpen) return null;
 
@@ -1062,7 +1063,6 @@ const loadPages = () => import('./features/Pages');
 const AuthPage = lazy(() => loadPages().then(module => ({ default: module.AuthPage })));
 const HomePage = lazy(() => loadPages().then(module => ({ default: module.HomePage })));
 const SearchPage = lazy(() => loadPages().then(module => ({ default: module.SearchPage })));
-const DiscoveryPage = lazy(() => loadPages().then(module => ({ default: module.DiscoveryPage })));
 const SocialPage = lazy(() => loadPages().then(module => ({ default: module.SocialPage })));
 const SchedulePage = lazy(() => loadPages().then(module => ({ default: module.SchedulePage })));
 const DecksPage = lazy(() => loadPages().then(module => ({ default: module.DecksPage })));
@@ -1162,7 +1162,7 @@ function NotificationCenter({ db, userId, onClose, setPage, openUserProfile, onO
                 <CommunityAvatar name={notice.username} portrait={portraits[notice.userId]} />
                 <span className="min-w-0 break-words">
                   {notice.direction === 'outgoing' ? 'You followed ' : ''}<b className="text-white">{notice.username}</b>{notice.direction === 'incoming' ? ' followed you' : ''}
-                  {notice.timestamp && <span className="block text-xs text-gray-500">{new Date(notice.timestamp.seconds * 1000).toLocaleString()}</span>}
+                  {notice.timestamp && <ActivityTime timestamp={notice.timestamp} className="block text-xs text-gray-400" />}
                 </span>
               </button>
               {notice.direction === 'incoming' && following && (following.includes(notice.userId)
@@ -1170,7 +1170,7 @@ function NotificationCenter({ db, userId, onClose, setPage, openUserProfile, onO
                 : <button type="button" aria-label={`Follow back ${notice.username}`} disabled={pending !== null} onClick={() => void followBack(notice)} className="rounded-lg bg-blue-500/20 px-2.5 py-1.5 text-xs font-semibold text-blue-200 hover:bg-blue-500/30 disabled:opacity-50">{pending === notice.userId ? 'Following...' : 'Follow back'}</button>)}
             </div>)}
           </section>}
-          {loading ? <p className="p-8 text-center text-sm text-gray-500">Loading activity…</p> : error ? <p role="alert" className="p-8 text-center text-sm text-gray-400">Activity could not be loaded.</p> : items.length ? items.map(item => <button key={item.id} onClick={() => { onClose(); openUserProfile({ uid: item.userId, username: item.username }); }} className="flex w-full items-start gap-3 rounded-lg p-3 text-left transition-colors hover:bg-white/5"><CommunityAvatar name={item.username} portrait={portraits[item.userId]} /><span className="min-w-0"><span className="block text-xs leading-relaxed text-gray-300"><b className="text-white">{item.username || 'Someone'}</b> {item.context || item.type} <ActivityMediaBadge mediaId={activityTitle(item)?.kitsuId} /><b className="text-blue-300">{item.animeTitle}</b></span><span className="mt-1 block text-[10px] text-gray-600">{item.timestamp?.seconds ? new Date(item.timestamp.seconds * 1000).toLocaleString() : 'Just now'}</span></span></button>) : <div className="p-10 text-center"><BellIcon className="mx-auto h-6 w-6 text-gray-700" /><p className="mt-3 text-sm font-bold text-gray-400">No recent activity</p><p className="mt-1 text-xs text-gray-600">New activity from people you follow appears here.</p></div>}
+          {loading ? <p className="p-8 text-center text-sm text-gray-500">Loading activity…</p> : error ? <p role="alert" className="p-8 text-center text-sm text-gray-400">Activity could not be loaded.</p> : items.length ? items.map(item => <button key={item.id} onClick={() => { onClose(); openUserProfile({ uid: item.userId, username: item.username }); }} className="flex w-full items-start gap-3 rounded-lg p-3 text-left transition-colors hover:bg-white/5"><CommunityAvatar name={item.username} portrait={portraits[item.userId]} /><span className="min-w-0"><span className="block text-xs leading-relaxed text-gray-300"><b className="text-white">{item.username || 'Someone'}</b> {item.context || item.type} <ActivityMediaBadge mediaId={activityTitle(item)?.kitsuId} /><b className="text-blue-300">{item.animeTitle}</b></span><ActivityTime timestamp={item.timestamp} className="mt-1 block text-xs text-gray-400" /></span></button>) : <div className="p-10 text-center"><BellIcon className="mx-auto h-6 w-6 text-gray-700" /><p className="mt-3 text-sm font-bold text-gray-400">No recent activity</p><p className="mt-1 text-xs text-gray-600">New activity from people you follow appears here.</p></div>}
         </div>
         <button onClick={() => { setPage('social'); onClose(); }} className="border-t border-white/5 p-3 text-xs font-bold text-blue-400 hover:bg-white/5">Open community</button>
       </motion.aside>
@@ -1268,7 +1268,7 @@ export default function App() {
     document.querySelector('meta[property="twitter:title"]')?.setAttribute('content', title);
     document.querySelector('meta[property="twitter:description"]')?.setAttribute('content', description);
 
-    const canonicalUrl = `https://anilog.app${location.pathname === '/' ? '/' : location.pathname}`;
+    const canonicalUrl = `https://anilog.app${page === 'search' ? '/search' : location.pathname}`;
     document.querySelector('link[rel="canonical"]')?.setAttribute('href', canonicalUrl);
     document.querySelector('meta[property="og:url"]')?.setAttribute('content', canonicalUrl);
     document.querySelector('meta[property="twitter:url"]')?.setAttribute('content', canonicalUrl);
@@ -1288,7 +1288,7 @@ export default function App() {
     sessionStorage.setItem('anilog_guest', 'true');
     setGuestMode(true);
     setSignInTitle('');
-    if (!sharedTitle) navigate('/discover');
+    if (!sharedTitle) navigate('/search');
   }, [navigate, sharedTitle]);
 
   const leaveGuestMode = useCallback(() => {
@@ -1562,24 +1562,24 @@ export default function App() {
 
   const renderPage = () => {
     if (!db && ['social', 'decks', 'user_profile'].includes(page)) {
-      return <div className="py-24 text-center"><h1 className="text-xl font-bold text-white">Community unavailable</h1><p role="status" className="mt-3 text-sm text-gray-500">Firebase is not configured or could not initialize. Search, Discover, and Schedule are still available.</p><button onClick={() => setPage('discovery')} className="mt-5 rounded-lg bg-white px-4 py-2.5 text-sm font-bold text-black">Discover anime</button></div>;
+      return <div className="py-24 text-center"><h1 className="text-xl font-bold text-white">Community unavailable</h1><p role="status" className="mt-3 text-sm text-gray-400">Discover and Schedule are still available.</p><button onClick={() => setPage('search')} className="mt-5 rounded-lg bg-white px-4 py-2.5 text-sm font-bold text-black">Open Discover</button></div>;
     }
+    const cataloguePage = <SearchPage db={db} userId={userId} username={username} onConfetti={triggerConfetti} onSignIn={auth ? leaveGuestMode : undefined} onDismissSharedTitle={guestMode ? enterGuestMode : undefined} readOnly={guestMode} />;
     switch (page) {
       case "home": return guestMode
-        ? <DiscoveryPage db={db} userId={userId} username={username} readOnly />
+        ? cataloguePage
         : <HomePage key={userId} db={db} userId={userId} username={username} showToast={showToast} />;
-      case "search": return <SearchPage db={db} userId={userId} username={username} onConfetti={triggerConfetti} onSignIn={auth ? leaveGuestMode : undefined} onDismissSharedTitle={guestMode ? enterGuestMode : undefined} readOnly={guestMode} />;
-      case "discovery": return <DiscoveryPage db={db} userId={userId} username={username} readOnly={guestMode} />;
+      case "search": return cataloguePage;
       case "stats": return guestMode
-        ? <DiscoveryPage db={db} userId={userId} username={username} readOnly />
+        ? cataloguePage
         : <StatsPage db={db} userId={userId} username={username} />;
       case "social": return guestMode
-        ? <DiscoveryPage db={db} userId={userId} username={username} readOnly />
+        ? cataloguePage
         : <SocialPage key={userId} db={db} userId={userId} username={username} showToast={showToast} openUserProfile={openUserProfile} />;
       case "schedule": return <SchedulePage db={db} userId={userId} username={username} readOnly={guestMode} />;
       case "decks": return <DecksPage db={db} userId={userId} username={username} showToast={showToast} readOnly={guestMode} />;
       case "profile": return guestMode
-        ? <DiscoveryPage db={db} userId={userId} username={username} readOnly />
+        ? cataloguePage
         : <ProfilePage key={userId} db={db} userId={userId} username={username} setUsername={setUsername} showToast={showToast} openUserProfile={openUserProfile} />;
       case "user_profile": return viewTargetUser && viewTargetUser.uid === targetProfileUid
         ? <UserProfilePage key={targetProfileUid} db={db} currentUserId={userId} currentUsername={username} targetUser={viewTargetUser} showToast={showToast} setPage={setPage} onLogout={handleLogout} readOnly={guestMode} />
@@ -1591,12 +1591,12 @@ export default function App() {
   return (
     <ErrorBoundary>
       <ThemeContext.Provider value={{ theme, setThemeId, viewMode, setViewMode, showTrail, setShowTrail, setPage, sidebarCollapsed, setSidebarCollapsed, density, setDensity, showQuickTip, setShowQuickTip, showAmbient, setShowAmbient, backdrop, setBackdrop }}>
-      <div className="min-h-screen bg-[#050505] text-gray-100 font-sans flex flex-col relative overflow-hidden selection:bg-white/20">
+      <div className="min-h-screen bg-[#050505] text-gray-100 font-sans flex flex-col relative overflow-hidden selection:bg-white/20" style={{ '--scene-accent': theme.scrollbarThumb } as React.CSSProperties}>
         <ToastContainer toasts={toasts.filter(toast => !toast.action || (!guestMode && toast.action.userId === userId))} removeToast={removeToast} />
-        <CommandPalette isOpen={isCmdOpen} onClose={() => setIsCmdOpen(false)} setPage={setPage} theme={theme} setThemeId={setThemeId} userId={guestMode ? null : userId} />
+        <CommandPalette isOpen={isCmdOpen} onClose={() => setIsCmdOpen(false)} setPage={setPage} setThemeId={setThemeId} userId={guestMode ? null : userId} />
         
         {isNotificationsOpen && !guestMode && <NotificationCenter key={userId} db={db} userId={userId} onClose={closeNotifications} setPage={setPage} openUserProfile={openUserProfile} onOpenActivity={id => navigate(`/social?activity=${encodeURIComponent(id)}`)} notices={followInbox.notices} noticeError={followInbox.error} />}
-        <div className="anilog-backdrop" data-backdrop={backdrop} style={{ '--scene-accent': theme.scrollbarThumb } as React.CSSProperties} aria-hidden="true" />
+        <div className="anilog-backdrop" data-backdrop={backdrop} aria-hidden="true" />
         <StarField active={showAmbient && !reducedMotion} />
         <MouseTrail themeId={themeId} active={showTrail && !reducedMotion} />
 
@@ -1604,7 +1604,7 @@ export default function App() {
 
         <header className="anilog-header sticky top-0 z-30">
           <nav className="container mx-auto px-4 py-3 flex flex-wrap gap-x-1 gap-y-2 justify-between items-center">
-            <button type="button" aria-label="AniLog home" className={`text-2xl font-black text-transparent bg-clip-text bg-gradient-to-br ${theme.gradient} tracking-tight cursor-pointer drop-shadow-sm flex items-center gap-2`} onClick={() => setPage(guestMode ? 'discovery' : 'home')}>
+            <button type="button" aria-label="AniLog home" className={`text-2xl font-black text-transparent bg-clip-text bg-gradient-to-br ${theme.gradient} tracking-tight cursor-pointer drop-shadow-sm flex items-center gap-2`} onClick={() => setPage(guestMode ? 'search' : 'home')}>
               {APP_NAME}
             </button>
             <div className="ml-auto flex shrink-0 items-center space-x-0.5 sm:space-x-2">
@@ -1621,7 +1621,7 @@ export default function App() {
 
         {guestMode && (
           <div className="z-20 border-b border-blue-500/20 bg-blue-500/10 px-4 py-2 text-center text-xs text-blue-200">
-            You’re exploring in read-only guest mode. <button onClick={leaveGuestMode} className="font-bold text-white underline underline-offset-2">Sign in or create an account</button> to track anime.
+            You’re exploring in read-only guest mode. <button onClick={leaveGuestMode} className="font-bold text-white underline underline-offset-2">Sign in or create an account</button> to track your library.
           </div>
         )}
 
@@ -1641,13 +1641,13 @@ export default function App() {
         {/* Floating Magnetic Navigation Dock */}
         <div className="fixed bottom-[max(1.5rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-40 max-w-[calc(100%-1rem)]">
           <div className="relative flex items-center gap-2 px-3 py-2 bg-[#0a0a0a]/60 backdrop-blur-2xl rounded-2xl border border-white/10 shadow-2xl">
-            {(guestMode ? ['search', 'discovery'] : ['home', 'search', 'discovery', 'social', 'stats']).map((navItem) => {
+            {(guestMode ? ['search'] : ['home', 'search', 'social', 'stats']).map((navItem) => {
               const isActive = page === navItem;
               return (
                   <motion.button 
                       key={navItem}
-                      title={{home:"Home",search:"Search",discovery:"Discover",social:"Social",schedule:"Schedule",decks:"Decks",stats:"Stats"}[navItem]}
-                      aria-label={{home:"Home",search:"Search",discovery:"Discover",social:"Social",schedule:"Schedule",decks:"Decks",stats:"Stats"}[navItem]}
+                      title={{home:"Home",search:"Discover",social:"Social",schedule:"Schedule",decks:"Decks",stats:"Stats"}[navItem]}
+                      aria-label={{home:"Home",search:"Discover",social:"Social",schedule:"Schedule",decks:"Decks",stats:"Stats"}[navItem]}
                       aria-current={isActive ? "page" : undefined}
                       whileHover={{ scale: 1.1, y: -2 }}
                       whileTap={{ scale: 0.95 }} 
@@ -1666,7 +1666,6 @@ export default function App() {
                       <div className="relative z-10 [&>svg]:h-6 [&>svg]:w-6">
                           {navItem === 'home' && <HomeIcon />}
                           {navItem === 'search' && <SearchIcon />}
-                          {navItem === 'discovery' && <CompassIcon />}
                           {navItem === 'social' && <SocialIcon />}
                           {navItem === 'stats' && <StatsIcon />}
                       </div>
