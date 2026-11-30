@@ -79,41 +79,59 @@ export function subscribeCommunityActivity(db: Firestore, appId: string, viewerI
     const unique = new Map([...results.values()].flat().map(item => [item.id, item]));
     onItems(groupProgressActivity([...unique.values()]).slice(0, count));
   };
-  const stops = authorIds.map(authorId => {
+  const stops = [...new Set(authorIds)].map(authorId => {
     const own = authorId === viewerId;
-    const listen = (scope: 'own' | 'followers' | 'mutual') => onSnapshot(
-      own ? query(ref, where('userId', '==', viewerId), orderBy('timestamp', 'desc'), limit(Math.max(count, 100)))
-        : query(ref, where('userId', '==', authorId), where('sharedBy', '==', authorId),
-          ...(scope === 'followers' ? [where('audience', '==', FOLLOWER_ACTIVITY_AUDIENCE)] : []),
-          limit(Math.max(count, scope === 'followers' ? 25 : count))),
-      { includeMetadataChanges: true },
-      snapshot => {
-        const key = `${authorId}:${scope}`;
-        // Require server authorization before showing another account's activity.
-        if (!own && snapshot.metadata.fromCache) { results.delete(key); publish(); return; }
-        results.set(key, snapshot.docs.map(entry => ({ ...entry.data(), id: entry.id })));
-        publish();
-      }, error => {
-        results.delete(`${authorId}:${scope}`); publish();
-        if (own || error.code !== 'permission-denied') onError(error);
-      },
-    );
-    if (own) return listen('own');
-    const stopFollowers = listen('followers');
-    let stopPosts: (() => void) | undefined;
-    const stopProfile = onSnapshot(doc(db, `artifacts/${appId}/public/data/users/${authorId}`), profile => {
+    let scope: 'own' | 'followers' | 'mutual' | undefined;
+    let stopActivity: (() => void) | undefined;
+    let generation = 0;
+
+    function listen(nextScope: NonNullable<typeof scope>) {
+      if (scope === nextScope) return;
+      const currentGeneration = ++generation;
+      stopActivity?.();
+      scope = nextScope;
+      // Discard legacy mutual-only items before switching to the follower query.
+      if (results.delete(authorId)) publish();
+      stopActivity = onSnapshot(
+        own ? query(ref, where('userId', '==', viewerId), orderBy('timestamp', 'desc'), limit(Math.max(count, 100)))
+          : query(ref, where('userId', '==', authorId), where('sharedBy', '==', authorId),
+            ...(nextScope === 'followers' ? [where('audience', '==', FOLLOWER_ACTIVITY_AUDIENCE)] : []),
+            limit(Math.max(count, 25))),
+        { includeMetadataChanges: true },
+        snapshot => {
+          if (generation !== currentGeneration) return;
+          // Require server authorization before showing another account's activity.
+          if (!own && snapshot.metadata.fromCache) {
+            if (results.delete(authorId)) publish();
+            return;
+          }
+          results.set(authorId, snapshot.docs.map(entry => ({ ...entry.data(), id: entry.id })));
+          publish();
+        }, error => {
+          if (generation !== currentGeneration) return;
+          results.delete(authorId);
+          publish();
+          if (nextScope === 'mutual' && error.code === 'permission-denied') listen('followers');
+          else if (own || error.code !== 'permission-denied') onError(error);
+        },
+      );
+    }
+
+    if (own) {
+      listen('own');
+      return () => { generation++; stopActivity?.(); };
+    }
+    // Each author needs one activity query. The mutual query already includes follower updates.
+    const stopProfile = onSnapshot(doc(db, `artifacts/${appId}/public/data/users/${authorId}`), { includeMetadataChanges: true }, profile => {
+      if (profile.metadata.fromCache) return;
       const data = profile.data();
       const followsBack = followedIds(data?.followingIds || data?.friends || []).includes(viewerId);
-      if (followsBack && !stopPosts) stopPosts = listen('mutual');
-      if (!followsBack) {
-        stopPosts?.(); stopPosts = undefined;
-        results.delete(`${authorId}:mutual`); publish();
-      }
+      listen(followsBack ? 'mutual' : 'followers');
     }, error => {
-      stopPosts?.(); stopPosts = undefined;
-      results.delete(`${authorId}:mutual`); publish(); onError(error);
+      listen('followers');
+      onError(error);
     });
-    return () => { stopFollowers(); stopProfile(); stopPosts?.(); };
+    return () => { generation++; stopProfile(); stopActivity?.(); };
   });
   return () => stops.forEach(stop => stop());
 }

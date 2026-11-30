@@ -145,7 +145,15 @@ try {
   await denied(followerActivity(anonymous));
   await denied(followerActivity(env.authenticatedContext('legacy')));
   const followerReply = `${newUpdate}/interactions/follower-reply`;
-  await allowed(setDoc(doc(stranger.firestore(), followerReply), { userId: 'stranger', type: 'comment', text: 'Watching too' }));
+  const reply = { userId: 'stranger', username: 'Stranger', type: 'comment', text: 'Watching too', timestamp: serverTimestamp() };
+  await allowed(setDoc(doc(stranger.firestore(), followerReply), reply));
+  await allowed(updateDoc(doc(stranger.firestore(), followerReply), { text: 'Edited reply' }));
+  await denied(updateDoc(doc(stranger.firestore(), followerReply), { text: 'a'.repeat(501) }));
+  await denied(updateDoc(doc(stranger.firestore(), followerReply), { text: '   ' }));
+  await denied(updateDoc(doc(stranger.firestore(), followerReply), { text: 'Valid edit', username: 'Edited name' }));
+  await denied(updateDoc(doc(friend.firestore(), followerReply), { text: 'Edited by someone else' }));
+  await denied(setDoc(doc(stranger.firestore(), `${newUpdate}/interactions/like_stranger`), reply));
+  await denied(setDoc(doc(stranger.firestore(), `${newUpdate}/interactions/future-date`), { ...reply, timestamp: new Date(Date.now() + 60_000) }));
   const reactions = `${newUpdate}/interactions`;
   const noticePath = interactionId => `${root}/followInboxes/owner/items/react_follower-progress_${interactionId}`;
   const reactionNotice = (interactionId, kind) => ({
@@ -161,6 +169,10 @@ try {
   };
   await denied(setDoc(doc(stranger.firestore(), noticePath('not-written')), reactionNotice('not-written', 'like')));
   await allowed(notify('like_stranger', 'like'));
+  await denied(notify('another-like', 'like'));
+  await denied(notify('like_friend', 'like'));
+  await denied(notify('oversized-reply', 'comment', { text: 'a'.repeat(501) }));
+  await denied(notify('empty-reply', 'comment', { text: '  ' }));
   await allowed(notify('reply-notice', 'comment', { text: 'Great episode' }));
   await allowed(getDoc(doc(owner.firestore(), noticePath('reply-notice'))));
   await denied(getDoc(doc(friend.firestore(), noticePath('reply-notice'))));
@@ -190,7 +202,7 @@ try {
   await allowed(tileEntry(stranger));
   await allowed(updateDoc(doc(owner.firestore(), userPath), { libraryVisibility: 'friends', libraryPublic: false }));
   await denied(getDocs(query(collection(friend.firestore(), activity), where('userId', '==', 'owner'))));
-  await allowed(setDoc(doc(friend.firestore(), thread), { userId: 'friend', type: 'comment', text: 'Hello' }));
+  await allowed(setDoc(doc(friend.firestore(), thread), { userId: 'friend', username: 'Friend', type: 'comment', text: 'Hello', timestamp: serverTimestamp() }));
   await denied(getDoc(doc(guest.firestore(), thread)));
   await denied(getDoc(doc(stranger.firestore(), thread)));
   await allowed(updateDoc(doc(owner.firestore(), userPath), { friends: [], followingIds: [] }));
@@ -201,6 +213,7 @@ try {
   await allowed(updateDoc(doc(stranger.firestore(), `${root}/users/stranger`), { followingIds: [] }));
   await denied(followerActivity(stranger));
   await denied(getDoc(doc(stranger.firestore(), followerReply)));
+  await denied(updateDoc(doc(stranger.firestore(), followerReply), { text: 'Edit after unfollowing' }));
   await allowed(updateDoc(doc(owner.firestore(), userPath), { usernameSearch: 'owner' }));
   await denied(updateDoc(doc(owner.firestore(), userPath), { usernameSearch: 'stranger' }));
   const prefix = query(collection(guest.firestore(), `${root}/users`), where('usernameSearch', '>=', 'ow'), where('usernameSearch', '<=', 'ow\u{10ffff}'), limit(12));

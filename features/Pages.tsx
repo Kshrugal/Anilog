@@ -33,6 +33,8 @@ import {
   getDocsFromServer,
   getDocFromServer,
   snapshotEqual,
+  startAfter,
+  type QueryDocumentSnapshot,
 } from "firebase/firestore";
 import { 
     motion, 
@@ -767,18 +769,46 @@ export function SearchPage({ db, userId, username, onConfetti, showToast: _showT
 const recentInteractionLimit = 50;
 const reviewScores = Array.from({ length: 20 }, (_, index) => 10 - index / 2);
 
+function compareInteractionTime(a: QueryDocumentSnapshot, b: QueryDocumentSnapshot) {
+    const timeA = a.get('timestamp'), timeB = b.get('timestamp');
+    return (timeA?.seconds ?? 0) - (timeB?.seconds ?? 0)
+        || (timeA?.nanoseconds ?? 0) - (timeB?.nanoseconds ?? 0)
+        || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
 function SocialActions({ db, activityId, userId, username, readOnly, initiallyOpen = false }) {
-    const [interactions, setInteractions] = useState([]);
+    const [interactions, setInteractions] = useState<QueryDocumentSnapshot[]>([]);
     const [inView, setInView] = useState(false);
     const [showComments, setShowComments] = useState(initiallyOpen);
     const [loaded, setLoaded] = useState(false);
     const [replyError, setReplyError] = useState(false);
+    const [olderReplies, setOlderReplies] = useState<QueryDocumentSnapshot[]>([]);
+    const [olderStatus, setOlderStatus] = useState<'idle' | 'loading' | 'empty-page' | 'end' | 'error'>('idle');
+    const olderCursor = useRef<QueryDocumentSnapshot | null>(null);
+    const olderRequest = useRef<AbortController | null>(null);
+    const lastLivePage = useRef<QueryDocumentSnapshot[]>([]);
+    const repliesOpen = useRef(initiallyOpen);
     const [actionError, setActionError] = useState('');
     const [draft, setDraft] = useState('');
     const [pending, setPending] = useState<'like' | 'comment' | null>(null);
     const actions = useRef<HTMLDivElement>(null);
     const saving = useRef(false);
     const listen = inView || showComments;
+    const interactionPath = `artifacts/${appId}/public/data/activity/${activityId}/interactions`;
+
+    const resetOlderReplies = useCallback(() => {
+        olderRequest.current?.abort();
+        olderRequest.current = null;
+        olderCursor.current = null;
+        setOlderReplies([]);
+        setOlderStatus('idle');
+    }, []);
+
+    useEffect(() => {
+        repliesOpen.current = showComments;
+        if (!showComments) resetOlderReplies();
+        return () => olderRequest.current?.abort();
+    }, [db, activityId, showComments, resetOlderReplies]);
 
     useEffect(() => {
         const element = actions.current;
@@ -792,33 +822,72 @@ function SocialActions({ db, activityId, userId, username, readOnly, initiallyOp
     useEffect(() => {
         if (!listen || !db || !activityId) return;
         setReplyError(false);
-        const path = `artifacts/${appId}/public/data/activity/${activityId}/interactions`;
-        const thread = query(collection(db, path), orderBy('timestamp', 'desc'), limit(recentInteractionLimit));
+        const thread = query(collection(db, interactionPath), orderBy('timestamp', 'desc'), limit(recentInteractionLimit));
         return onSnapshot(thread, { includeMetadataChanges: true }, snapshot => {
             if (snapshot.metadata.fromCache) {
                 setInteractions([]);
                 setLoaded(false);
                 return;
             }
-            setInteractions(snapshot.docs.map(entry => ({ ...entry.data(), id: entry.id })).reverse());
+            const oldest = snapshot.docs.at(-1);
+            if (repliesOpen.current && oldest && snapshot.size === recentInteractionLimit) {
+                // Keep replies that have aged out of the live window while the thread is open.
+                const displaced = lastLivePage.current.filter(entry => entry.data().type === 'comment' && compareInteractionTime(entry, oldest) < 0);
+                if (displaced.length) setOlderReplies(previous => [...previous, ...displaced]);
+            }
+            lastLivePage.current = snapshot.docs;
+            setInteractions(snapshot.docs);
             setLoaded(true);
         }, () => {
             setInteractions([]);
+            lastLivePage.current = [];
             setLoaded(false);
             setReplyError(true);
+            resetOlderReplies();
         });
-    }, [db, activityId, listen]);
+    }, [db, activityId, interactionPath, listen, resetOlderReplies]);
 
-    const likes = interactions.filter(item => item.type === 'like');
-    const comments = interactions.filter(item => item.type === 'comment');
+    async function loadOlderReplies() {
+        const cursor = olderCursor.current || interactions.at(-1);
+        if (!cursor || !loaded || olderRequest.current) return;
+        const request = new AbortController();
+        olderRequest.current = request;
+        setOlderStatus('loading');
+        try {
+            // Reuse the timestamp index and bound each request, including like-heavy threads.
+            const older = await getDocsFromServer(query(collection(db, interactionPath), orderBy('timestamp', 'desc'), startAfter(cursor), limit(recentInteractionLimit)));
+            if (request.signal.aborted) return;
+            const replies = older.docs.filter(entry => entry.data().type === 'comment');
+            olderCursor.current = older.docs.at(-1) || cursor;
+            setOlderReplies(previous => [...replies, ...previous]);
+            setOlderStatus(older.size < recentInteractionLimit ? 'end' : replies.length ? 'idle' : 'empty-page');
+        } catch (error) {
+            if (request.signal.aborted) return;
+            if (error.code === 'permission-denied') {
+                resetOlderReplies();
+                setInteractions([]);
+                setLoaded(false);
+                setReplyError(true);
+            } else setOlderStatus('error');
+        } finally {
+            if (olderRequest.current === request) olderRequest.current = null;
+        }
+    }
+
+    const likes = interactions.filter(item => item.data().type === 'like');
+    const likeCount = new Set(likes.map(item => item.data().userId)).size;
+    const recentComments = interactions.filter(item => item.data().type === 'comment');
+    const comments = loaded
+        ? [...new Map([...olderReplies, ...recentComments].map(entry => [entry.id, entry])).values()].sort(compareInteractionTime)
+        : [];
     const capped = interactions.length === recentInteractionLimit;
     const [olderLike, setOlderLike] = useState(false);
-    const hasVisibleLike = likes.some(item => item.userId === userId);
+    const hasVisibleLike = likes.some(item => item.id === `like_${userId}`);
     useEffect(() => {
         if (!listen || !capped || !userId || hasVisibleLike) { setOlderLike(false); return; }
         const path = `artifacts/${appId}/public/data/activity/${activityId}/interactions/like_${userId}`;
         return onSnapshot(doc(db, path), { includeMetadataChanges: true }, snapshot => {
-            setOlderLike(!snapshot.metadata.fromCache && snapshot.exists());
+            setOlderLike(!snapshot.metadata.fromCache && snapshot.data()?.type === 'like');
         }, () => setOlderLike(false));
     }, [db, activityId, userId, listen, capped, hasVisibleLike]);
     const liked = hasVisibleLike || olderLike;
@@ -843,18 +912,21 @@ function SocialActions({ db, activityId, userId, username, readOnly, initiallyOp
     return <div ref={actions} className="mt-3">
         <div className="flex gap-2">
             <button type="button" disabled={readOnly || pending !== null} onClick={() => interact('like')} aria-label={liked ? 'Unlike' : 'Like'} aria-pressed={liked} className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors ${liked ? 'bg-pink-500/15 text-pink-300' : 'bg-white/[0.03] text-gray-400 hover:text-white'} disabled:opacity-60`}>
-                <HeartIcon aria-hidden="true" className={`h-3.5 w-3.5 ${liked ? 'fill-current' : ''}`} />{likes.length ? `${likes.length}${capped ? '+' : ''}` : 'Like'}
+                <HeartIcon aria-hidden="true" className={`h-3.5 w-3.5 ${liked ? 'fill-current' : ''}`} />{likeCount ? `${likeCount}${capped ? '+' : ''}` : 'Like'}
             </button>
             <button type="button" onClick={() => setShowComments(open => !open)} aria-expanded={showComments} aria-label="Replies" className="flex items-center gap-1.5 rounded-lg bg-white/[0.03] px-2.5 py-1.5 text-xs font-semibold text-gray-400 hover:text-white">
-                <CommentIcon aria-hidden="true" className="h-3.5 w-3.5" />{comments.length ? `${comments.length}${capped ? '+' : ''}` : 'Reply'}
+                <CommentIcon aria-hidden="true" className="h-3.5 w-3.5" />{comments.length ? `${comments.length}${capped && olderStatus !== 'end' ? '+' : ''}` : 'Reply'}
             </button>
         </div>
         {actionError && <p role="alert" className="mt-2 text-xs text-rose-200">{actionError}</p>}
         {showComments && <div className="mt-2 space-y-2 rounded-lg border border-white/5 bg-black/20 p-3">
             {replyError && <p role="alert" className="text-xs text-gray-400">Replies could not be loaded.</p>}
             {!replyError && !loaded && <p role="status" className="text-xs text-gray-400">Loading replies…</p>}
-            {loaded && !comments.length && <p className="text-xs text-gray-400">{capped ? 'No replies in recent interactions.' : 'No replies yet.'}</p>}
-            {comments.map(comment => <p key={comment.id} className="break-words text-xs text-gray-400"><b className="text-gray-200">{comment.username}</b> {comment.text}</p>)}
+            {loaded && capped && olderStatus !== 'end' && <button type="button" disabled={olderStatus === 'loading'} onClick={loadOlderReplies} className="min-h-9 rounded px-2 text-xs font-semibold text-white/80 hover:bg-white/10 disabled:opacity-60">{olderStatus === 'loading' ? 'Loading older replies…' : 'Load older replies'}</button>}
+            {olderStatus === 'error' && <p role="alert" className="text-xs text-rose-200">Older replies could not be loaded. Try again.</p>}
+            {olderStatus === 'empty-page' && <p role="status" className="text-xs text-gray-400">No replies in that batch. You can keep loading older replies.</p>}
+            {loaded && !comments.length && <p className="text-xs text-gray-400">{capped && olderStatus !== 'end' ? 'No recent replies.' : 'No replies yet.'}</p>}
+            {comments.map(comment => <p key={comment.id} className="break-words text-xs text-gray-400"><b className="text-gray-200">{comment.data().username}</b> {comment.data().text}</p>)}
             {!readOnly && <form className="flex gap-2" onSubmit={event => { event.preventDefault(); interact('comment'); }}>
                 <input value={draft} onChange={event => setDraft(event.target.value)} disabled={pending === 'comment'} maxLength={500} aria-label="Write a reply" placeholder="Write a reply…" className="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-xs text-white" />
                 <button type="submit" disabled={!draft.trim() || pending !== null} className="rounded-lg bg-blue-600 px-3 text-xs font-bold text-white disabled:opacity-40">{pending === 'comment' ? 'Sending…' : 'Send'}</button>

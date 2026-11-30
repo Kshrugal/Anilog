@@ -230,15 +230,24 @@ service cloud.firestore {
           function canReadThread() {
             return canRead(get(/databases/$(database)/documents/artifacts/$(appId)/public/data/activity/$(activityId)).data);
           }
+          function validReply(text) {
+            return text is string && text.size() <= 500 && text.trim().size() > 0;
+          }
+          function validInteraction(data) {
+            return data.username is string && data.timestamp == request.time
+              && ((data.type == 'like' && interactionId == 'like_' + request.auth.uid
+                && data.keys().hasOnly(['type', 'userId', 'username', 'timestamp']))
+              || (data.type == 'comment' && !interactionId.matches('^like_.*')
+                && data.keys().hasOnly(['type', 'userId', 'username', 'timestamp', 'text'])
+                && validReply(data.text)));
+          }
           allow read: if canReadThread();
           allow create: if canReadThread() && request.resource.data.userId == request.auth.uid
-            && request.resource.data.type in ['like', 'comment']
-            && (request.resource.data.type == 'like'
-              || (request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 500));
+            && validInteraction(request.resource.data);
           allow update: if canReadThread() && isOwner(resource.data.userId)
-            && request.resource.data.userId == resource.data.userId
-            && request.resource.data.type == resource.data.type
-            && request.resource.data.get('timestamp', null) == resource.data.get('timestamp', null);
+            && resource.data.type == 'comment'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text'])
+            && validReply(request.resource.data.text);
           allow delete: if isOwner(resource.data.userId);
         }
       }
