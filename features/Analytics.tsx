@@ -91,8 +91,8 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
     .sort((a, b) => genreValue(b[1]) - genreValue(a[1]) || (chapterGenres ? b[1].mangaTitles - a[1].mangaTitles : b[1].count - a[1].count)).slice(0, 10);
   const yearRows = Object.entries(stats.years).sort((a, b) => b[0].localeCompare(a[0]));
   const maxYear = Math.max(1, ...yearRows.map(([, row]) => row.entries.length));
-  const overviewMetric = mangaMode || (!stats.minutes && stats.chaptersRead > 0) ? 'chapters' : 'time';
-  const leaders = tab === 'overview' ? stats.groups.filter(group => group.minutes > 0 || group.chapters > 0)
+  const overviewMetric = mangaMode ? 'chapters' : 'time';
+  const leaders = tab === 'overview' ? stats.groups.filter(group => rankValue(group, overviewMetric) > 0)
     .sort((a, b) => compareGroups(a, b, overviewMetric)).slice(0, 4) : [];
   const openRanking = (name = '') => { setQuery(name); setMetric(overviewMetric); setTab('franchises'); };
   const summaryMetrics = [
@@ -194,16 +194,15 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
         {leaders.length ? <div className="stats-time-grid">{leaders.map(group => {
           const illustrated = group.entries.find(entry => cover(entry));
           const poster = illustrated && cover(illustrated);
-          const time = group.minutes > 0 ? hours(group.minutes) : '';
-          const chapters = group.chapters > 0 ? countLabel(group.chapters, 'chapter') : '';
-          return <button type="button" key={group.id} onClick={() => openRanking(group.name)} className="stats-time-tile" aria-label={`${group.name}, ${[time, chapters].filter(Boolean).join(', ')}. View franchise`}>
+          const value = mangaMode ? countLabel(group.chapters, 'chapter') : hours(group.minutes);
+          return <button type="button" key={group.id} onClick={() => openRanking(group.name)} className="stats-time-tile" aria-label={`${group.name}, ${value}. View franchise`}>
             {poster && <img src={poster} alt="" loading="lazy" decoding="async" />}
             <span className="stats-time-caption">
-              <span className="stats-time-values">{time && <strong>{time}</strong>}{chapters && <strong className="stats-time-chapters">{chapters}</strong>}</span>
+              <strong>{value}</strong>
               <span className="stats-time-name">{group.name}</span>
             </span>
           </button>;
-        })}</div> : <p className="text-sm text-gray-400">{mangaMode ? 'No chapters logged for this selection.' : 'No time or chapter progress recorded for this selection.'}</p>}
+        })}</div> : <p className="text-sm text-gray-400">{mangaMode ? 'No chapters logged for this selection.' : 'No known time for this selection.'}</p>}
       </section>
       {genreRows.length > 0 && <section className="stats-panel">
         <div className="stats-panel-heading mb-4"><h2>{chapterGenres ? 'Chapters' : 'Time'} by genre</h2>
@@ -379,7 +378,7 @@ function FranchiseEditor({ children, returnFocus, onDismiss }: { children: React
 }
 type FranchiseGroup = ReturnType<typeof analyze>['groups'][number];
 function compareGroups(a: FranchiseGroup, b: FranchiseGroup, metric: string) {
-  return rankValue(b, metric) - rankValue(a, metric) || (metric === 'time' ? b.chapters - a.chapters : 0) || a.name.localeCompare(b.name);
+  return rankValue(b, metric) - rankValue(a, metric) || a.name.localeCompare(b.name);
 }
 function rankValue(group: FranchiseGroup, metric: string) {
   if (metric === 'titles') return group.entries.length;

@@ -209,23 +209,31 @@ test('saved provider IDs and catalogue-only entries fallbacks keep the unified h
   }
 });
 
-test('actual modal hydration accepts immediate saved data for all three providers', async () => {
+test('actual modal hydration accepts saved data for every media type', async () => {
   const modal = pages.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'AnimeDetailsModal');
+  const variables = modal.body.statements.filter(ts.isVariableStatement).flatMap(node => node.declarationList.declarations);
+  const valueOf = (name, bindings) => evaluate(variables.find(node => node.name.getText(pages) === name).initializer, bindings);
   const hydrationEffect = modal.body.statements.find(node => ts.isExpressionStatement(node) && ts.isCallExpression(node.expression) && node.expression.expression.getText(pages) === 'useEffect' && node.expression.arguments[0].getText(pages).includes('fetchMediaDetails(publicId)'));
   assert.ok(hydrationEffect, 'modal must hydrate immediate entries independently');
-  for (const entry of [{ id: '123', title: 'Kitsu' }, { id: '123', provider: 'anilist', title: 'AniList' }, { id: '123', mediaType: 'vn', title: 'VN' }]) {
+  for (const [entry, expectedId] of [
+    [{ id: '123', title: 'Kitsu' }, '123'],
+    [{ id: '123', provider: 'anilist', title: 'AniList' }, 'anilist:123'],
+    [{ id: '123', mediaType: 'vn', title: 'VN' }, 'v123'],
+    [{ kitsuId: 'anilist:30011', mediaType: 'manga', title: 'Legacy manga' }, 'manga:30011'],
+  ]) {
     const saved = profileEntry(entry);
+    const bindings = { anime: saved, kitsuId: saved.kitsuId, isVn: saved.mediaType === 'vn', isManga: saved.mediaType === 'manga' };
+    const publicId = valueOf('publicId', { ...bindings, isAniList: valueOf('isAniList', bindings), mangaId: valueOf('mangaId', bindings) });
     let receivedId;
     let hydrated;
     const metadata = { attributes: { synopsis: 'Hydrated public metadata' } };
     evaluate(hydrationEffect.expression.arguments[0], {
-      kitsuId: saved.kitsuId, preloaded: false, isManga: false,
-      isAniList: saved.provider === 'anilist', isVn: saved.mediaType === 'vn',
+      publicId, preloaded: false,
       setHydratedMedia: value => { hydrated = value; }, setDetailsError() {},
       fetchMediaDetails: async id => { receivedId = id; return metadata; },
     })();
     await flush();
-    assert.equal(receivedId, saved.kitsuId);
+    assert.equal(receivedId, expectedId);
     assert.equal(hydrated, metadata);
     assert.equal(saved.title, entry.title);
   }

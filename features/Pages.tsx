@@ -1216,24 +1216,38 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
     const mediaType = profileMediaType(anime);
     const isVn = mediaType === 'vn', isManga = mediaType === 'manga';
     const reading = mediaType !== 'anime';
+    const mangaId = isManga ? /^(?:manga:|anilist:)?([1-9]\d*)$/.exec(String(kitsuId))?.[1] : undefined;
+    const mangaStatus = { FINISHED: 'Finished', RELEASING: 'Publishing', NOT_YET_RELEASED: 'Upcoming', HIATUS: 'On hiatus', CANCELLED: 'Cancelled' }[details.status];
+    const mangaOpen = isManga && ['RELEASING', 'HIATUS', 'NOT_YET_RELEASED'].includes(details.status);
     const totalEps = isManga
-        ? Number(hydratedMedia?.attributes?.chapterCount ?? anime.chapterCount ?? anime.attributes?.chapterCount ?? anime.totalEpisodes) || 0
+        ? (mangaOpen ? 0 : Number(hydratedMedia?.attributes?.chapterCount ?? anime.chapterCount ?? anime.attributes?.chapterCount ?? anime.totalEpisodes) || 0)
         : Number(hydratedMedia?.attributes?.episodeCount) > 0 ? Number(hydratedMedia.attributes.episodeCount) : anime.totalEpisodes || anime.episodeCount || anime.attributes?.episodeCount || 0;
+    const mangaChapterLabel = totalEps > 0 ? Number(totalEps).toLocaleString()
+        : mangaOpen ? 'Total pending' : kitsuId && !mangaStatus && !hydratedMedia && !detailsError ? 'Checking…' : 'Not listed';
+    const mangaFacts = isManga ? [
+        ['Chapters', mangaChapterLabel],
+        ['Volumes', !mangaOpen && details.volumeCount > 0 ? Number(details.volumeCount).toLocaleString() : ''],
+        ['Status', mangaStatus],
+        ['Publication', [...new Set([details.publicationStart, details.publicationEnd].filter(Boolean))].join(' – ')],
+        ['Community score', details.averageRating > 0 ? `${details.averageRating}%` : ''],
+    ] : [];
+    const kindLabel = isVn ? 'Visual novel' : isManga ? (details.showType === 'ONE_SHOT' ? 'Manga · one-shot' : 'Manga') : String(details.showType || anime.showType || 'Anime').replaceAll('_', ' ');
     const chapterLimit = Number(totalEps) || Number.MAX_SAFE_INTEGER;
     const streamingLinks = isManga ? [] : [...(details.streamingEpisodes || []), ...(details.externalLinks || []).filter(link => link.type === 'STREAMING')];
     const synopsisText = details.synopsis || anime.synopsis || anime.attributes?.synopsis;
     const synopsis = isVn ? vnSynopsis(synopsisText) : synopsisText;
     const isAniList = anime.provider === 'anilist' || anime.attributes?.provider === 'anilist' || /^(?:anilist|manga):/.test(String(kitsuId));
     const isKitsu = !reading && !isAniList;
+    const publicId = mangaId ? `manga:${mangaId}` : isAniList && /^\d+$/.test(String(kitsuId)) ? `anilist:${kitsuId}` : isVn && /^\d+$/.test(String(kitsuId)) ? `v${kitsuId}` : kitsuId;
     const resolvedRuntime = runtimeFor({ ...anime, totalEpisodes: totalEps, durationMinutes: Number(details.episodeLength || anime.durationMinutes || 0), showType: details.showType || anime.showType });
     const cover = details.coverImage?.original || anime.attributes?.coverImage?.original;
     const banner = cover && ![poster, details.posterImage?.original, details.posterImage?.large].includes(cover) ? cover : '';
 
     const isOwner = Boolean(userId) && userId === ownerId && !readOnly;
-    const followingMediaId = mediaFollowingId(anime);
+    const followingMediaId = mangaId ? publicId : mediaFollowingId(anime);
     const showFollowing = !hideFollowing && db && userId && followingMediaId && auth?.currentUser?.uid === userId && !auth.currentUser.isAnonymous;
 
-    const sharePath = titleLinkPath(mediaFollowingId(anime));
+    const sharePath = titleLinkPath(followingMediaId);
     async function copyTitleLink() {
         try {
             await navigator.clipboard.writeText(new URL(sharePath, window.location.origin).href);
@@ -1244,16 +1258,15 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
     }
 
     useEffect(() => {
-        if (!kitsuId || preloaded) return;
+        if (!publicId || preloaded) return;
         let active = true;
         setHydratedMedia(null);
         setDetailsError("");
-        const publicId = isAniList && /^\d+$/.test(String(kitsuId)) ? `${isManga ? 'manga' : 'anilist'}:${kitsuId}` : isVn && /^\d+$/.test(String(kitsuId)) ? `v${kitsuId}` : kitsuId;
         fetchMediaDetails(publicId)
             .then(media => { if (active) { setHydratedMedia(media); if (media?.attributes?.genres?.length) setFetchedGenres(media.attributes.genres); } })
             .catch(() => { if (active) setDetailsError("Extra details could not be loaded."); });
         return () => { active = false; };
-    }, [kitsuId, isAniList, isManga, isVn, preloaded]);
+    }, [publicId, preloaded]);
 
     useEffect(() => {
         let active = true;
@@ -1500,7 +1513,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
 
                 <div className="media-detail-sidebar hidden md:flex relative w-56 flex-col gap-4 p-5 flex-shrink-0 [@media(max-height:450px)]:hidden">
                     <MediaPoster src={poster} alt={title || ''} className="w-full aspect-[2/3] object-cover rounded-lg border border-white/10 shadow-xl" />
-                    <p className="text-xs font-medium text-gray-400 uppercase">{isVn ? 'Visual novel' : isManga ? 'Manga' : String(details.showType || anime.showType || 'Anime').replaceAll('_', ' ')}</p>
+                    <p className="text-xs font-medium text-gray-400 uppercase">{kindLabel}</p>
                     {score > 0 && (
                         <div className="text-xs text-gray-400 flex items-center gap-2">
                              <StarIcon /> <span className="font-bold text-yellow-400">{score}</span>
@@ -1518,7 +1531,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                 {banner && <DetailBanner key={banner} src={banner} />}
                                 <MediaPoster src={poster} alt="" loading="eager" className="md:hidden w-16 sm:w-20 h-24 sm:h-28 shrink-0 object-cover rounded-lg border border-white/15 [@media(max-height:450px)]:hidden" />
                                 <div className="min-w-0">
-                                    <p className="media-detail-kind">{isVn ? 'Visual novel' : isManga ? 'Manga' : String(details.showType || anime.showType || 'Anime').replaceAll('_', ' ')}</p>
+                                    <p className="media-detail-kind">{kindLabel}</p>
                                     <h2 className="text-2xl sm:text-3xl font-bold text-white leading-tight [overflow-wrap:anywhere]">{title}</h2>
                                     {!reading && resolvedRuntime.duration > 0 && <p className="text-xs text-gray-300 mt-3 flex items-center gap-2"><ClockIcon size={13} aria-hidden="true" />{resolvedRuntime.film ? `${exactTime(resolvedRuntime.duration)} film` : `${resolvedRuntime.duration} min / episode${resolvedRuntime.total ? ` · ${resolvedRuntime.total} episodes` : ''}`}</p>}
                                 </div>
@@ -1527,10 +1540,19 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                 <button type="button" onClick={copyTitleLink} className={`inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-xs font-semibold hover:bg-white/10 focus-visible:outline focus-visible:outline-2 ${theme.accentText}`}>
                                     <CopyIcon size={15} aria-hidden="true" />Copy title link
                                 </button>
+                                {mangaId && <a href={`https://anilist.co/manga/${mangaId}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-lg px-2 text-xs font-semibold text-gray-300 hover:bg-white/10 hover:text-white">View on AniList ↗</a>}
                                 {copyState === 'copied' && <p role="status" className="text-xs text-gray-300">Link copied.</p>}
                                 {copyState === 'manual' && <input aria-label="Title link" value={new URL(sharePath, window.location.origin).href} readOnly onFocus={event => event.currentTarget.select()} className="min-h-11 min-w-0 flex-1 rounded-lg border border-white/15 bg-black/30 px-2 text-xs text-white" />}
                             </div>}
                             {detailsError && <p role="status" className="mb-3 text-xs text-amber-300">{detailsError}</p>}
+                            {isManga && <section aria-label="Manga details" className="mb-4 space-y-3">
+                                <dl className="media-manga-facts">
+                                    {mangaFacts.map(([label, value]) => value && <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+                                </dl>
+                                {details.creators?.length > 0 && <ul className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-gray-300" aria-label="Manga creators">
+                                    {details.creators.map(credit => <li key={`${credit.id}-${credit.role}`}><strong className="font-semibold text-white">{credit.name}</strong> <span className="text-gray-400">· {credit.role}</span></li>)}
+                                </ul>}
+                            </section>}
                             {isVn && isOwner && logLoaded && <VnJournal key={kitsuId} journal={vnJournal} progress={Number(existingData?.watchedEpisodes) || 0} busy={loading} onSave={(value, session) => handleSave(value, true, session)} onChange={value => { setVnJournal(value); setJournalDirty(true); }} />}
                             {isVn && isOwner && logLoaded && <fieldset disabled={loading} className="mb-4 mt-3 flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3 disabled:opacity-60">
                                 <label htmlFor="vn-reading-progress" className="text-sm font-semibold text-gray-200">Reading progress</label>
@@ -1560,7 +1582,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                     <span key={g} className="px-2 py-1 bg-white/5 border border-white/10 rounded text-[10px] font-bold uppercase text-gray-300">{g}</span>
                                 ))}
                             </div>}
-                            {!isVn && (details.studios?.length > 0 || details.seasonYear || details.averageRating || details.estimatedLengthMinutes) && <div className="mt-4 flex flex-wrap gap-4 text-xs text-gray-500">
+                            {!reading && (details.studios?.length > 0 || details.seasonYear || details.averageRating || details.estimatedLengthMinutes) && <div className="mt-4 flex flex-wrap gap-4 text-xs text-gray-500">
                                 {details.studios?.[0] && <span><strong className="text-gray-300">Studio</strong> {details.studios[0].name}</span>}
                                 {details.seasonYear && <span><strong className="text-gray-300">Season</strong> {details.season} {details.seasonYear}</span>}
                                 {details.averageRating && <span><strong className="text-gray-300">Community</strong> {details.averageRating}%</span>}
@@ -1568,7 +1590,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                             </div>}
                         </div>
 
-                        {(isKitsu || streamingLinks.length > 0 || cast.length > 0 || anilistCharacters.length > 0 || relatedMedia.length > 0 || recommendations.length > 0) && <details onToggle={event => setExtraDetailsOpen(event.currentTarget.open)} className="rounded-2xl border border-white/10 bg-white/5 p-4"><summary className="cursor-pointer text-xs font-bold uppercase tracking-widest text-gray-400 hover:text-white">Cast, streaming & related</summary><div className="mt-5 space-y-6">
+                        {(isKitsu || streamingLinks.length > 0 || cast.length > 0 || anilistCharacters.length > 0 || relatedMedia.length > 0 || recommendations.length > 0) && <details onToggle={event => setExtraDetailsOpen(event.currentTarget.open)} className="rounded-2xl border border-white/10 bg-white/5 p-4"><summary className="cursor-pointer text-xs font-bold uppercase tracking-widest text-gray-400 hover:text-white">{isManga ? 'Characters & related titles' : 'Cast, streaming & related'}</summary><div className="mt-5 space-y-6">
                         {streamingLinks.length > 0 && <div><h4 className="mb-3 text-xs font-bold uppercase tracking-widest text-gray-500">Watch legally</h4><div className="flex flex-wrap gap-2">{streamingLinks.slice(0, 6).map((link, index) => <a key={`${link.url}-${index}`} href={link.url} target="_blank" rel="noopener noreferrer" className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-bold text-blue-300 hover:bg-white/10">{link.site || link.title || 'Watch'} ↗</a>)}</div></div>}
 
                         {/* Cast Section */}
@@ -1593,7 +1615,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
 
                         {anilistCharacters.length > 0 && (
                             <div>
-                                <h4 className="mb-3 text-xs font-bold uppercase tracking-widest text-gray-500">Characters & cast</h4>
+                                <h4 className="mb-3 text-xs font-bold uppercase tracking-widest text-gray-500">{isManga ? 'Characters' : 'Characters & cast'}</h4>
                                 <div className="flex gap-3 overflow-x-auto pb-2 no-scrollbar">
                                     {anilistCharacters.map(({ character, voiceActor, role }) => <a key={character.id} href={character.siteUrl} target="_blank" rel="noopener noreferrer" className="w-24 shrink-0 text-center"><img src={character.image?.large} alt="" className="mx-auto h-20 w-20 rounded-2xl object-cover" referrerPolicy="no-referrer" /><p className="mt-2 line-clamp-1 text-[10px] font-bold text-white">{character.name?.full}</p><p className="line-clamp-1 text-[9px] uppercase text-gray-600">{role}{voiceActor ? ` · ${voiceActor.name?.full}` : ''}</p></a>)}
                                 </div>

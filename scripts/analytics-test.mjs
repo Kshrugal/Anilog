@@ -163,7 +163,7 @@ test('shared Stats dashboard shows manga progress throughout personal and public
     assert.match(render('lab', 'manga', mangaEntries, options), /Remaining known manga queue/);
   }
 });
-test('one overview ranking shows the same universe with both hours and chapters', () => {
+test('the overview time ranking shows hours, while the manga filter ranks chapters', () => {
   const data = [
     { id: 'anilist:20', title: 'Naruto', status: 'watching', watchedEpisodes: 6, durationMinutes: 20 },
     mangaEntries[0],
@@ -171,12 +171,12 @@ test('one overview ranking shows the same universe with both hours and chapters'
   ];
   const overview = render('overview', 'all', data);
   assert.equal((overview.match(/class="stats-time-grid"/g) || []).length, 1);
-  assert.match(overview, /class="stats-time-tile" aria-label="Naruto, 2h, 200 chapters\. View franchise"/);
-  assert.match(overview, /class="stats-time-tile" aria-label="One Piece, 950 chapters\. View franchise"/);
-  assert.ok(overview.indexOf('2h, 200 chapters') < overview.indexOf('950 chapters. View franchise'));
+  assert.match(overview, /class="stats-time-tile" aria-label="Naruto, 2h\. View franchise"/);
+  assert.doesNotMatch(overview, /chapters\. View franchise/);
   const series = render('overview', 'all', data, { preferences: { remember: true, grouping: 'franchise' } });
   assert.match(series, /Most time by series/);
-  const mangaOnly = render('overview', 'all', data.slice(1));
+  assert.match(render('overview', 'all', data.slice(1)), /No known time for this selection/);
+  const mangaOnly = render('overview', 'manga', data);
   assert.match(mangaOnly, /Reading by universe/);
   assert.ok(mangaOnly.indexOf('950 chapters. View franchise') < mangaOnly.indexOf('200 chapters. View franchise'));
 });

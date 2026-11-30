@@ -3,6 +3,7 @@ import { createMediaCache } from './media-cache';
 const ANILIST_API_URL = 'https://graphql.anilist.co';
 const discoveryCache = createMediaCache<Awaited<ReturnType<typeof loadAniListDiscovery>>>({ ttlMs: 120_000, maxEntries: 4 });
 const popularTitles = createMediaCache<ReturnType<typeof mapAniListMedia>[]>({ ttlMs: 15 * 60_000, maxEntries: 3 });
+const publicationMonth = new Intl.DateTimeFormat(undefined, { month: 'short', year: 'numeric', timeZone: 'UTC' });
 
 const MEDIA_FIELDS = `
   id
@@ -59,10 +60,21 @@ function cleanDescription(description = '') {
     .replace(/&amp;/g, '&');
 }
 
+function formatPublicationDate(date?: { year?: number; month?: number }) {
+  if (!date?.year) return '';
+  if (!date.month || date.month < 1 || date.month > 12) return String(date.year);
+  return publicationMonth.format(new Date(Date.UTC(date.year, date.month - 1, 1)));
+}
+
 export function mapAniListMedia(media: any) {
   const mediaType = media.type === 'MANGA' ? 'manga' : 'anime';
   const id = `${mediaType === 'manga' ? 'manga' : 'anilist'}:${media.id}`;
-  const chapterCount = mediaType === 'manga' && !['RELEASING', 'NOT_YET_RELEASED', 'HIATUS'].includes(media.status) ? media.chapters || 0 : 0;
+  const hasFinalLength = mediaType === 'manga' && !['RELEASING', 'NOT_YET_RELEASED', 'HIATUS'].includes(media.status);
+  const chapterCount = hasFinalLength ? media.chapters || 0 : 0;
+  const creators = (media.staff?.edges || [])
+    .filter((edge: any) => edge.node?.name?.full && /^(?:story(?:\s*(?:&|and)\s*(?:art|illustrations?))?|art|original (?:story|creator)|author|writer|illustrat(?:or|ions?))$/i.test(edge.role))
+    .slice(0, 3)
+    .map((edge: any) => ({ id: edge.node.id, name: edge.node.name.full, role: edge.role as string }));
   const title = media.title?.english || media.title?.romaji || media.title?.native || 'Unknown';
   const poster = media.coverImage?.extraLarge || media.coverImage?.large || media.coverImage?.medium || '';
   return {
@@ -78,6 +90,10 @@ export function mapAniListMedia(media: any) {
       coverImage: { original: media.bannerImage || poster, large: media.bannerImage || poster },
       episodeCount: media.episodes || 0,
       chapterCount,
+      volumeCount: hasFinalLength ? media.volumes || 0 : 0,
+      publicationStart: formatPublicationDate(media.startDate),
+      publicationEnd: formatPublicationDate(media.endDate),
+      creators,
       mediaType,
       episodeLength: media.duration || 0,
       averageRating: media.averageScore ? String(media.averageScore) : null,
@@ -118,18 +134,27 @@ export async function getAniListMedia(id: string | number) {
   const key = String(id);
   const numericId = Number(key.replace(/^(?:anilist|manga):/, ''));
   const type = key.startsWith('manga:') ? 'MANGA' : 'ANIME';
-  const data = await queryAniList(`query ($id: Int!, $type: MediaType!) {
-    Media(id: $id, type: $type, isAdult: false) {
-      ${MEDIA_FIELDS}
+  const detailFields = type === 'MANGA' ? `
+      volumes
+      startDate { year month }
+      endDate { year month }
+      staff(perPage: 12, sort: RELEVANCE) { edges { role node { id name { full } } } }
+    ` : `
       studios(isMain: true) { nodes { id name siteUrl } }
       rankings { rank type format year season allTime context }
       nextAiringEpisode { airingAt timeUntilAiring episode }
       trailer { id site thumbnail }
-      externalLinks { id site url type icon color }
       streamingEpisodes { title thumbnail url site }
+    `;
+  const voiceActors = type === 'ANIME' ? 'voiceActors(language: JAPANESE) { id name { full native } image { large medium } siteUrl }' : '';
+  const data = await queryAniList(`query ($id: Int!, $type: MediaType!) {
+    Media(id: $id, type: $type, isAdult: false) {
+      ${MEDIA_FIELDS}
+      ${detailFields}
+      externalLinks { id site url type icon color }
       relations { edges { relationType node { ${MEDIA_FIELDS} } } }
       characters(sort: [ROLE, FAVOURITES_DESC], perPage: 12) {
-        edges { role node { id name { full native } image { large medium } siteUrl } voiceActors(language: JAPANESE) { id name { full native } image { large medium } siteUrl } }
+        edges { role node { id name { full native } image { large medium } siteUrl } ${voiceActors} }
       }
       recommendations(sort: RATING_DESC, perPage: 8) { nodes { mediaRecommendation { ${MEDIA_FIELDS} } } }
     }

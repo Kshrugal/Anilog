@@ -35,19 +35,20 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function harness({ failSave = false, missingId = false, mediaPromise, animeOverride, account, latest, reducedMotion = true } = {}) {
+function harness({ failSave = false, missingId = false, mediaPromise, animeOverride, account, latest, readOnly = false, reducedMotion = true } = {}) {
   const pendingRead = deferred();
   const states = [];
   const dependencies = [];
   const effects = [];
   const writes = [];
   const activity = [];
+  const detailRequests = [];
   let closes = 0;
   let cursor = 0;
   let tree;
   const props = {
     anime: animeOverride || { ...(missingId ? {} : { id: 'v123' }), title: 'A visual novel', mediaType: 'vn', genres: [] },
-    db: {}, userId: 'test-owner', ownerId: 'test-owner', username: 'Tester', hideFollowing: account === 'visitor-preview', onClose() { closes++; },
+    db: {}, userId: readOnly ? null : 'test-owner', ownerId: readOnly ? null : 'test-owner', username: 'Tester', readOnly, hideFollowing: account === 'visitor-preview', onClose() { closes++; },
   };
   const sandbox = {
     React: { createElement: (type, attributes, ...children) => ({ type, props: attributes || {}, children }) },
@@ -61,7 +62,7 @@ function harness({ failSave = false, missingId = false, mediaPromise, animeOverr
     vnSynopsis: text => text, VN_PLATFORMS: {}, VN_LANGUAGES: {},
     auth: { currentUser: account ? { uid: 'test-owner', isAnonymous: account === 'anonymous' } : null },
     useRef: initial => { const index = cursor++; if (!(index in states)) states[index] = { current: initial }; return states[index]; },
-    fetchMediaDetails: () => mediaPromise || Promise.resolve({ attributes: {} }),
+    fetchMediaDetails: id => { detailRequests.push(id); return mediaPromise || Promise.resolve({ attributes: {} }); },
     useState(initial) {
       const index = cursor++;
       if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial;
@@ -107,7 +108,7 @@ function harness({ failSave = false, missingId = false, mediaPromise, animeOverr
   const rateButton = rating => nodes().find(node => node.props['aria-label'] === `Rate ${rating} out of 10`);
   const flush = async () => { await new Promise(resolve => setImmediate(resolve)); render(); };
   render();
-  return { pendingRead, writes, activity, render, nodes, saveButton, rateButton, flush, get closes() { return closes; } };
+  return { pendingRead, writes, activity, detailRequests, render, nodes, saveButton, rateButton, flush, get closes() { return closes; } };
 }
 
 assert.equal(harness({ account: 'member' }).nodes().find(node => node.type === 'MediaFollowing')?.props.mediaId, 'v123');
@@ -243,6 +244,23 @@ assert.equal(manga.writes[0].data.totalEpisodes, 0);
 assert.equal(manga.writes[0].data.mediaType, 'manga');
 assert.equal(manga.writes[1].data.context, 'read chapters 12–16 of');
 assert.equal(manga.activity.length, 0);
+
+const factsOf = editor => Object.fromEntries(editor.nodes().find(node => node.props.className === 'media-manga-facts')
+  .children.flat().filter(Boolean).map(fact => fact.children.map(child => child.children[0])));
+const mangaCatalogue = harness({ readOnly: true, animeOverride: { title: 'Naruto', kitsuId: 'anilist:30011', mediaType: 'manga' }, mediaPromise: Promise.resolve({ attributes: {
+  chapterCount: 700, volumeCount: 72, status: 'FINISHED', publicationStart: 'Sep 1999', publicationEnd: 'Nov 2014', averageRating: '80',
+  creators: [{ id: 1, name: 'Masashi Kishimoto', role: 'Story & Art' }],
+} }) });
+await mangaCatalogue.flush();
+assert.deepEqual(mangaCatalogue.detailRequests, ['manga:30011']);
+assert.deepEqual(factsOf(mangaCatalogue), { Chapters: '700', Volumes: '72', Status: 'Finished', Publication: 'Sep 1999 – Nov 2014', 'Community score': '80%' });
+assert.ok(mangaCatalogue.nodes().some(node => node.type === 'strong' && node.children.includes('Masashi Kishimoto')));
+assert.ok(mangaCatalogue.nodes().some(node => node.type === 'a' && node.props.href === 'https://anilist.co/manga/30011'));
+const ongoingCatalogue = harness({ readOnly: true, animeOverride: { title: 'One Piece', kitsuId: 'manga:30013', mediaType: 'manga', totalEpisodes: 155 }, mediaPromise: Promise.resolve({ attributes: {
+  status: 'RELEASING', chapterCount: 1000, volumeCount: 200, publicationStart: 'Jul 1997',
+} }) });
+await ongoingCatalogue.flush();
+assert.deepEqual(factsOf(ongoingCatalogue), { Chapters: 'Total pending', Status: 'Publishing', Publication: 'Jul 1997' });
 const projection = publicLibraryEntry(storedVn);
 assert.equal(projection.vnPlaytimeHours, 14);
 assert.ok(!('vnJournal' in projection) && !('vnRoute' in projection) && !('vnEndingsCompleted' in projection) && !('platform' in projection));
