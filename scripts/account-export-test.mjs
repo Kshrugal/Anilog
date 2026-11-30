@@ -22,7 +22,8 @@ const load = runInNewContext(body + '\nloadAccountExport;', {
     if (signOutOnRead) auth.currentUser = null;
     if (offline) throw new Error('Offline');
     if (ref === 'showcases') return { docs: [entry('anime', { revision, items: ['favorite'] })] };
-    if (typeof ref === 'string') return { docs: [entry('title', { notes: 'private note' })] };
+    if (typeof ref === 'string') return { docs: [entry('title', { notes: 'private note' }),
+      entry('manga:30013', { mediaType: 'manga', watchedEpisodes: 16, totalEpisodes: 0, status: 'watching' })] };
     assert.deepEqual(Array.from(ref.filter), ['userId', '==', 'owner']);
     return { docs: [entry('own', { userId: 'owner', type: 'deck' }), entry('foreign', { userId: 'other', type: 'deck' })] };
   },
@@ -37,6 +38,9 @@ auth.currentUser = owner;
 const result = await load(db, 'demo', 'owner');
 assert.equal(result.library[0].notes, 'private note');
 assert.equal(result.library[0].id, 'title');
+assert.equal(result.library[1].id, 'manga:30013');
+assert.equal(result.library[1].mediaType, 'manga');
+assert.equal(result.library[1].watchedEpisodes, 16);
 assert.deepEqual(Array.from(result.activity, item => item.id), ['own']);
 assert.deepEqual(Array.from(result.decks, item => item.id), ['own']);
 assert.deepEqual(Array.from(result.profile.showcases.anime), ['favorite']);

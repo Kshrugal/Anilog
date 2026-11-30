@@ -60,7 +60,7 @@ export function mapVnRecord(raw: any) {
   const languages = Array.isArray(raw.languages) ? raw.languages.filter((value: string) => Object.hasOwn(VN_LANGUAGES, value)) as string[] : [];
   const platforms = Array.isArray(raw.platforms) ? raw.platforms.filter((value: string) => Object.hasOwn(VN_PLATFORMS, value)) as string[] : [];
   return {
-    id: raw.id as string, kitsuId: raw.id as string, title, canonicalTitle: title, imageUrl, provider: 'vndb', mediaType: 'vn',
+    id: raw.id as string, kitsuId: raw.id as string, title, canonicalTitle: title, alternateTitle: raw.alttitle || '', imageUrl, provider: 'vndb', mediaType: 'vn',
     totalEpisodes: 0, showType: 'Visual Novel', synopsis, posterImage: poster,
     rating, length: VN_LENGTHS[raw.length] || '', minutes, released, languages, platforms,
     attributes: { canonicalTitle: title, posterImage: poster, showType: 'Visual Novel', episodeCount: 0, estimatedLengthMinutes: minutes, averageRating: rating, synopsis, released, languages, platforms },

@@ -1,9 +1,9 @@
 import { collection, deleteField, doc, runTransaction, serverTimestamp, type Firestore } from 'firebase/firestore';
 import { FOLLOWER_ACTIVITY_AUDIENCE, recentActivityId } from './community-activity';
-import { profileIsVn } from './profile';
-import { nextProgress } from './tracking';
+import { profileMediaType } from './profile';
+import { nextProgress, progressActivityContext } from './tracking';
 
-export function progressActivityData(userId: string, username: string, title: string, mediaId: string, imageUrl: string, isVn: boolean, progress: number) {
+export function progressActivityData(userId: string, username: string, title: string, mediaId: string, imageUrl: string, mediaType: ReturnType<typeof profileMediaType>, progress: number, previous?: number) {
   return {
     userId,
     username: username || 'AniLog member',
@@ -11,7 +11,7 @@ export function progressActivityData(userId: string, username: string, title: st
     animeTitle: title || 'Title',
     animeKitsuId: String(mediaId),
     animeImageUrl: typeof imageUrl === 'string' ? imageUrl : '',
-    context: isVn ? `read ${progress}% of` : `watched episode ${progress} of`,
+    context: progressActivityContext(mediaType, progress, previous),
     sharedBy: userId,
     audience: FOLLOWER_ACTIVITY_AUDIENCE,
     timestamp: serverTimestamp(),
@@ -31,8 +31,8 @@ export async function saveQuickProgress(db: Firestore, appId: string, userId: st
     if (current.status && !['watching', 'reading'].includes(current.status)) return null;
 
     const mediaId = current.kitsuId || fallbackMediaId || entryId;
-    const isVn = profileIsVn({ ...current, kitsuId: mediaId });
-    const next = nextProgress({ ...current, mediaType: isVn ? 'vn' : 'anime' });
+    const mediaType = profileMediaType({ ...current, kitsuId: mediaId });
+    const next = nextProgress({ ...current, mediaType });
     if (!next) return null;
     const previousUpdate = Number(current.updatedAt?.toMillis?.() ?? current.updatedAt);
     const updatedAt = Number.isSafeInteger(previousUpdate)
@@ -40,7 +40,7 @@ export async function saveQuickProgress(db: Firestore, appId: string, userId: st
 
     const title = typeof current.title === 'string' && current.title ? current.title : 'Title';
     transaction.update(entryRef, { ...next.changes, updatedAt, quickProgressActivityId: activityRef.id });
-    transaction.set(activityRef, progressActivityData(userId, username, title, mediaId, current.imageUrl, isVn, next.progress));
+    transaction.set(activityRef, progressActivityData(userId, username, title, mediaId, current.imageUrl, mediaType, next.progress));
 
     const changedFields = Object.keys(next.changes).filter(field => field !== 'updatedAt');
     // Restore the original values, including fields absent on legacy entries.
@@ -57,6 +57,6 @@ export async function saveQuickProgress(db: Firestore, appId: string, userId: st
       undoTransaction.delete(activityRef);
       return true;
     });
-    return { ...next, title, activityId: activityRef.id, undo };
+    return { ...next, title, mediaType, activityId: activityRef.id, undo };
   });
 }

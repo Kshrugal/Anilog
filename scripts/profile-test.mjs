@@ -219,7 +219,7 @@ test('actual modal hydration accepts immediate saved data for all three provider
     let hydrated;
     const metadata = { attributes: { synopsis: 'Hydrated public metadata' } };
     evaluate(hydrationEffect.expression.arguments[0], {
-      kitsuId: saved.kitsuId, preloaded: false,
+      kitsuId: saved.kitsuId, preloaded: false, isManga: false,
       isAniList: saved.provider === 'anilist', isVn: saved.mediaType === 'vn',
       setHydratedMedia: value => { hydrated = value; }, setDetailsError() {},
       fetchMediaDetails: async id => { receivedId = id; return metadata; },

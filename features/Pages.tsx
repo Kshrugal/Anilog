@@ -75,8 +75,8 @@ import {
   DeciderModal, JournalView, exportUserData,
   fetchMediaDetails, logActivity, normalizeTitle,
 } from "../App";
-import { getAniListAiringSchedule, getAniListDiscovery, getAniListPersonalized, getAniListSeasonal, getAniListUserAnimeList, searchAniList } from "../services/anilist";
-import { planImport, importPayload, resetBackup } from "../services/tracking";
+import { getAniListAiringSchedule, getAniListDiscovery, getAniListPersonalized, getAniListSeasonal, getAniListUserAnimeList, getPopularAniListTitles, searchAniList, searchAniListManga, searchAniListTitles } from "../services/anilist";
+import { planImport, importPayload, progressActivityContext, resetBackup } from "../services/tracking";
 import { progressActivityData, saveQuickProgress } from '../services/quick-progress';
 import { MediaFollowing } from './MediaFollowing';
 import { activityTitle, mediaFollowingId } from '../services/media-following';
@@ -98,6 +98,7 @@ import { ActivityTime } from './ActivityTime';
 import { MediaPoster } from './MediaPoster';
 import { useDialogFocus } from './useDialogFocus';
 import { sharedTitleId, titleLinkPath } from '../services/title-links';
+import { findSimilarTitles, rankTitles } from '../services/title-search';
 import { ActivityMediaBadge } from './ActivityMediaBadge';
 import { LibraryGrid } from './LibraryGrid';
 import { resumeQueue, libraryStatusCounts, homeStatusLabel, normalizeSavedViews } from '../services/home-library';
@@ -108,7 +109,7 @@ import { useProfileIdentity } from './useProfileIdentity';
 import { ProfileIdentityEditor } from './ProfileIdentityEditor';
 import { ProfileBio } from './ProfileBio';
 import { ACCENTS } from '../services/profile-identity';
-import { PROFILE_STATUSES, profileEntry, profileLibrary, profileMediaId, profileIsVn, profileProgress } from '../services/profile';
+import { PROFILE_STATUSES, profileEntry, profileLibrary, profileMediaId, profileMediaType, profileIsVn, profileProgress } from '../services/profile';
 import { IdentityShowcase } from './ProfileShowcases';
 
 export function AuthPage({ db, setPage, showToast, onContinueGuest }) {
@@ -293,11 +294,11 @@ export function HomePage({ db, userId, username, showToast }) {
           showToast('This title is no longer available for quick progress.', 'error');
           return;
         }
-        const { isVn, progress, completed, title, undo } = result;
+        const { isVn, mediaType, progress, completed, title, undo } = result;
         showToast(
           completed
             ? `${title} completed!`
-            : isVn ? `Marked ${progress}% of ${title}` : `Logged episode ${progress} of ${title}`,
+            : isVn ? `Marked ${progress}% of ${title}` : `Logged ${mediaType === 'manga' ? 'chapter' : 'episode'} ${progress} of ${title}`,
           'success',
           {
             label: 'Undo',
@@ -436,7 +437,8 @@ export function HomePage({ db, userId, username, showToast }) {
             {[
                 { id: 'all', label: 'All' },
                 { id: 'anime', label: 'Anime' },
-                { id: 'vn', label: 'Visual Novels' }
+                { id: 'manga', label: 'Manga' },
+                    { id: 'vn', label: 'Visual Novels' }
             ].map(tab => (
                 <button
                     key={tab.id}
@@ -590,11 +592,22 @@ function VnCatalogue({ onSelect }) {
         renderTile={(novel, open) => <AnimeCard anime={novel} onCardClick={open} catalogueMeta={vnCatalogueMeta(novel)} />} />;
 }
 
-const searchTypes = [['anime', 'Anime'], ['vn', 'Visual novels'], ['all', 'All titles']] as const;
+const searchTypes = [['anime', 'Anime'], ['manga', 'Manga'], ['vn', 'Visual novels'], ['all', 'All titles']] as const;
+const searchStarters = [
+    { type: 'anime', heading: 'Anime', titles: ['Frieren', 'Cowboy Bebop', 'Attack on Titan'] },
+    { type: 'manga', heading: 'Manga', titles: ['One Piece', 'Berserk', 'Witch Hat Atelier'] },
+    { type: 'vn', heading: 'Visual novels', titles: ['Steins;Gate', 'The House in Fata Morgana', 'The Silver Case'] },
+] as const;
 
 export function SearchPage({ db, userId, username, onConfetti, onSignIn = undefined, onDismissSharedTitle = undefined, readOnly = false }) {
     const [query, setQuery] = useState('');
-    const [searchType, setSearchType] = useState<(typeof searchTypes)[number][0]>('anime');
+    const [searchType, setSearchType] = useState<(typeof searchTypes)[number][0]>('all');
+    const [recentSearches, setRecentSearches] = useState<string[]>(() => {
+        try {
+            const value = JSON.parse(localStorage.getItem('anilog_recent_title_search') || '[]');
+            return Array.isArray(value) ? value.filter(item => typeof item === 'string' && item.length >= 2 && item.length <= 100).slice(0, 5) : [];
+        } catch { return []; }
+    });
     const [searchAttempt, setSearchAttempt] = useState(0);
     const [result, setResult] = useState<{ key: string; titles: any[]; failures: string[] }>(null);
     const [selected, setSelected] = useState(null);
@@ -611,15 +624,23 @@ export function SearchPage({ db, userId, username, onConfetti, onSignIn = undefi
         const controller = new AbortController();
         const timer = setTimeout(async () => {
             const requests: [string, Promise<any[]>][] = [];
-            if (searchType !== 'vn') requests.push(['Anime', searchAniList(term).then(items =>
-                items.map(item => ({ ...item.attributes, id: item.id, kitsuId: item.id, mediaType: 'anime' })))]);
-            if (searchType !== 'anime') requests.push(['Visual novels', browseVns(term, VN_FILTER_DEFAULTS, 1,
-                AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])).then(result => result.items)]);
+            if (searchType !== 'vn') {
+                const lookup = searchType === 'all' ? searchAniListTitles : searchType === 'manga' ? searchAniListManga : searchAniList;
+                const label = searchType === 'all' ? 'Anime and manga' : searchType === 'manga' ? 'Manga' : 'Anime';
+                const asTitles = (items: Awaited<ReturnType<typeof searchAniList>>) =>
+                    items.map(item => ({ ...item.attributes, id: item.id, kitsuId: item.id, mediaType: item.mediaType }));
+                requests.push([label, findSimilarTitles(term, text => lookup(text).then(asTitles), controller.signal, () => getPopularAniListTitles(searchType).then(asTitles))]);
+            }
+            if (searchType === 'vn' || searchType === 'all') {
+                const lookup = (text: string) => browseVns(text, VN_FILTER_DEFAULTS, 1,
+                    AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])).then(result => result.items);
+                requests.push(['Visual novels', findSimilarTitles(term, lookup, controller.signal, () => lookup(''))]);
+            }
             const settled = await Promise.allSettled(requests.map(([, request]) => request));
             if (controller.signal.aborted) return;
             setResult({
                 key,
-                titles: settled.flatMap(item => item.status === 'fulfilled' ? item.value : []),
+                titles: rankTitles(term, settled.flatMap(item => item.status === 'fulfilled' ? item.value : [])).map(match => match.title),
                 failures: settled.flatMap((item, index) => item.status === 'rejected' ? [requests[index][0]] : []),
             });
         }, 350);
@@ -632,6 +653,12 @@ export function SearchPage({ db, userId, username, onConfetti, onSignIn = undefi
         if (sharedTitleId(linkedTitle)) onDismissSharedTitle?.();
         setParams(next, { replace: true });
     }
+    function openResult(media) {
+        setSelected(media);
+        const next = [term, ...recentSearches.filter(value => value.toLowerCase() !== term.toLowerCase())].slice(0, 5);
+        setRecentSearches(next);
+        try { localStorage.setItem('anilog_recent_title_search', JSON.stringify(next)); } catch { /* Search still works without local storage. */ }
+    }
 
     return <div className="min-w-0 space-y-5">
         <h1 className="text-3xl font-black tracking-tight text-white sm:text-4xl">Search</h1>
@@ -642,10 +669,31 @@ export function SearchPage({ db, userId, username, onConfetti, onSignIn = undefi
         <div className="relative">
             <SearchIcon aria-hidden="true" className={`pointer-events-none absolute left-3 top-1/2 size-5 -translate-y-1/2 ${theme.accentText}`} />
             <input type="search" aria-label="Search titles" maxLength={100} value={query} onChange={event => setQuery(event.target.value)}
-                placeholder={searchType === 'anime' ? 'Search anime…' : searchType === 'vn' ? 'Search visual novels…' : 'Search anime and visual novels…'}
+                placeholder={searchType === 'anime' ? 'Search anime…' : searchType === 'manga' ? 'Search manga…' : searchType === 'vn' ? 'Search visual novels…' : 'Search anime, manga, and visual novels…'}
                 className="block min-h-12 w-full min-w-0 rounded-xl border border-white/15 bg-white/5 py-2 pl-11 pr-4 text-white placeholder:text-gray-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/70" />
         </div>
-        {!ready && <p className="text-sm text-gray-400">{term ? 'Enter at least 2 characters.' : 'Looking for ideas?'} {!term && <button type="button" className={`min-h-10 px-2 font-semibold hover:underline ${theme.accentText}`} onClick={() => setPage('discovery')}>Browse Discover</button>}</p>}
+        {!ready && term && <p className="text-sm text-gray-400">Enter at least 2 characters.</p>}
+        {!term && <div className="space-y-5">
+            {recentSearches.length > 0 && <section aria-label="Recent searches" className="rounded-2xl border border-white/10 bg-white/5 p-4 sm:p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold text-white">Recent searches</h2><button type="button" className="min-h-10 px-2 text-xs text-gray-300 hover:text-white" onClick={() => {
+                    setRecentSearches([]);
+                    try { localStorage.removeItem('anilog_recent_title_search'); } catch { /* Storage may be disabled. */ }
+                }}>Clear recent searches</button></div>
+                <div className="flex flex-wrap gap-2">{recentSearches.map(value => <button key={value} type="button" onClick={() => { setSearchType('all'); setQuery(value); }} className="min-h-11 max-w-full rounded-lg bg-white/5 px-3 text-sm text-gray-200 [overflow-wrap:anywhere] hover:bg-white/10">{value}</button>)}</div>
+            </section>}
+            <section aria-label="Search ideas">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-lg font-semibold text-white">Try a title</h2>
+                    <button type="button" className={`min-h-11 rounded-lg px-2 text-sm font-semibold hover:bg-white/5 ${theme.accentText}`} onClick={() => setPage('discovery')}>Browse Discover</button>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-3">{searchStarters.map(group => <div key={group.type} className="rounded-2xl border border-white/10 bg-white/5 p-4 sm:p-5">
+                    <h3 className={`mb-2 text-sm font-bold ${theme.accentText}`}>{group.heading}</h3>
+                    <ul className="divide-y divide-white/10">{group.titles.map(value => <li key={value}><button type="button" className="flex min-h-11 w-full items-center justify-between gap-3 rounded-md px-2 text-left text-sm text-gray-200 hover:bg-white/10" onClick={() => { setSearchType(group.type); setQuery(value); }}>
+                        {value}<SearchIcon size={15} aria-hidden="true" className="shrink-0 text-gray-400" />
+                    </button></li>)}</ul>
+                </div>)}</div>
+            </section>
+        </div>}
         {ready && !current && <p role="status" className="py-10 text-sm text-gray-400">Searching…</p>}
         {ready && current?.failures.length > 0 && <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-rose-500/25 p-3 text-sm text-rose-200">
             <span>Could not search {current.failures.join(' and ').toLowerCase()}.</span>
@@ -654,8 +702,8 @@ export function SearchPage({ db, userId, username, onConfetti, onSignIn = undefi
         {ready && current && !current.failures.length && !current.titles.length && <p role="status" className="break-words py-10 text-gray-400">No results for “{term}”.</p>}
         {ready && current?.titles.length > 0 && <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-5 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
             {current.titles.map(media => <div key={media.id} className="min-w-0">
-                <AnimeCard anime={media} onCardClick={() => setSelected(media)} catalogueMeta={media.mediaType === 'vn' ? vnCatalogueMeta(media) : undefined} />
-                {searchType === 'all' && <p className={`mt-1 text-xs ${theme.accentText}`}>{media.mediaType === 'vn' ? 'Visual novel' : 'Anime'}</p>}
+                <AnimeCard anime={media} onCardClick={() => openResult(media)} catalogueMeta={media.mediaType === 'vn' ? vnCatalogueMeta(media) : undefined} />
+                {searchType === 'all' && <p className={`mt-1 text-xs ${theme.accentText}`}>{media.mediaType === 'vn' ? 'Visual novel' : media.mediaType === 'manga' ? 'Manga' : 'Anime'}</p>}
             </div>)}
         </div>}
         {linkedTitle !== null ? <SharedTitlePopup key={linkedTitle} id={sharedTitleId(linkedTitle)} onClose={closeLinkedTitle}
@@ -944,7 +992,7 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
                 animeTitle: composerType === 'review' ? linkedMedia?.title || reviewTitle.trim() : '',
                 animeKitsuId: linkedMediaId, animeImageUrl: linkedMedia?.imageUrl || '',
                 ...(composerType === 'review' && reviewScore > 0 ? { reviewScore } : {}),
-                mediaType: linkedMediaId.startsWith('v') ? 'vn' : 'anime', spoiler,
+                mediaType: profileMediaType({ kitsuId: linkedMediaId }), spoiler,
                 noteContent: postText.trim(), timestamp: serverTimestamp(),
             });
             setPostText(''); setReviewTitle(''); setReviewScore(0); setSpoiler(false);
@@ -974,7 +1022,7 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
                     {!readOnly && !activityId && <div className="rounded-2xl border border-white/10 bg-white/5 p-5 backdrop-blur-md">
                         <p className="mb-3 text-xs text-gray-400">Followers can see new tracking updates, posts, and reviews. Personal notes are private.</p>
                         <div className="mb-4 flex gap-2">{[{ id: 'post', label: 'Post' }, { id: 'review', label: 'Micro-review' }].map(option => <button key={option.id} onClick={() => setComposerType(option.id)} className={`rounded-xl px-4 py-2 text-xs font-black ${composerType === option.id ? 'bg-white text-black' : 'bg-white/5 text-gray-500'}`}>{option.label}</button>)}</div>
-                        {composerType === 'review' && <div className="mb-3 grid gap-3 sm:grid-cols-[1fr_auto]"><select value={reviewTitle} onChange={event => setReviewTitle(event.target.value)} className="min-w-0 rounded-xl border border-white/10 bg-[#0b0b0d] px-4 py-3 text-sm text-white"><option value="">Choose from your library…</option>{reviewLibrary.map(item => <option key={item.id} value={String(item.kitsuId || item.id)}>{item.mediaType === 'vn' ? 'VN · ' : ''}{item.title}</option>)}</select><select value={reviewScore} onChange={event => setReviewScore(Number(event.target.value))} className="rounded-xl border border-white/10 bg-[#0b0b0d] px-4 py-3 text-sm text-white"><option value="0">No score</option>{reviewScores.map(value => <option key={value} value={value}>{value}/10</option>)}</select></div>}
+                        {composerType === 'review' && <div className="mb-3 grid gap-3 sm:grid-cols-[1fr_auto]"><select value={reviewTitle} onChange={event => setReviewTitle(event.target.value)} className="min-w-0 rounded-xl border border-white/10 bg-[#0b0b0d] px-4 py-3 text-sm text-white"><option value="">Choose from your library…</option>{reviewLibrary.map(item => <option key={item.id} value={String(item.kitsuId || item.id)}>{item.mediaType === 'vn' ? 'VN · ' : item.mediaType === 'manga' ? 'Manga · ' : ''}{item.title}</option>)}</select><select value={reviewScore} onChange={event => setReviewScore(Number(event.target.value))} className="rounded-xl border border-white/10 bg-[#0b0b0d] px-4 py-3 text-sm text-white"><option value="0">No score</option>{reviewScores.map(value => <option key={value} value={value}>{value}/10</option>)}</select></div>}
                         <textarea value={postText} onChange={event => setPostText(event.target.value)} maxLength={composerType === 'review' ? 1000 : 500} placeholder={composerType === 'review' ? 'Your spoiler-free quick take…' : 'Share what you are watching or thinking…'} className="h-24 w-full resize-none rounded-xl border border-white/10 bg-black/30 p-4 text-sm text-white placeholder-gray-600" />
                         <div className="mt-3 flex items-center gap-3"><label className="flex items-center gap-2 text-[10px] font-bold text-gray-500"><input type="checkbox" checked={spoiler} onChange={event => setSpoiler(event.target.checked)} className="accent-red-500" /> Contains spoilers</label><span className="ml-auto text-[10px] text-gray-600">{postText.length}/{composerType === 'review' ? 1000 : 500}</span><button onClick={publishPost} disabled={!postText.trim() || posting || (composerType === 'review' && !reviewTitle)} className={`rounded-xl px-5 py-2 text-xs font-black text-white disabled:opacity-40 ${theme.button}`}>{posting ? 'Publishing…' : 'Publish'}</button></div>
                     </div>}
@@ -1007,9 +1055,9 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
                                     <ActivityTime timestamp={item.timestamp} />
                                     <SocialActions db={db} activityId={item.id} userId={userId} username={username} readOnly={readOnly} initiallyOpen={Boolean(activityId)} />
                                     {item.progressUpdates && <details className="mt-2 text-xs text-gray-400">
-                                        <summary className="cursor-pointer hover:text-white">{item.progressKind === 'reading' ? 'Individual reading updates' : 'Individual episode activity'}</summary>
+                                        <summary className="cursor-pointer hover:text-white">{item.progressKind === 'reading' ? 'Individual reading updates' : item.progressKind === 'chapter' ? 'Individual chapter updates' : 'Individual episode activity'}</summary>
                                         {item.progressUpdates.slice(1).map(update => <div key={update.id} className="mt-2 border-l border-white/10 pl-3">
-                                            <p>{item.progressKind === 'reading' ? `${update.value}% read` : `Episode ${update.value}`}</p>
+                                            <p>{item.progressKind === 'reading' ? `${update.value}% read` : item.progressKind === 'chapter' ? (update.start < update.value ? `Chapters ${update.start}–${update.value}` : `Chapter ${update.value}`) : `Episode ${update.value}`}</p>
                                             <SocialActions db={db} activityId={update.id} userId={userId} username={username} readOnly={readOnly} />
                                         </div>)}
                                     </details>}
@@ -1135,18 +1183,23 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
         anime.attributes?.posterImage?.small || 
         anime.attributes?.coverImage?.original ||
         '';
-    const totalEps = Number(hydratedMedia?.attributes?.episodeCount) > 0 ? Number(hydratedMedia.attributes.episodeCount) : anime.totalEpisodes || anime.episodeCount || anime.attributes?.episodeCount || 0;
     const details = hydratedMedia?.attributes || anime.attributes || anime;
     const relatedMedia = details.relations || [];
     const recommendations = details.recommendations || [];
     const anilistCharacters = details.characters || [];
-    const streamingLinks = [...(details.streamingEpisodes || []), ...(details.externalLinks || []).filter(link => link.type === 'STREAMING')];
     const kitsuId = anime.kitsuId || anime.id || anime.attributes?.kitsuId || anime.attributes?.id;
-    const isVn = anime.mediaType === 'vn' || anime.showType === 'Visual Novel' || anime.attributes?.showType === 'Visual Novel' || String(kitsuId).startsWith('v');
+    const mediaType = profileMediaType(anime);
+    const isVn = mediaType === 'vn', isManga = mediaType === 'manga';
+    const reading = mediaType !== 'anime';
+    const totalEps = isManga
+        ? Number(hydratedMedia?.attributes?.chapterCount ?? anime.chapterCount ?? anime.attributes?.chapterCount ?? anime.totalEpisodes) || 0
+        : Number(hydratedMedia?.attributes?.episodeCount) > 0 ? Number(hydratedMedia.attributes.episodeCount) : anime.totalEpisodes || anime.episodeCount || anime.attributes?.episodeCount || 0;
+    const chapterLimit = Number(totalEps) || Number.MAX_SAFE_INTEGER;
+    const streamingLinks = isManga ? [] : [...(details.streamingEpisodes || []), ...(details.externalLinks || []).filter(link => link.type === 'STREAMING')];
     const synopsisText = details.synopsis || anime.synopsis || anime.attributes?.synopsis;
     const synopsis = isVn ? vnSynopsis(synopsisText) : synopsisText;
-    const isAniList = anime.provider === 'anilist' || anime.attributes?.provider === 'anilist' || String(kitsuId).startsWith('anilist:');
-    const isKitsu = !isVn && !isAniList;
+    const isAniList = anime.provider === 'anilist' || anime.attributes?.provider === 'anilist' || /^(?:anilist|manga):/.test(String(kitsuId));
+    const isKitsu = !reading && !isAniList;
     const resolvedRuntime = runtimeFor({ ...anime, totalEpisodes: totalEps, durationMinutes: Number(details.episodeLength || anime.durationMinutes || 0), showType: details.showType || anime.showType });
     const backdrop = details.coverImage?.original || anime.attributes?.coverImage?.original || poster;
 
@@ -1169,12 +1222,12 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
         let active = true;
         setHydratedMedia(null);
         setDetailsError("");
-        const publicId = isAniList && /^\d+$/.test(String(kitsuId)) ? `anilist:${kitsuId}` : isVn && /^\d+$/.test(String(kitsuId)) ? `v${kitsuId}` : kitsuId;
+        const publicId = isAniList && /^\d+$/.test(String(kitsuId)) ? `${isManga ? 'manga' : 'anilist'}:${kitsuId}` : isVn && /^\d+$/.test(String(kitsuId)) ? `v${kitsuId}` : kitsuId;
         fetchMediaDetails(publicId)
             .then(media => { if (active) { setHydratedMedia(media); if (media?.attributes?.genres?.length) setFetchedGenres(media.attributes.genres); } })
             .catch(() => { if (active) setDetailsError("Extra details could not be loaded."); });
         return () => { active = false; };
-    }, [kitsuId, isAniList, isVn, preloaded]);
+    }, [kitsuId, isAniList, isManga, isVn, preloaded]);
 
     useEffect(() => {
         let active = true;
@@ -1229,7 +1282,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 if (snap.exists()) {
                     const data = snap.data();
                     setExistingData(data);
-                    setStatus(data.status === 'planning' ? 'planned' : data.status === 'on_hold' ? 'paused' : data.status || 'watching');
+                    setStatus(data.status === 'reading' ? 'watching' : data.status === 'planning' ? 'planned' : data.status === 'on_hold' ? 'paused' : data.status || 'watching');
                     setEpisodes(Number(data.watchedEpisodes || 0));
                     setScore(Number(data.score || 0));
                     setNotes(data.notes || "");
@@ -1293,8 +1346,8 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 shareNoteActivity,
                 ...journalFields,
                 genres: fetchedGenres, 
-                mediaType: isVn ? 'vn' : 'anime',
-                showType: isVn ? 'Visual Novel' : (anime.showType || anime.attributes?.showType || ''),
+                mediaType,
+                showType: isVn ? 'Visual Novel' : isManga ? (details.showType || 'Manga') : (anime.showType || anime.attributes?.showType || ''),
                 provider: anime.provider || anime.attributes?.provider || (isVn ? 'vndb' : isAniList ? 'anilist' : 'kitsu'),
                 anilistId: anime.anilistId || anime.attributes?.anilistId || null,
                 durationMinutes: Number(details.episodeLength || anime.durationMinutes || 0),
@@ -1307,11 +1360,12 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 ...(sessionProgress === undefined ? {} : { watchedEpisodes: sessionProgress }),
                 updatedAt: data.updatedAt,
             };
-            const advancingSession = sessionProgress > (Number(existingData?.watchedEpisodes) || 0);
-            const activities = advancingSession ? collection(db, `artifacts/${appId}/public/data/activity`) : null;
+            const previousProgress = Math.max(0, Math.floor(Number(existingData?.watchedEpisodes) || 0));
+            const advancingTogether = sessionProgress > previousProgress || (isManga && data.watchedEpisodes > previousProgress);
+            const activities = advancingTogether ? collection(db, `artifacts/${appId}/public/data/activity`) : null;
             const activityRef = activities ? doc(activities, recentActivityId(doc(activities).id)) : null;
             
-            if (isVn) {
+            if (reading) {
                 const saved = await runTransaction(db, async tx => {
                     const latest = await tx.get(docRef);
                     const current = latest.exists() ? latest.data() : null;
@@ -1320,7 +1374,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                         !Object.is(current?.watchedEpisodes, existingData?.watchedEpisodes) ||
                         updated(current?.updatedAt) !== updated(existingData?.updatedAt)) return false;
                     tx.set(docRef, session && existingData ? sessionFields : data, { merge: true });
-                    if (activityRef) tx.set(activityRef, progressActivityData(userId, username, title, kitsuId, poster, true, sessionProgress));
+                    if (activityRef) tx.set(activityRef, progressActivityData(userId, username, title, kitsuId, poster, mediaType, data.watchedEpisodes, previousProgress));
                     return true;
                 });
                 if (!saved) {
@@ -1330,11 +1384,11 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
             } else await setDoc(docRef, data, { merge: true });
 
             if (!existingData && !activityRef) {
-                const activityContext = isVn ? `added to ${status === 'watching' ? 'reading' : status}` : `added to ${status}`;
+                const activityContext = `added to ${reading && status === 'watching' ? 'reading' : status}`;
                 await logActivity({ userId, username, type: 'add', animeTitle: title, animeKitsuId: kitsuId, animeImageUrl: poster, context: activityContext });
             } else if (existingData && !session) {
                 if (existingData.status !== status) {
-                     const activityContext = isVn ? `moved to ${status === 'watching' ? 'reading' : status}` : `moved to ${status}`;
+                     const activityContext = `moved to ${reading && status === 'watching' ? 'reading' : status}`;
                      await logActivity({ userId, username, type: 'status_change', animeTitle: title, animeKitsuId: kitsuId, animeImageUrl: poster, context: activityContext });
                 }
                 if (existingData.score !== score && score > 0) {
@@ -1343,8 +1397,8 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 if (existingData.notes !== notes && notes && shareNoteActivity) {
                      await logActivity({ userId, username, type: 'note', animeTitle: title, animeKitsuId: kitsuId, animeImageUrl: poster, context: `added a note to`, noteContent: notes });
                 }
-                if (data.watchedEpisodes > (Number(existingData.watchedEpisodes) || 0)) {
-                     const context = isVn ? `read ${data.watchedEpisodes}% of` : `watched episode ${data.watchedEpisodes} of`;
+                if (!activityRef && data.watchedEpisodes > previousProgress) {
+                     const context = progressActivityContext(mediaType, data.watchedEpisodes, previousProgress);
                      await logActivity({ userId, username, type: 'progress', animeTitle: title, animeKitsuId: kitsuId, animeImageUrl: poster, context });
                 }
             }
@@ -1417,20 +1471,20 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 <div className="absolute inset-x-0 top-0 h-64 pointer-events-none overflow-hidden" aria-hidden="true">{backdrop && <img src={backdrop} alt="" className="w-full h-full object-cover opacity-[0.12]" referrerPolicy="no-referrer" />}<div className="absolute inset-0 bg-gradient-to-t from-[#0b0d15] to-transparent" /></div>
                 <div className="hidden md:flex relative w-56 flex-col gap-4 p-5 flex-shrink-0 border-r border-white/10 bg-white/[0.02] [@media(max-height:450px)]:hidden">
                     <MediaPoster src={poster} alt={title || ''} className="w-full aspect-[2/3] object-cover rounded-lg border border-white/10 shadow-xl" />
-                    <p className="text-xs font-medium text-gray-400 uppercase">{isVn ? 'Visual novel' : String(details.showType || anime.showType || 'Anime').replaceAll('_', ' ')}</p>
+                    <p className="text-xs font-medium text-gray-400 uppercase">{isVn ? 'Visual novel' : isManga ? 'Manga' : String(details.showType || anime.showType || 'Anime').replaceAll('_', ' ')}</p>
                     {score > 0 && (
                         <div className="text-xs text-gray-400 flex items-center gap-2">
                              <StarIcon /> <span className="font-bold text-yellow-400">{score}</span>
                              <span>/ 10 personal score</span>
                         </div>
                     )}
-                    {!isVn && resolvedRuntime.duration > 0 && <div className="border-t border-white/10 pt-4"><p className="text-xs text-gray-500">{resolvedRuntime.film ? 'Film runtime' : 'Episode duration'}</p><p className="text-lg font-semibold text-white mt-1">{exactTime(resolvedRuntime.duration)}</p>{resolvedRuntime.total > 1 && <p className="text-xs text-gray-500 mt-1">{resolvedRuntime.total} episodes · {exactTime(resolvedRuntime.fullMinutes)} total</p>}</div>}
+                    {!reading && resolvedRuntime.duration > 0 && <div className="border-t border-white/10 pt-4"><p className="text-xs text-gray-500">{resolvedRuntime.film ? 'Film runtime' : 'Episode duration'}</p><p className="text-lg font-semibold text-white mt-1">{exactTime(resolvedRuntime.duration)}</p>{resolvedRuntime.total > 1 && <p className="text-xs text-gray-500 mt-1">{resolvedRuntime.total} episodes · {exactTime(resolvedRuntime.fullMinutes)} total</p>}</div>}
                 </div>
 
                 <div className="relative flex-1 min-h-0 min-w-0 p-5 sm:p-6 md:p-8 overflow-y-auto overscroll-contain custom-scrollbar">
                     <div className="space-y-6">
                         <div>
-                            <div className="flex items-start gap-4 pr-8 mb-4"><MediaPoster src={poster} alt="" loading="eager" className="md:hidden w-16 sm:w-20 h-24 sm:h-28 shrink-0 object-cover rounded-lg border border-white/15 [@media(max-height:450px)]:hidden" /><div className="min-w-0"><p className="text-[10px] font-semibold uppercase text-cyan-200/70 mb-2">{isVn ? 'Visual novel' : String(details.showType || anime.showType || 'Anime').replaceAll('_', ' ')}</p><h2 className="text-2xl sm:text-3xl font-bold text-white leading-tight [overflow-wrap:anywhere]">{title}</h2>{!isVn && resolvedRuntime.duration > 0 && <p className="text-xs text-gray-400 mt-3 flex items-center gap-2"><ClockIcon size={13} />{resolvedRuntime.film ? `${exactTime(resolvedRuntime.duration)} film` : `${resolvedRuntime.duration} min / episode${resolvedRuntime.total ? ` · ${resolvedRuntime.total} episodes` : ''}`}</p>}</div></div>
+                            <div className="flex items-start gap-4 pr-8 mb-4"><MediaPoster src={poster} alt="" loading="eager" className="md:hidden w-16 sm:w-20 h-24 sm:h-28 shrink-0 object-cover rounded-lg border border-white/15 [@media(max-height:450px)]:hidden" /><div className="min-w-0"><p className="text-[10px] font-semibold uppercase text-cyan-200/70 mb-2">{isVn ? 'Visual novel' : isManga ? 'Manga' : String(details.showType || anime.showType || 'Anime').replaceAll('_', ' ')}</p><h2 className="text-2xl sm:text-3xl font-bold text-white leading-tight [overflow-wrap:anywhere]">{title}</h2>{!reading && resolvedRuntime.duration > 0 && <p className="text-xs text-gray-400 mt-3 flex items-center gap-2"><ClockIcon size={13} />{resolvedRuntime.film ? `${exactTime(resolvedRuntime.duration)} film` : `${resolvedRuntime.duration} min / episode${resolvedRuntime.total ? ` · ${resolvedRuntime.total} episodes` : ''}`}</p>}</div></div>
                             {sharePath && <div className="mb-3 flex flex-wrap items-center gap-x-3">
                                 <button type="button" onClick={copyTitleLink} className={`inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-xs font-semibold hover:bg-white/10 focus-visible:outline focus-visible:outline-2 ${theme.accentText}`}>
                                     <CopyIcon size={15} aria-hidden="true" />Copy title link
@@ -1547,13 +1601,22 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                                 onClick={() => { setStatus(s); if (s === 'completed' && (isVn || Number(totalEps) > 0)) setEpisodes(isVn ? 100 : Number(totalEps)); }}
                                                 className={`min-h-10 px-3 py-2 rounded-lg text-xs font-semibold capitalize transition-colors border ${status === s ? `bg-white text-black border-white shadow-lg` : 'bg-transparent text-gray-400 border-white/10 hover:border-white/30'}`}
                                             >
-                                                {s === 'watching' && isVn ? 'reading' : s}
+                                                {s === 'watching' && reading ? 'reading' : s}
                                             </button>
                                         ))}
                                     </div>
 
                                 <div className={isVn ? 'max-w-sm' : 'grid grid-cols-1 sm:grid-cols-2 gap-6'}>
-                                    {!isVn && (
+                                    {isManga ? <div className="space-y-3">
+                                        <label htmlFor="manga-chapters" className="block text-xs font-semibold text-gray-200">Chapters read</label>
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <input id="manga-chapters" aria-label="Chapters read" type="number" inputMode="numeric" step="1" min={0} max={chapterLimit} value={episodes}
+                                                onChange={event => setEpisodes(Math.max(0, Math.min(chapterLimit, Math.floor(Number(event.target.value) || 0))))}
+                                                className="min-h-11 w-24 rounded-lg border border-white/10 bg-black/30 px-3 text-white" />
+                                            <button type="button" onClick={() => setEpisodes(value => Math.min(chapterLimit, value + 1))} disabled={episodes >= chapterLimit} className="min-h-11 rounded-lg border border-white/10 px-3 text-xs font-bold text-white hover:bg-white/10 disabled:opacity-40">+1 chapter</button>
+                                        </div>
+                                        <p className="text-xs text-gray-400">{totalEps ? `${totalEps} total chapters` : 'Total chapters unknown'}</p>
+                                    </div> : !isVn && (
                                         <div className="space-y-3">
                                             <label className="text-xs font-bold text-gray-500 uppercase tracking-widest flex justify-between">
                                                 <span>Progress</span>
@@ -2871,7 +2934,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
     }, [list, myList, loading, targetUid, currentUserId]);
 
     const { items: filtered, counts } = useMemo(() => profileLibrary(list, mediaFilter, status, searchQuery, sort), [list, mediaFilter, status, searchQuery, sort]);
-    const statusLabel = (value) => value === 'watching' ? (mediaFilter === 'vn' ? 'Reading' : mediaFilter === 'anime' ? 'Watching' : 'Watching / Reading') : value === 'all' ? 'All statuses' : value;
+    const statusLabel = (value) => value === 'watching' ? (mediaFilter === 'anime' ? 'Watching' : mediaFilter === 'all' ? 'Watching / Reading' : 'Reading') : value === 'all' ? 'All statuses' : value;
     const openLibrary = (media = 'all', nextStatus = 'all') => { setMediaFilter(media); setStatus(nextStatus); setSearchQuery(''); setSort('updated'); setTab('library'); };
 
     if(!targetUser) return null;
@@ -2902,7 +2965,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
     {tab === "library" && !libraryPrivate && (
                 <div className="space-y-4">
                     <div className="flex flex-wrap items-center gap-3">
-                        <div aria-label="Media type" className="flex rounded-lg bg-white/5 p-1">{[{ id: 'all', label: 'All media' }, { id: 'anime', label: 'Anime' }, { id: 'vn', label: 'Visual novels' }].map(option => <button key={option.id} aria-pressed={mediaFilter === option.id} onClick={() => setMediaFilter(option.id)} className={`rounded px-3 py-2 text-xs font-bold ${mediaFilter === option.id ? 'bg-white text-black' : 'text-gray-400 hover:text-white'}`}>{option.label}</button>)}</div>
+                        <div aria-label="Media type" className="flex flex-wrap rounded-lg bg-white/5 p-1">{[{ id: 'all', label: 'All media' }, { id: 'anime', label: 'Anime' }, { id: 'manga', label: 'Manga' }, { id: 'vn', label: 'Visual novels' }].map(option => <button key={option.id} aria-pressed={mediaFilter === option.id} onClick={() => setMediaFilter(option.id)} className={`rounded px-3 py-2 text-xs font-bold ${mediaFilter === option.id ? 'bg-white text-black' : 'text-gray-400 hover:text-white'}`}>{option.label}</button>)}</div>
                         <div className="relative min-w-0 flex-[1_1_12rem]"><SearchIcon size={14} className="pointer-events-none absolute left-3 top-3 text-gray-400" /><input aria-label="Search profile library" value={searchQuery} onChange={event => setSearchQuery(event.target.value)} placeholder="Search library..." className="w-full min-w-0 rounded-lg border border-white/10 bg-white/5 py-2 pl-9 pr-3 text-sm text-white" /></div>
                         <select aria-label="Sort library" value={sort} onChange={event => setSort(event.target.value)} className="rounded-lg border border-white/10 bg-[#0f111a] p-2 text-sm text-white"><option value="updated">Recently updated</option><option value="title">Title</option><option value="score">Highest score</option></select>
                         <div className="flex gap-1">{[{ id: 'grid', Icon: ViewGridIcon }, { id: 'list', Icon: ViewListIcon }].map(({ id, Icon }) => <button key={id} onClick={() => setViewMode(id)} aria-label={`${id} view`} title={`${id === 'grid' ? 'Grid' : 'List'} view`} aria-pressed={viewMode === id} className={`rounded-lg p-2 ${viewMode === id ? 'bg-white text-black' : 'bg-white/5 text-gray-400'}`}><Icon size={18} /></button>)}</div>
@@ -2913,7 +2976,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
                         {loading && <p className="text-gray-500 col-span-full">Loading library...</p>}
                         {!loading && filtered.map(a => <div key={a.id} className="min-w-0">
                             <AnimeCard anime={a} onCardClick={() => openEntry(a)} viewMode={viewMode} />
-                            {(profileIsVn(a) ? !(Number(a.watchedEpisodes) > 0) : !(Number(a.totalEpisodes || a.episodeCount || a.attributes?.episodeCount) > 0)) && <p className="mt-1 px-1 text-xs text-gray-400">{profileProgress(a)}</p>}
+                            {(profileIsVn(a) ? !(Number(a.watchedEpisodes) > 0) : !(Number(a.totalEpisodes || a.episodeCount || a.attributes?.episodeCount || (profileMediaType(a) === 'manga' && a.watchedEpisodes)) > 0)) && <p className="mt-1 px-1 text-xs text-gray-400">{profileProgress(a)}</p>}
                         </div>)}
                         {!loading && !loadError && filtered.length === 0 && <p className="col-span-full text-center text-gray-500 py-20 font-medium">No matching titles.</p>}
                     </div>
@@ -2941,6 +3004,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
                             compatibility.sharedList.map(a => (
                                 <div key={a.id}>
                                     <AnimeCard anime={a} onCardClick={() => openEntry(a)} viewMode="grid" />
+                                    {profileMediaType(a) === 'manga' && <p className="mt-1 text-xs text-gray-400">Manga</p>}
                                     <div className="flex justify-between text-xs px-2 mt-2 font-bold bg-white/5 p-2 rounded-lg">
                                         <span className="text-gray-400">Them: <span className="text-white">{a.score || '-'}</span></span>
                                         <span className="text-gray-400">You: <span className="text-white">{myList.find(m => m.kitsuId === a.kitsuId)?.score || '-'}</span></span>
@@ -2966,7 +3030,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
                     hideFollowing={visitorPreview || readOnly}
                     sharedProgress={visitor && canEditOwnLog ? {
                         username: targetUsername,
-                        status: profileIsVn(selectedAnimeData) && selectedAnimeData.status === 'watching' ? 'reading' : selectedAnimeData.status,
+                        status: profileMediaType(selectedAnimeData) !== 'anime' && selectedAnimeData.status === 'watching' ? 'reading' : selectedAnimeData.status,
                         progress: profileProgress(selectedAnimeData),
                         score: Number(selectedAnimeData.score),
                     } : undefined}

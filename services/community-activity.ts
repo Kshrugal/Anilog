@@ -32,13 +32,18 @@ function compareActivity(a, b) {
 function progressUpdate(item) {
   if (item.type !== 'progress' || item.noteContent || item.spoiler) return null;
   const episode = Number(/^watched (?:episode|ep) ([1-9]\d*)(?: of)?$/.exec(item.context)?.[1]);
-  if (Number.isSafeInteger(episode)) return { kind: 'episode', value: episode };
+  if (Number.isSafeInteger(episode)) return { kind: 'episode', value: episode, start: episode };
+  const chapter = /^read (?:chapter ([1-9]\d*)|chapters ([1-9]\d*)[–-]([1-9]\d*)) of$/.exec(item.context);
+  if (chapter) {
+    const start = Number(chapter[1] || chapter[2]), value = Number(chapter[3] || chapter[1]);
+    if (Number.isSafeInteger(value) && start <= value) return { kind: 'chapter', value, start };
+  }
   const percent = Number(/^read (\d{1,3}(?:\.\d+)?)% of$/.exec(item.context)?.[1]);
-  return percent > 0 && percent <= 100 ? { kind: 'reading', value: percent } : null;
+  return percent > 0 && percent <= 100 ? { kind: 'reading', value: percent, start: percent } : null;
 }
 
 export function groupProgressActivity(items: any[]) {
-  const sessions = new Map<string, { value: number; time: number; index: number }>();
+  const sessions = new Map<string, { value: number; start: number; time: number; index: number }>();
   const grouped: any[] = [];
   // Work oldest first so the first update's thread stays attached as a session grows.
   for (const item of [...items].sort(compareActivity).reverse()) {
@@ -48,23 +53,25 @@ export function groupProgressActivity(items: any[]) {
       grouped.push(item);
       continue;
     }
-    const { kind, value } = update;
+    const { kind, value, start } = update;
     const key = JSON.stringify([item.userId, String(item.animeKitsuId), kind, item.sharedBy ?? null, item.audience ?? null]);
     const previous = sessions.get(key);
-    const continues = previous && (kind === 'reading' ? value > previous.value : value === previous.value + 1);
+    const continues = previous && (kind === 'reading' ? value > previous.value : start === previous.value + 1);
     if (continues && time - previous.time <= PROGRESS_SESSION_GAP_MS) {
       const first = grouped[previous.index];
-      const progressUpdates = [...(first.progressUpdates || [{ id: first.id, value: previous.value }]), { id: item.id, value }];
+      const progressUpdates = [...(first.progressUpdates || [{ id: first.id, value: previous.value, ...(kind === 'chapter' ? { start: previous.start } : {}) }]),
+        { id: item.id, value, ...(kind === 'chapter' ? { start } : {}) }];
       grouped[previous.index] = {
         ...item,
         id: first.id,
-        context: kind === 'reading' ? `read up to ${value}% of` : `watched episodes ${progressUpdates[0].value}–${value} of`,
+        context: kind === 'reading' ? `read up to ${value}% of` :
+          kind === 'chapter' ? `read chapters ${previous.start}–${value} of` : `watched episodes ${previous.start}–${value} of`,
         progressKind: kind,
         progressUpdates,
       };
       sessions.set(key, { ...previous, value, time });
     } else {
-      sessions.set(key, { value, time, index: grouped.length });
+      sessions.set(key, { value, start, time, index: grouped.length });
       grouped.push(item);
     }
   }

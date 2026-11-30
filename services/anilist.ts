@@ -2,17 +2,22 @@ import { createMediaCache } from './media-cache';
 
 const ANILIST_API_URL = 'https://graphql.anilist.co';
 const discoveryCache = createMediaCache<Awaited<ReturnType<typeof loadAniListDiscovery>>>({ ttlMs: 120_000, maxEntries: 4 });
+const popularTitles = createMediaCache<ReturnType<typeof mapAniListMedia>[]>({ ttlMs: 15 * 60_000, maxEntries: 3 });
 
 const MEDIA_FIELDS = `
   id
   idMal
+  type
   title { romaji english native }
+  synonyms
   description(asHtml: false)
   format
   status
   episodes
+  chapters
   duration
   averageScore
+  popularity
   genres
   coverImage { extraLarge large medium color }
   bannerImage
@@ -55,23 +60,30 @@ function cleanDescription(description = '') {
 }
 
 export function mapAniListMedia(media: any) {
-  const id = `anilist:${media.id}`;
+  const mediaType = media.type === 'MANGA' ? 'manga' : 'anime';
+  const id = `${mediaType === 'manga' ? 'manga' : 'anilist'}:${media.id}`;
+  const chapterCount = mediaType === 'manga' && !['RELEASING', 'NOT_YET_RELEASED', 'HIATUS'].includes(media.status) ? media.chapters || 0 : 0;
   const title = media.title?.english || media.title?.romaji || media.title?.native || 'Unknown';
   const poster = media.coverImage?.extraLarge || media.coverImage?.large || media.coverImage?.medium || '';
   return {
     id,
     provider: 'anilist',
     anilistId: media.id,
+    mediaType,
     attributes: {
       canonicalTitle: title,
       titles: media.title,
+      synonyms: media.synonyms || [],
       posterImage: { original: poster, large: poster, medium: media.coverImage?.medium || poster, small: media.coverImage?.medium || poster, tiny: media.coverImage?.medium || poster },
       coverImage: { original: media.bannerImage || poster, large: media.bannerImage || poster },
       episodeCount: media.episodes || 0,
+      chapterCount,
+      mediaType,
       episodeLength: media.duration || 0,
       averageRating: media.averageScore ? String(media.averageScore) : null,
+      popularity: media.popularity || 0,
       synopsis: cleanDescription(media.description),
-      showType: media.format || 'Anime',
+      showType: media.format || (mediaType === 'manga' ? 'Manga' : 'Anime'),
       status: media.status,
       genres: media.genres || [],
       season: media.season,
@@ -103,9 +115,11 @@ export function mapAniListMedia(media: any) {
 }
 
 export async function getAniListMedia(id: string | number) {
-  const numericId = Number(String(id).replace(/^anilist:/, ''));
-  const data = await queryAniList(`query ($id: Int!) {
-    Media(id: $id, type: ANIME, isAdult: false) {
+  const key = String(id);
+  const numericId = Number(key.replace(/^(?:anilist|manga):/, ''));
+  const type = key.startsWith('manga:') ? 'MANGA' : 'ANIME';
+  const data = await queryAniList(`query ($id: Int!, $type: MediaType!) {
+    Media(id: $id, type: $type, isAdult: false) {
       ${MEDIA_FIELDS}
       studios(isMain: true) { nodes { id name siteUrl } }
       rankings { rank type format year season allTime context }
@@ -119,7 +133,8 @@ export async function getAniListMedia(id: string | number) {
       }
       recommendations(sort: RATING_DESC, perPage: 8) { nodes { mediaRecommendation { ${MEDIA_FIELDS} } } }
     }
-  }`, { id: numericId });
+  }`, { id: numericId, type });
+  if (!data.Media) throw new Error('AniList title not found.');
   return mapAniListMedia(data.Media);
 }
 
@@ -130,6 +145,37 @@ export async function searchAniList(search: string, perPage = 20) {
     }
   }`, { search, perPage });
   return (data.Page?.media || []).map(mapAniListMedia);
+}
+
+export async function searchAniListManga(search: string, perPage = 20) {
+  const data = await queryAniList(`query ($search: String!, $perPage: Int!) {
+    Page(page: 1, perPage: $perPage) {
+      media(search: $search, type: MANGA, format_in: [MANGA, ONE_SHOT], isAdult: false, sort: [SEARCH_MATCH, POPULARITY_DESC]) { ${MEDIA_FIELDS} }
+    }
+  }`, { search, perPage });
+  return (data.Page?.media || []).map(mapAniListMedia);
+}
+
+export async function searchAniListTitles(search: string, perPage = 20) {
+  const data = await queryAniList(`query ($search: String!, $perPage: Int!) {
+    anime: Page(page: 1, perPage: $perPage) {
+      media(search: $search, type: ANIME, isAdult: false, sort: [SEARCH_MATCH, POPULARITY_DESC]) { ${MEDIA_FIELDS} }
+    }
+    manga: Page(page: 1, perPage: $perPage) {
+      media(search: $search, type: MANGA, format_in: [MANGA, ONE_SHOT], isAdult: false, sort: [SEARCH_MATCH, POPULARITY_DESC]) { ${MEDIA_FIELDS} }
+    }
+  }`, { search, perPage });
+  return [...(data.anime?.media || []), ...(data.manga?.media || [])].map(mapAniListMedia);
+}
+
+export function getPopularAniListTitles(type: 'anime' | 'manga' | 'all') {
+  return popularTitles.get(type, async () => {
+    const scope = type === 'anime' ? 'ANIME' : type === 'manga' ? 'MANGA' : '';
+    const animeQuery = scope === 'MANGA' ? '' : `anime: Page(perPage: 50) { media(type: ANIME, isAdult: false, sort: POPULARITY_DESC) { ${MEDIA_FIELDS} } }`;
+    const mangaQuery = scope === 'ANIME' ? '' : `manga: Page(perPage: 50) { media(type: MANGA, format_in: [MANGA, ONE_SHOT], isAdult: false, sort: POPULARITY_DESC) { ${MEDIA_FIELDS} } }`;
+    const data = await queryAniList(`query { ${animeQuery} ${mangaQuery} }`);
+    return [...(data.anime?.media || []), ...(data.manga?.media || [])].map(mapAniListMedia);
+  });
 }
 
 export async function getAniListSeasonal(perPage = 20) {

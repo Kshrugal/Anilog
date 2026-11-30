@@ -1,10 +1,10 @@
 import { collection, doc, getDocFromServer, getDocsFromServer, limit, query, where, type Firestore, type QuerySnapshot } from 'firebase/firestore';
 import { followedIds } from './community-activity';
-import { profileIsVn, profileMediaId, profileStatus } from './profile';
+import { profileMediaType, profileMediaId, profileStatus } from './profile';
 
 export function mediaFollowingId(media: unknown) {
   const id = profileMediaId(media);
-  return /^(?:anilist:|v)?\d+$/.test(id) ? id : '';
+  return /^(?:anilist:|manga:|v)?\d+$/.test(id) ? id : '';
 }
 
 export function activityTitle(item: {
@@ -32,16 +32,18 @@ export type FollowingRow = {
 };
 
 export function followingRow(uid: string, username: string, entry: Record<string, unknown>, reviews: QuerySnapshot | null, mediaId: string): FollowingRow {
-  const vn = profileIsVn(entry);
+  const mediaType = profileMediaType(entry);
+  const vn = mediaType === 'vn', manga = mediaType === 'manga';
   const status = profileStatus(typeof entry.status === 'string' ? entry.status : '');
-  const labels = { watching: vn ? 'Reading' : 'Watching', completed: vn ? 'Finished' : 'Completed', planned: 'Planning', paused: 'Paused', dropped: 'Dropped' };
+  const labels = { watching: vn || manga ? 'Reading' : 'Watching', completed: vn ? 'Finished' : 'Completed', planned: 'Planning', paused: 'Paused', dropped: 'Dropped' };
   const total = progressCount(entry.totalEpisodes);
   const current = progressCount(entry.watchedEpisodes);
   const progress = status === 'watching' && current > 0 ?
-    (vn ? `${Math.min(current, 100)}% read` : total > 1 ? `Episode ${Math.min(current, total)} of ${total}` : total === 0 ? `Episode ${current}` : '') : '';
+    (vn ? `${Math.min(current, 100)}% read` : manga ? `Chapter ${total ? Math.min(current, total) + ' of ' + total : current}` :
+      total > 1 ? `Episode ${Math.min(current, total)} of ${total}` : total === 0 ? `Episode ${current}` : '') : '';
   const review = reviews?.docs.flatMap(snap => {
     const data = snap.data();
-    return typeof data.noteContent === 'string' && data.noteContent.trim() && (data.mediaType || 'anime') === (vn ? 'vn' : 'anime') && data.animeKitsuId === mediaId
+    return typeof data.noteContent === 'string' && data.noteContent.trim() && (data.mediaType || 'anime') === mediaType && data.animeKitsuId === mediaId
       ? [data] : [];
   }).sort((a, b) => (b.timestamp?.toMillis?.() || 0) - (a.timestamp?.toMillis?.() || 0))[0];
   const legacyScore = typeof review?.context === 'string' ? Number(/^reviewed (\d+)\/10$/.exec(review.context)?.[1]) : null;
@@ -51,7 +53,7 @@ export function followingRow(uid: string, username: string, entry: Record<string
 }
 
 export async function loadMediaFollowing(db: Firestore, appId: string, viewerId: string, mediaId: string, signal: AbortSignal) {
-  if (!viewerId || !/^(?:anilist:|v)?\d+$/.test(mediaId) || signal.aborted) return [];
+  if (!viewerId || !/^(?:anilist:|manga:|v)?\d+$/.test(mediaId) || signal.aborted) return [];
   const base = `artifacts/${appId}/public/data`;
   const viewer = (await getDocFromServer(doc(db, `${base}/users/${viewerId}`))).data();
   const followed = viewer?.followingIds ?? viewer?.friends;

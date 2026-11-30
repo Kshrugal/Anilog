@@ -43,6 +43,7 @@ export function familyFor(titles: string[]) {
 
 export function mediaKey(entry: Record<string, any>) {
   const id = String(entry.kitsuId || entry.vnId || entry.id || '');
+  if (/^manga:\d+$/.test(id)) return `anilist:${id.slice(6)}`;
   if (/^(anilist:|v\d|kitsu:|mal:)/.test(id)) return id;
   if (entry.provider === 'anilist' && /^\d+$/.test(id)) return `anilist:${id}`;
   if (entry.provider === 'vndb' && /^\d+$/.test(id)) return `v${id}`;

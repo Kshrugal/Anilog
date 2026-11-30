@@ -16,9 +16,12 @@ const compileService = text => ts.transpileModule(text, { compilerOptions: { tar
 const loadService = async name => import(`data:text/javascript;base64,${Buffer.from(compileService(await readFile(new URL(`../services/${name}.ts`, import.meta.url), 'utf8'))).toString('base64')}`);
 const { readVnJournal, validVnProgress, vnJournalFields, newVnRun, vnDateValid, vnJournalWithTotal } = await loadService('vn-journal');
 const { publicLibraryEntry } = await loadService('profile-identity');
+const { profileMediaType } = await loadService('profile');
+const { progressActivityContext } = await loadService('tracking');
 const { sharedTitleId, titleLinkPath } = await loadService('title-links');
 assert.equal(titleLinkPath('anilist:9253'), '/search?title=anilist%3A9253');
 assert.equal(titleLinkPath('v2002'), '/search?title=v2002');
+assert.equal(titleLinkPath('manga:30013'), '/search?title=manga%3A30013');
 assert.equal(titleLinkPath('20'), '/search?title=20');
 for (const raw of ['v0', 'anilist:-1', 'v20/path', 'https://example.com', ' v99', 'v12345678901']) assert.equal(sharedTitleId(raw), '');
 const franchiseUrl = `data:text/javascript;base64,${Buffer.from(compileService(await readFile(new URL('../services/franchises.ts', import.meta.url), 'utf8'))).toString('base64')}`;
@@ -54,7 +57,7 @@ function harness({ failSave = false, missingId = false, mediaPromise, animeOverr
     useCallback: callback => callback,
     mediaFollowingId: anime => anime.id || '', MediaFollowing: 'MediaFollowing', MediaPoster: 'MediaPoster',
     titleLinkPath, useDialogFocus: () => ({ current: null }),
-    readVnJournal, validVnProgress, vnJournalFields, VnJournal: 'VnJournal',
+    readVnJournal, validVnProgress, vnJournalFields, profileMediaType, progressActivityContext, VnJournal: 'VnJournal',
     vnSynopsis: text => text, VN_PLATFORMS: {}, VN_LANGUAGES: {},
     auth: { currentUser: account ? { uid: 'test-owner', isAnonymous: account === 'anonymous' } : null },
     useRef: initial => { const index = cursor++; if (!(index in states)) states[index] = { current: initial }; return states[index]; },
@@ -76,7 +79,7 @@ function harness({ failSave = false, missingId = false, mediaPromise, animeOverr
     collection: (_db, path) => ({ path }),
     doc: (parent, path, id) => parent.path ? { path: parent.path, id: path || 'activity-id' } : { path, id },
     recentActivityId: id => id,
-    progressActivityData: (_uid, _name, _title, _id, _poster, _isVn, progress) => ({ type: 'progress', context: `read ${progress}% of` }),
+    progressActivityData: (_uid, _name, _title, _id, _poster, mediaType, progress, previous) => ({ type: 'progress', context: progressActivityContext(mediaType, progress, previous) }),
     getDocFromServer: () => pendingRead.promise,
     setDoc: async (ref, data) => { if (failSave) throw new Error('Offline'); writes.push({ ref, data }); },
     runTransaction: async (_db, update) => {
@@ -214,6 +217,19 @@ await timeOnly.nodes().find(node => node.type === 'VnJournal').props.onSave(with
 assert.equal(timeOnly.writes.length, 1);
 assert.ok(!('watchedEpisodes' in timeOnly.writes[0].data));
 assert.equal(timeOnly.activity.length, 0);
+
+const manga = harness({ animeOverride: { kitsuId: 'manga:30013', title: 'One Piece', mediaType: 'manga', chapterCount: 0 } });
+manga.pendingRead.resolve({ exists: () => true, data: () => ({ ...saved, watchedEpisodes: 11, mediaType: 'manga' }) });
+await manga.flush();
+const chapters = manga.nodes().find(node => node.props['aria-label'] === 'Chapters read');
+chapters.props.onChange({ target: { value: '16' } });
+manga.render();
+await manga.saveButton().props.onClick();
+assert.equal(manga.writes[0].data.watchedEpisodes, 16);
+assert.equal(manga.writes[0].data.totalEpisodes, 0);
+assert.equal(manga.writes[0].data.mediaType, 'manga');
+assert.equal(manga.writes[1].data.context, 'read chapters 12–16 of');
+assert.equal(manga.activity.length, 0);
 const projection = publicLibraryEntry(storedVn);
 assert.equal(projection.vnPlaytimeHours, 14);
 assert.ok(!('vnJournal' in projection) && !('vnRoute' in projection) && !('vnEndingsCompleted' in projection) && !('platform' in projection));

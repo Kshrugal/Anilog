@@ -13,6 +13,7 @@ import { createPortal } from "react-dom";
 import { useLocation, useNavigate } from "react-router-dom";
 import { getAniListMedia } from "./services/anilist";
 import { mediaDetailsCache } from "./services/media-cache";
+import { profileMediaType, profileProgress } from './services/profile';
 import { sharedTitleId } from './services/title-links';
 import { MediaPoster } from './features/MediaPoster';
 import { fetchVnDetails } from "./services/vndb";
@@ -128,7 +129,7 @@ const PAGE_PATHS = {
 
 const PAGE_META = {
   home: ['AniLog — Your Anime & Visual Novel Tracker', 'Track your anime and visual novel progress, ratings, notes, and favorites.'],
-  search: ['Search Anime & Visual Novels — AniLog', 'Search AniList and VNDB to find your next anime or visual novel.'],
+  search: ['Search Anime, Manga & Visual Novels — AniLog', 'Search AniList and VNDB to find your next anime, manga, or visual novel.'],
   discovery: ['Discover Anime — AniLog', 'Explore trending, airing, upcoming, and top-rated anime powered by AniList.'],
   social: ['Anime Activity & Friends — AniLog', 'Explore community activity and public anime profiles on AniLog.'],
   schedule: ['Anime Airing Schedule — AniLog', 'See the next seven days of anime releases in your local timezone.'],
@@ -174,7 +175,7 @@ export const fetchMediaDetails = async (id) => {
   const strId = String(id);
   // Clone at the boundary so detail editors cannot mutate shared public metadata.
   return structuredClone(await mediaDetailsCache.get(strId, async () => {
-  if (strId.startsWith('anilist:')) {
+  if (strId.startsWith('anilist:') || strId.startsWith('manga:')) {
     return getAniListMedia(strId);
   } else if (strId.startsWith('v')) {
     return fetchVnDetails(strId);
@@ -679,15 +680,16 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
                   anime.attributes?.posterImage?.original || 
                   '';
     const progress = anime.watchedEpisodes ?? 0;
-    const total = anime.totalEpisodes || anime.episodeCount || anime.attributes?.episodeCount || 0;
+    const total = anime.totalEpisodes || anime.chapterCount || anime.episodeCount || anime.attributes?.chapterCount || anime.attributes?.episodeCount || 0;
     const score = anime.score || 0;
     const status = anime.status;
     const favorite = Boolean(anime.favorite);
     const priority = anime.priority || 'normal';
     const personalTags = Array.isArray(anime.personalTags) ? anime.personalTags : [];
 
-    const isVn = anime.mediaType === 'vn' || anime.showType === 'Visual Novel' || anime.attributes?.showType === 'Visual Novel';
-    const incrementLabel = isVn ? `Add 5% reading progress to ${title}` : `Add 1 episode to ${title}`;
+    const kind = profileMediaType(anime);
+    const isVn = kind === 'vn', isManga = kind === 'manga';
+    const incrementLabel = isVn ? `Add 5% reading progress to ${title}` : `Add 1 ${isManga ? 'chapter' : 'episode'} to ${title}`;
     const cardKeyboardProps = {
         role: 'button',
         tabIndex: 0,
@@ -704,7 +706,7 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
     };
     const percentWidth = isVn ? progress : Math.min(100, (progress / (total || 12)) * 100);
 
-    const isAiring = !isVn && [status, anime.attributes?.status].some(value => value === 'current' || value === 'RELEASING');
+    const isAiring = kind === 'anime' && [status, anime.attributes?.status].some(value => value === 'current' || value === 'RELEASING');
     const airingAt = anime.nextAiringEpisode?.airingAt ?? anime.attributes?.nextAiringEpisode?.airingAt;
     const nextEpDay = useMemo(() => {
         if (!isAiring || typeof airingAt !== 'number' || !Number.isFinite(airingAt) || airingAt <= 0) return null;
@@ -729,11 +731,11 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
                 <div className="flex-grow min-w-0 z-10">
                     <h4 className="flex items-center gap-2 font-bold text-white truncate group-hover:text-blue-400 transition-colors">{favorite && <HeartIcon className="h-3.5 w-3.5 shrink-0 fill-pink-500 text-pink-500" />}{title}</h4>
                     <div className="flex items-center gap-2 text-xs text-gray-400 mt-1">
-                        {status && <span className="capitalize text-gray-500">{status === 'watching' && isVn ? 'reading' : status}</span>}
+                        {status && <span className="capitalize text-gray-500">{status === 'watching' && kind !== 'anime' ? 'reading' : status}</span>}
                         {isVn ? (
                             progress > 0 && <span>• {progress}% READ</span>
                         ) : (
-                            total > 0 && <span>• {progress}/{total} EP</span>
+                            isManga ? <span>• {profileProgress(anime)}</span> : total > 0 && <span>• {progress}/{total} EP</span>
                         )}
                         {score > 0 && <span className="text-yellow-500 flex items-center gap-1">★ {score}</span>}
                         {priority === 'high' && <span className="font-bold text-red-400">• HIGH PRIORITY</span>}
@@ -830,7 +832,7 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
             {isVn ? (
                 progress > 0 && <p className="text-[10px] font-bold text-gray-500 mt-1 uppercase tracking-wider">{progress}% READ</p>
             ) : (
-                total > 0 && <p className="text-[10px] font-bold text-gray-500 mt-1 uppercase tracking-wider">{progress} / {total} EP</p>
+                (isManga ? total > 0 || progress > 0 : total > 0) && <p className="text-[10px] font-bold text-gray-500 mt-1 uppercase tracking-wider">{isManga ? profileProgress(anime) : `${progress} / ${total} EP`}</p>
             )}
         </motion.div>
     );

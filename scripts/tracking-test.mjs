@@ -5,7 +5,7 @@ import ts from 'typescript';
 
 const trackingSource = await readFile(new URL('../services/tracking.ts', import.meta.url), 'utf8');
 const compiled = ts.transpileModule(trackingSource, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
-const { nextProgress, scoreSummary, planImport, importPayload, resetBackup } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`);
+const { nextProgress, progressActivityContext, scoreSummary, planImport, importPayload, resetBackup } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`);
 const profileSource = await readFile(new URL('../services/profile.ts', import.meta.url), 'utf8');
 const profile = await import(`data:text/javascript;base64,${Buffer.from(ts.transpileModule(profileSource, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText).toString('base64')}`);
 const pages = ts.createSourceFile('Pages.tsx', await readFile(new URL('../features/Pages.tsx', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -91,7 +91,7 @@ function quickProgressFixture(entry) {
       : { path: `${path}/${key}`, id: key },
     runTransaction, serverTimestamp: () => 'server time', deleteField: () => remove,
     FOLLOWER_ACTIVITY_AUDIENCE: 'followers', recentActivityId: key => `recent-${key}`,
-    profileIsVn: profile.profileIsVn, nextProgress,
+    profileMediaType: profile.profileMediaType, nextProgress, progressActivityContext,
   };
   fixture.saveQuickProgress = new Function(...Object.keys(bindings), `${quickCode}\nreturn saveQuickProgress;`)(...Object.values(bindings));
   fixture.save = (mediaId = '1') => fixture.saveQuickProgress({}, 'app', 'me', 'Me', 'entry', mediaId);
@@ -180,6 +180,24 @@ test('deleted quick-increment records are not recreated or logged', async () => 
   assert.equal(await fixture.save(), null);
   assert.equal(fixture.entry(), undefined);
   assert.equal(fixture.activities().length, 0);
+});
+
+test('ongoing manga logs a chapter and undo keeps it in Reading', async () => {
+  const fixture = quickProgressFixture({ watchedEpisodes: 15, title: 'One Piece', kitsuId: 'manga:30013', status: 'watching', totalEpisodes: 0 });
+  const result = await fixture.save();
+  assert.equal(result.mediaType, 'manga');
+  assert.equal(result.progress, 16);
+  assert.equal(result.completed, false);
+  assert.equal(fixture.activities()[0].context, 'read chapter 16 of');
+  assert.equal(await result.undo(), true);
+  assert.equal(fixture.entry().watchedEpisodes, 15);
+  assert.equal(fixture.entry().status, 'watching');
+});
+
+test('a manga adaptation does not block importing the anime with the same title', () => {
+  const [entry] = planImport([{ kitsuId: 'anilist:20', title: 'Naruto' }],
+    [{ id: 'manga:30011', mediaType: 'manga', title: 'Naruto' }], false, normalize);
+  assert.equal(entry.importable, true);
 });
 
 test('decimal scores use integer buckets and exact values for mean and median', () => {

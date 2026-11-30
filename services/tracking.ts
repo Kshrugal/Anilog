@@ -1,7 +1,7 @@
 export function nextProgress(entry: any, now = Date.now()) {
   const isVn = entry.mediaType === 'vn' || entry.showType === 'Visual Novel';
   const watched = Number(entry.watchedEpisodes);
-  const total = Number(entry.totalEpisodes || entry.episodeCount || entry.attributes?.episodeCount);
+  const total = Number(entry.totalEpisodes || entry.chapterCount || entry.episodeCount || entry.attributes?.chapterCount || entry.attributes?.episodeCount);
   const current = Number.isFinite(watched) ? Math.max(0, watched) : 0;
   const limit = isVn ? 100 : Number.isFinite(total) ? Math.max(0, total) : 0;
   if (limit && current >= limit) return null;
@@ -15,6 +15,12 @@ export function nextProgress(entry: any, now = Date.now()) {
       ...(completed ? { status: 'completed', completedAt: entry.completedAt || new Date(now).toISOString().slice(0, 10) } : {}),
     },
   };
+}
+
+export function progressActivityContext(type: 'anime' | 'vn' | 'manga', progress: number, previous = progress - 1) {
+  if (type === 'vn') return `read ${progress}% of`;
+  if (type === 'manga') return previous < progress - 1 ? `read chapters ${previous + 1}–${progress} of` : `read chapter ${progress} of`;
+  return `watched episode ${progress} of`;
 }
 
 export function scoreSummary(entries: any[]) {
@@ -34,11 +40,18 @@ export function scoreSummary(entries: any[]) {
 
 export function planImport(entries: any[], existing: any[], overwrite: boolean, normalize: (title: string) => string) {
   const ids = new Set(existing.map(entry => String(entry.id || entry.kitsuId)));
-  const titles = new Set(existing.map(entry => normalize(entry.title || '')).filter(Boolean));
+  const titleKey = (entry: any) => {
+    const title = normalize(entry.title || '');
+    if (!title) return '';
+    const id = String(entry.kitsuId || entry.id || '');
+    const type = entry.mediaType || (id.startsWith('manga:') ? 'manga' : /^v\d+$/.test(id) ? 'vn' : 'anime');
+    return `${type}:${title}`;
+  };
+  const titles = new Set(existing.map(titleKey).filter(Boolean));
   const seen = new Set<string>();
   return entries.map(entry => {
     const id = String(entry.kitsuId);
-    const title = normalize(entry.title || '');
+    const title = titleKey(entry);
     const exact = ids.has(id);
     const duplicate = seen.has(id);
     seen.add(id);

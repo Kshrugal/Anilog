@@ -3,7 +3,7 @@ export type LibraryEntry = Record<string, any>;
 export const finite = (value: unknown) => Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0;
 export const entryId = (entry: LibraryEntry) => String(entry.kitsuId || entry.id || '');
 export const visualNovel = (entry: LibraryEntry) => entry.mediaType === 'vn' || entry.showType === 'Visual Novel' || entryId(entry).startsWith('v');
-export const mangaEntry = (entry: LibraryEntry) => ['manga', 'novel'].includes(entry.mediaType) || entry.type === 'MANGA' || entry.attributes?.type === 'MANGA';
+export const mangaEntry = (entry: LibraryEntry) => ['manga', 'novel'].includes(entry.mediaType) || entry.type === 'MANGA' || entry.attributes?.type === 'MANGA' || entryId(entry).startsWith('manga:');
 export const statusOf = (entry: LibraryEntry) => ({ planning: 'planned', on_hold: 'paused', reading: 'watching' }[entry.status] || entry.status || 'planned');
 
 // Retained exactly to make the previous official counter reproducible.
@@ -33,7 +33,8 @@ export function timeFor(entry: LibraryEntry, repeats = false, catalogue: Catalog
   if (mangaEntry(entry) || visualNovel(entry)) {
     const minutes = finite(mangaEntry(entry) ? entry.readingTimeHours : entry.vnPlaytimeHours) * 60;
     const unknown = !minutes && statusOf(entry) !== 'planned';
-    return { ...runtime, minutes, episodes: 0, estimated: false, unknown, missingDuration: false, source: minutes ? 'Logged playtime' : '', basis: minutes ? 'Logged hours' : 'No playtime logged' };
+    return { ...runtime, minutes, episodes: 0, estimated: false, unknown, missingDuration: false, source: minutes ? (mangaEntry(entry) ? 'Logged time' : 'Logged playtime') : '',
+      basis: minutes ? 'Logged hours' : mangaEntry(entry) ? 'Reading time not tracked' : 'No playtime logged' };
   }
   const progress = Math.floor(finite(entry.watchedEpisodes));
   const unfinished = ['RELEASING', 'NOT_YET_RELEASED', 'current', 'upcoming'].includes(runtime.status);
@@ -61,7 +62,7 @@ export function analyze(entries: LibraryEntry[], overrides: Record<string, strin
   const buckets = Array.from({ length: 10 }, () => [] as LibraryEntry[]);
   const years: Record<string, { entries: LibraryEntry[]; minutes: number }> = {};
   const genres: Record<string, { count: number; minutes: number }> = {};
-  let minutes = 0, episodes = 0, estimatedTitles = 0, missingVnTime = 0, missingAnimeTime = 0, runtimeKnown = 0, runtimeTotal = 0;
+  let minutes = 0, episodes = 0, chaptersRead = 0, estimatedTitles = 0, missingVnTime = 0, missingAnimeTime = 0, runtimeKnown = 0, runtimeTotal = 0;
   const completedAnime = entries.filter(e => !visualNovel(e) && !mangaEntry(e) && statusOf(e) === 'completed');
   const scores: number[] = [];
   let undatedCompleted = 0;
@@ -70,6 +71,7 @@ export function analyze(entries: LibraryEntry[], overrides: Record<string, strin
     times[entryId(entry)] = time;
     minutes += time.minutes;
     episodes += time.episodes;
+    if (mangaEntry(entry)) chaptersRead += Math.floor(finite(entry.watchedEpisodes));
     estimatedTitles += Number(time.estimated);
     if (!visualNovel(entry) && !mangaEntry(entry)) { runtimeTotal++; runtimeKnown += Number(time.duration > 0); missingAnimeTime += Number(time.unknown); }
     missingVnTime += Number(visualNovel(entry) && !finite(entry.vnPlaytimeHours) && statusOf(entry) !== 'planned');
@@ -102,7 +104,7 @@ export function analyze(entries: LibraryEntry[], overrides: Record<string, strin
   scores.sort((a, b) => a - b);
   const mean = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : 0;
   const median = scores.length ? (scores[Math.floor((scores.length - 1) / 2)] + scores[Math.ceil((scores.length - 1) / 2)]) / 2 : 0;
-  return { minutes, episodes, estimatedTitles, missingVnTime, missingAnimeTime, runtimeKnown, runtimeTotal, times, statuses, buckets, years, genres, undatedCompleted, mean, median, rated: scores.length, completedAnime: completedAnime.length, completedVns: entries.filter(e => visualNovel(e) && statusOf(e) === 'completed').length, completedManga: entries.filter(e => mangaEntry(e) && statusOf(e) === 'completed').length, legacyCompletedGroups: new Set(completedAnime.map(e => legacyGroup(e.title))).size, groups: [...groups.values()], memberships };
+  return { minutes, episodes, chaptersRead, estimatedTitles, missingVnTime, missingAnimeTime, runtimeKnown, runtimeTotal, times, statuses, buckets, years, genres, undatedCompleted, mean, median, rated: scores.length, completedAnime: completedAnime.length, completedVns: entries.filter(e => visualNovel(e) && statusOf(e) === 'completed').length, completedManga: entries.filter(e => mangaEntry(e) && statusOf(e) === 'completed').length, legacyCompletedGroups: new Set(completedAnime.map(e => legacyGroup(e.title))).size, groups: [...groups.values()], memberships };
 }
 
 export function remainingAnime(entries: LibraryEntry[], catalogue: Catalogue = {}) {

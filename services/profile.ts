@@ -4,6 +4,7 @@ export function profileMediaId(entry: any) {
   const id = String(entry.kitsuId || entry.vnId || entry.vndbId || entry.id || entry.attributes?.kitsuId || entry.attributes?.id || '');
   if (!/^\d+$/.test(id)) return id;
   const provider = entry.provider || entry.attributes?.provider;
+  if (entry.mediaType === 'manga' || entry.attributes?.mediaType === 'manga' || entry.type === 'MANGA') return `manga:${id}`;
   if (provider === 'anilist') return `anilist:${id}`;
   if (provider === 'vndb' || entry.vnId || entry.vndbId || entry.mediaType === 'vn' || entry.showType === 'Visual Novel' || entry.attributes?.showType === 'Visual Novel') return `v${id}`;
   return id;
@@ -11,6 +12,13 @@ export function profileMediaId(entry: any) {
 
 export function profileIsVn(entry: any) {
   return entry.mediaType === 'vn' || entry.showType === 'Visual Novel' || entry.attributes?.showType === 'Visual Novel' || /^v\d+$/i.test(profileMediaId(entry));
+}
+
+export function profileMediaType(entry: any): 'anime' | 'manga' | 'vn' {
+  if (profileIsVn(entry)) return 'vn';
+  if (['manga', 'novel'].includes(entry.mediaType || entry.attributes?.mediaType) || entry.type === 'MANGA' ||
+    entry.attributes?.type === 'MANGA' || /^manga:\d+$/.test(profileMediaId(entry))) return 'manga';
+  return 'anime';
 }
 
 export function profileStatus(status: string) {
@@ -25,7 +33,7 @@ export function profileEntry(entry: any) {
     canonicalTitle: entry.canonicalTitle || entry.attributes?.canonicalTitle || title,
     imageUrl: entry.imageUrl || entry.image || '',
     kitsuId: profileMediaId(entry),
-    mediaType: profileIsVn(entry) ? 'vn' : 'anime',
+    mediaType: profileMediaType(entry),
     status: profileStatus(entry.status),
   };
 }
@@ -43,7 +51,7 @@ function updatedTime(value: any) {
 
 export function profileLibrary(entries: any[], media = 'all', status = 'all', search = '', sort = 'updated') {
   const needle = profileSearch(search);
-  const pool = entries.filter(entry => (media === 'all' || (profileIsVn(entry) ? 'vn' : 'anime') === media) &&
+  const pool = entries.filter(entry => (media === 'all' || profileMediaType(entry) === media) &&
     (!needle || [entry.title, entry.canonicalTitle, entry.attributes?.canonicalTitle, ...Object.values(entry.titles || entry.attributes?.titles || {})].some(title => profileSearch(title).includes(needle))));
   const counts = Object.fromEntries(PROFILE_STATUSES.map(key => [key, key === 'all' ? pool.length : pool.filter(entry => profileStatus(entry.status) === key).length]));
   const title = (entry: any) => String(entry.title || entry.canonicalTitle || entry.attributes?.canonicalTitle || '');
@@ -55,9 +63,11 @@ export function profileLibrary(entries: any[], media = 'all', status = 'all', se
 }
 
 export function profileProgress(entry: any) {
-  const vn = profileIsVn(entry);
-  const total = vn ? 100 : Math.max(0, Number(entry.totalEpisodes || entry.episodeCount || entry.attributes?.episodeCount) || 0);
+  const type = profileMediaType(entry);
+  const total = type === 'vn' ? 100 : Math.max(0, Number(entry.totalEpisodes || entry.chapterCount || entry.episodeCount || entry.attributes?.chapterCount || entry.attributes?.episodeCount) || 0);
   const progress = Math.max(0, Number(entry.watchedEpisodes) || 0);
   const current = total ? Math.min(total, progress) : progress;
-  return vn ? `${current}% read` : `${current} / ${total || '?'} eps`;
+  if (type === 'vn') return `${current}% read`;
+  if (type === 'manga') return total ? `${current} / ${total} chapters` : `${current} ${current === 1 ? 'chapter' : 'chapters'} read`;
+  return `${current} / ${total || '?'} eps`;
 }

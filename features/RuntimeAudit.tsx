@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Search, ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react';
-import { entryId, exactTime, visualNovel, type LibraryEntry, type timeFor } from '../services/analytics';
+import { entryId, exactTime, mangaEntry, visualNovel, type LibraryEntry, type timeFor } from '../services/analytics';
 
 export function RuntimeAudit({ entries, times, onSelect }: { entries: LibraryEntry[]; times: Record<string, ReturnType<typeof timeFor>>; onSelect: (entry: LibraryEntry) => void }) {
   const [search, setSearch] = useState('');
@@ -8,7 +8,7 @@ export function RuntimeAudit({ entries, times, onSelect }: { entries: LibraryEnt
   const [page, setPage] = useState(0);
   const rows = useMemo(() => entries.filter(entry => {
     const time = times[entryId(entry)];
-    const matches = filter === 'all' || (filter === 'missing' ? time.unknown || (!visualNovel(entry) && !time.duration) : filter === 'films' ? time.film : !visualNovel(entry) && !time.film);
+    const matches = filter === 'all' || (filter === 'missing' ? time.unknown || (!visualNovel(entry) && !mangaEntry(entry) && !time.duration) : filter === 'films' ? time.film : !visualNovel(entry) && !mangaEntry(entry) && !time.film);
     return matches && String(entry.title || '').toLocaleLowerCase().includes(search.toLocaleLowerCase());
   }).sort((a, b) => String(a.title || '').localeCompare(String(b.title || ''))), [entries, times, search, filter]);
   const pages = Math.max(1, Math.ceil(rows.length / 25));
@@ -19,11 +19,11 @@ export function RuntimeAudit({ entries, times, onSelect }: { entries: LibraryEnt
     <div className="hidden sm:grid grid-cols-[minmax(0,1fr)_7rem_7rem] gap-4 border-b border-white/10 pb-3 text-xs text-gray-500"><span>Title / Calculation</span><span className="text-right">Full listing runtime</span><span className="text-right">Counted time</span></div>
     <div className="divide-y divide-white/10">{rows.slice(current * 25, (current + 1) * 25).map(entry => {
       const time = times[entryId(entry)];
-      const vn = visualNovel(entry);
+      const reading = visualNovel(entry) || mangaEntry(entry);
       return <div key={entryId(entry)} className="grid grid-cols-2 sm:grid-cols-[minmax(0,1fr)_7rem_7rem] items-center gap-x-4 gap-y-3 py-4">
-        <div className="col-span-2 sm:col-span-1 min-w-0"><button onClick={() => onSelect(entry)} className="text-left text-sm font-medium text-white hover:text-cyan-200 break-words">{entry.title}</button><p className="text-xs text-gray-500 mt-1 break-words">{vn ? time.basis : time.duration ? `${time.episodes} × ${time.duration} min · ${time.source}${time.film ? ' · Film' : ' per episode'}` : 'Runtime not available; no 24-minute assumption'}</p>{time.sourceUrl && <a href={time.sourceUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-cyan-300/80 mt-1">{time.source}<ExternalLink size={11} /></a>}</div>
-        <div className="text-sm sm:text-right tabular-nums"><span className="block sm:hidden text-xs text-gray-500 mb-1">Full runtime</span>{vn ? <span className="text-gray-500">Not inferred</span> : time.fullMinutes !== null ? exactTime(time.fullMinutes) : <span className="text-amber-300 text-xs">Unavailable</span>}</div>
-        <div className="text-sm text-right tabular-nums"><span className="block sm:hidden text-xs text-gray-500 mb-1">Counted time</span>{time.unknown ? <span className="text-amber-300 text-xs">{vn ? 'Not logged' : 'Unknown'}</span> : exactTime(time.minutes)}</div>
+        <div className="col-span-2 sm:col-span-1 min-w-0"><button onClick={() => onSelect(entry)} className="text-left text-sm font-medium text-white hover:text-cyan-200 break-words">{entry.title}</button><p className="text-xs text-gray-500 mt-1 break-words">{reading ? time.basis : time.duration ? `${time.episodes} × ${time.duration} min · ${time.source}${time.film ? ' · Film' : ' per episode'}` : 'Runtime not available; no 24-minute assumption'}</p>{time.sourceUrl && <a href={time.sourceUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-cyan-300/80 mt-1">{time.source}<ExternalLink size={11} /></a>}</div>
+        <div className="text-sm sm:text-right tabular-nums"><span className="block sm:hidden text-xs text-gray-500 mb-1">Full runtime</span>{reading ? <span className="text-gray-500">Not inferred</span> : time.fullMinutes !== null ? exactTime(time.fullMinutes) : <span className="text-amber-300 text-xs">Unavailable</span>}</div>
+        <div className="text-sm text-right tabular-nums"><span className="block sm:hidden text-xs text-gray-500 mb-1">Counted time</span>{time.unknown ? <span className="text-amber-300 text-xs">{reading ? 'Not logged' : 'Unknown'}</span> : exactTime(time.minutes)}</div>
       </div>;
     })}</div>
     {!rows.length && <p className="text-sm text-gray-500 py-8">No matching listings.</p>}

@@ -10,6 +10,35 @@ const { outputText } = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 },
 });
 const api = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`);
+const searchSource = await readFile(new URL('../services/title-search.ts', import.meta.url), 'utf8');
+const searchCompiled = ts.transpileModule(searchSource, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } }).outputText;
+const { findSimilarTitles, rankTitles } = await import(`data:text/javascript;base64,${Buffer.from(searchCompiled).toString('base64')}`);
+
+test('title search ranks punctuation variants, aliases, partial titles, and adjacent typos', async () => {
+  const candidates = [{ id: '2', title: 'Berserk' }, { id: '1', title: 'Naruto' },
+    { id: 'v1', title: 'Steins;Gate' }, { id: '3', title: 'Sousou no Frieren', synonyms: ['Frieren: Beyond Journey’s End'] }];
+  for (const [term, id] of [['steins gate', 'v1'], ['frieren beyond', '3'], ['nartuo', '1'], ['bers', '2']]) {
+    assert.equal(rankTitles(term, candidates)[0].title.id, id);
+  }
+  const requests = [];
+  const matches = await findSimilarTitles('nartuo', async term => {
+    requests.push(term);
+    return term === 'nar' ? candidates : [];
+  }, new AbortController().signal);
+  assert.deepEqual(requests, ['nartuo', 'nar']);
+  assert.deepEqual(matches.map(title => title.id), ['1']);
+});
+
+test('manga catalogue entries have separate IDs and open-ended ongoing progress', async t => {
+  const ongoing = { id: 30013, type: 'MANGA', status: 'RELEASING', chapters: null, title: { english: 'One Piece' } };
+  const complete = { id: 30011, type: 'MANGA', status: 'FINISHED', chapters: 700, title: { english: 'Naruto' } };
+  const fetch = mockPayload(t, { data: { Page: { media: [ongoing, complete] }, Media: ongoing } });
+  const results = await api.searchAniListManga('One Pi');
+  assert.deepEqual(results.map(item => [item.id, item.mediaType, item.attributes.chapterCount]), [['manga:30013', 'manga', 0], ['manga:30011', 'manga', 700]]);
+  assert.match(JSON.parse(fetch.mock.calls[0].arguments[1].body).query, /type: MANGA/);
+  await api.getAniListMedia('manga:30013');
+  assert.deepEqual(JSON.parse(fetch.mock.calls[1].arguments[1].body).variables, { id: 30013, type: 'MANGA' });
+});
 
 function mockTimeout(t) {
   let fire;

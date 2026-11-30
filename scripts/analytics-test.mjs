@@ -57,6 +57,7 @@ test('manga context cannot inflate completed anime, episode counts, or anime que
   const manga = { id: 'anilist:30012', title: 'Bleach', mediaType: 'manga', status: 'completed', watchedEpisodes: 700, totalEpisodes: 700 };
   const result = analyze([manga]);
   assert.equal(result.completedAnime, 0); assert.equal(result.completedManga, 1); assert.equal(result.episodes, 0); assert.equal(result.minutes, 0);
+  assert.equal(result.chaptersRead, 700);
   assert.equal(remainingAnime([{ ...manga, status: 'watching' }]).minutes, 0);
 });
 const dashboardSource = await readFile(new URL('../features/Analytics.tsx', import.meta.url), 'utf8');

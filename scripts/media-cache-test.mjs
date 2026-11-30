@@ -6,6 +6,9 @@ import ts from 'typescript';
 const cacheSource = await readFile(new URL('../services/media-cache.ts', import.meta.url), 'utf8');
 const compiled = ts.transpileModule(cacheSource, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
 const { createMediaCache, mediaDetailsCache } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`);
+const profileSource = await readFile(new URL('../services/profile.ts', import.meta.url), 'utf8');
+const profileCode = ts.transpileModule(profileSource, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
+const cardMedia = await import(`data:text/javascript;base64,${Buffer.from(profileCode).toString('base64')}`);
 const deferred = () => {
   let resolve, reject;
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
@@ -117,6 +120,7 @@ let nextFrame = 0;
 const frames = new Map();
 const cardCleanups = [];
 const cards = vm.createContext({
+  ...cardMedia,
   React: { createElement: (type, props, ...children) => ({ type, props, children }) },
   motion: { div: 'div' }, ThemeContext: {}, useContext: () => ({ theme: {} }),
   useMotionValue: () => ({ set() {} }), useTransform: () => 0, useMotionTemplate: () => '',

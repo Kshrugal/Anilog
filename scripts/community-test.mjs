@@ -58,6 +58,18 @@ service.subscribeCommunityActivity({}, 'demo', '', [], 2, items => assert.equal(
 assert.equal(listeners.length, 5);
 console.log('Community activity scope, merge order, empty state, and cleanup passed.');
 
+const chapter = (id, context, seconds) => ({ id, context, type: 'progress', userId: 'me', animeKitsuId: 'manga:30013', timestamp: { seconds } });
+const chapterGroup = service.groupProgressActivity([
+  chapter('manga-first', 'read chapter 12 of', 100),
+  chapter('manga-range', 'read chapters 13–15 of', 200),
+  chapter('manga-last', 'read chapter 16 of', 300),
+  chapter('later', 'read chapter 17 of', 90_000),
+]);
+assert.equal(chapterGroup[0].context, 'read chapter 17 of');
+assert.equal(chapterGroup[1].id, 'manga-first');
+assert.equal(chapterGroup[1].context, 'read chapters 12–16 of');
+assert.deepEqual(Array.from(chapterGroup[1].progressUpdates, update => [update.start, update.value]), [[12, 12], [13, 15], [16, 16]]);
+
 const progress = (id, episode, seconds, overrides = {}) => ({
   id, userId: 'me', animeKitsuId: 'anilist:20', type: 'progress',
   context: `watched episode ${episode} of`, timestamp: { seconds }, ...overrides,
