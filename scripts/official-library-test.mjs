@@ -34,6 +34,9 @@ const timeSource = await readFile(new URL('../features/ActivityTime.tsx', import
 const timeBody = timeSource.replace(/^import .*\n/m, '').replace(/^export /gm, '');
 const timeCode = ts.transpileModule(timeBody, { compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText;
 const ActivityTime = new Function('React', 'useSyncExternalStore', `${timeCode};return ActivityTime;`)(React, React.useSyncExternalStore);
+const badgeSource = (await readFile(new URL('../features/ActivityMediaBadge.tsx', import.meta.url), 'utf8')).replace(/^export /m, '');
+const badgeCode = ts.transpileModule(badgeSource, { compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText;
+const ActivityMediaBadge = new Function('React', `${badgeCode};return ActivityMediaBadge;`)(React);
 const profile = await import(profileUrl);
 
 function initializer(name, variable, bindings) {
@@ -87,7 +90,7 @@ function render(name, state, context = {}) {
     const fixtures = { loading: 'ready', all: state.activityFilter || 'all' };
     return [Array.isArray(initial) ? state.activityItems || [] : fixtures[String(initial)], () => {}];
   };
-  bindings.HomeActivity = new Function('React', 'useState', 'useEffect', 'useCommunityPortraits', 'CommunityAvatar', 'ArrowRight', 'activityTitle', 'ActivityTime', `${ts.transpileModule(activityBody, { compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText};return HomeActivity;`)(React, activityState, () => {}, () => ({}), stub('Avatar'), 'i', item => item.animeKitsuId ? { kitsuId: item.animeKitsuId } : null, ActivityTime);
+  bindings.HomeActivity = new Function('React', 'useState', 'useEffect', 'useCommunityPortraits', 'CommunityAvatar', 'ArrowRight', 'activityTitle', 'ActivityTime', 'ActivityMediaBadge', `${ts.transpileModule(activityBody, { compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText};return HomeActivity;`)(React, activityState, () => {}, () => ({}), stub('Avatar'), 'i', item => item.animeKitsuId ? { kitsuId: item.animeKitsuId } : null, ActivityTime, ActivityMediaBadge);
   const js = ts.transpileModule(node.getText(ast).replace(/^export /, ''), { compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText;
   const Page = new Function(...Object.keys(bindings), `${js}\nreturn ${name};`)(...Object.values(bindings));
   return renderToStaticMarkup(React.createElement(Page, { db: {}, userId: 'test', username: 'Viewer' }));
@@ -104,7 +107,7 @@ const list = [
 test('Home keeps the resume hero first and shows recent activity above the library grid', () => {
   const html = render('HomePage', { myList: list, loading: false, activityItems: [
     { id: 'progress', username: 'Viewer', context: 'watched episodes 2–4 of', animeTitle: 'Active Anime', animeKitsuId: 'anilist:20' },
-    { id: 'review', username: 'Friend', type: 'micro_review', context: 'reviewed', animeTitle: 'Finished Anime', spoiler: true, noteContent: 'Hidden ending' },
+    { id: 'review', username: 'Friend', type: 'micro_review', context: 'reviewed', animeTitle: 'Finished Novel', animeKitsuId: 'v17', spoiler: true, noteContent: 'Hidden ending' },
   ] });
   for (const className of officialHomeClasses) {
     assert.ok(html.includes(className));
@@ -115,6 +118,8 @@ test('Home keeps the resume hero first and shows recent activity above the libra
   assert.match(html, /View activity/);
   assert.match(html, /watched episodes 2–4 of/);
   assert.match(html, /<button[^>]*>Active Anime<\/button>/);
+  assert.match(html, /title="Anime"[^>]*>Anime<\/span>/);
+  assert.match(html, /title="Visual novel"[^>]*>VN<\/span>/);
   assert.match(html, /Contains spoilers/);
   assert.doesNotMatch(html, /Hidden ending/);
   assert.ok(!html.includes('Up next'));

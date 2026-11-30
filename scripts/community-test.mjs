@@ -6,7 +6,7 @@ import ts from 'typescript';
 const source = await readFile(new URL('../services/community-activity.ts', import.meta.url), 'utf8');
 const code = ts.transpile(source.replace(/^import .*\n/m, '').replace(/^export /gm, ''), { target: ts.ScriptTarget.ES2022 });
 const listeners = [];
-const service = runInNewContext(code + '\n({ followedIds, followingPeople, groupEpisodeActivity, subscribeCommunityActivity });', {
+const service = runInNewContext(code + '\n({ followedIds, followingPeople, groupProgressActivity, subscribeCommunityActivity });', {
   collection: (_db, path) => path, doc: (_db, path) => path, limit: count => ({ count }), orderBy: (...order) => ({ order }),
   where: (...filter) => ({ filter }), query: (...args) => args,
   onSnapshot: (request, ...args) => {
@@ -63,15 +63,33 @@ const three = progress('three', 3, 86600);
 const four = progress('four', 4, 173001); // 24 hours and one second later.
 const six = progress('six', 6, 173100);
 const repeat = progress('repeat', 1, 173200);
-const grouped = service.groupEpisodeActivity([three, four, vnProgress, repeat, otherUser, six, two, episodeOne, otherTitle]);
+const grouped = service.groupProgressActivity([three, four, vnProgress, repeat, otherUser, six, two, episodeOne, otherTitle]);
 assert.deepEqual(Array.from(grouped, item => item.id), ['repeat', 'six', 'four', 'one', 'vn', 'friend', 'other']);
 assert.equal(grouped[3].context, 'watched episodes 1–3 of');
 assert.equal(grouped[3].timestamp.seconds, three.timestamp.seconds);
-assert.deepEqual(Array.from(grouped[3].episodes, episode => episode.id), ['one', 'two', 'three']);
+assert.deepEqual(Array.from(grouped[3].progressUpdates, update => update.id), ['one', 'two', 'three']);
 assert.equal(episodeOne.context, 'watched ep 1');
-assert.equal(service.groupEpisodeActivity([episodeOne, { ...two, sharedBy: 'me' }]).length, 2);
-assert.equal(service.groupEpisodeActivity([episodeOne, { ...two, timestamp: null }]).length, 2);
+assert.equal(service.groupProgressActivity([episodeOne, { ...two, sharedBy: 'me' }]).length, 2);
+assert.equal(service.groupProgressActivity([episodeOne, { ...two, timestamp: null }]).length, 2);
 console.log('Episode sessions preserve order and threads across titles, audiences, and time gaps.');
+
+const reading = (id, percent, seconds, overrides = {}) => ({
+  ...progress(id, percent, seconds),
+  animeKitsuId: 'v17',
+  context: `read ${percent}% of`,
+  ...overrides,
+});
+const read15 = reading('read15', 15, 1000);
+const read20 = reading('read20', 20, 1100);
+const read27 = reading('read27', 27, 87501);
+const readingReset = reading('reread5', 5, 87600);
+const otherNovel = reading('other-vn', 25, 1050, { animeKitsuId: 'v18' });
+const novels = service.groupProgressActivity([read27, read20, readingReset, read15, otherNovel]);
+assert.deepEqual(Array.from(novels, item => item.id), ['reread5', 'read27', 'read15', 'other-vn']);
+assert.equal(novels[2].context, 'read up to 20% of');
+assert.equal(novels[2].progressKind, 'reading');
+assert.deepEqual(Array.from(novels[2].progressUpdates, update => [update.id, update.value]), [['read15', 15], ['read20', 20]]);
+assert.equal(service.groupProgressActivity([read15, { ...read20, sharedBy: 'me', audience: 'followers' }]).length, 2);
 
 const searchSource = await readFile(new URL('../services/people-search.ts', import.meta.url), 'utf8');
 const searchCode = ts.transpile(searchSource.replace(/^import .*\n/m, '').replace(/^export /gm, ''), { target: ts.ScriptTarget.ES2022 });

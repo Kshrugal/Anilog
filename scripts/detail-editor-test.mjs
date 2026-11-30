@@ -130,6 +130,16 @@ halfPointEditor.render();
 await halfPointEditor.saveButton().props.onClick();
 assert.equal(halfPointEditor.writes[0].data.score, 7.5);
 
+const readingProgressEditor = harness();
+readingProgressEditor.pendingRead.resolve({ exists: () => true, data: () => ({ ...saved, watchedEpisodes: 10 }) });
+await readingProgressEditor.flush();
+readingProgressEditor.nodes().find(node => node.props['aria-label'] === 'Increase reading progress by 5 percent').props.onClick();
+readingProgressEditor.render();
+assert.equal(readingProgressEditor.nodes().find(node => node.props['aria-label'] === 'Reading progress').props.value, 15);
+await readingProgressEditor.saveButton().props.onClick();
+assert.equal(readingProgressEditor.writes[0].data.watchedEpisodes, 15);
+assert.equal(readingProgressEditor.activity.find(item => item.type === 'progress')?.context, 'read 15% of');
+
 const legacyVn = { ...saved, vnPlaytimeHours: 12.5, vnEndingsCompleted: 3, vnRoute: 'Private route', platform: 'Switch', status: 'completed' };
 const vnEditor = harness();
 vnEditor.pendingRead.resolve({ exists: () => true, data: () => legacyVn });

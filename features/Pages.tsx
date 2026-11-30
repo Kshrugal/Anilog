@@ -82,7 +82,7 @@ import { VnDiscovery } from './VnDiscovery';
 import { VN_LANGUAGES, VN_PLATFORMS, vnSynopsis } from '../services/vndb';
 import { readVnJournal, vnJournalFields } from '../services/vn-journal';
 import { AnalyticsDashboard } from './Analytics';
-import { followedIds, followingPeople, FOLLOWER_ACTIVITY_AUDIENCE, groupEpisodeActivity, recentActivityId, subscribeCommunityActivity } from '../services/community-activity';
+import { followedIds, followingPeople, FOLLOWER_ACTIVITY_AUDIENCE, groupProgressActivity, recentActivityId, subscribeCommunityActivity } from '../services/community-activity';
 import { setFollowing } from '../services/follows';
 import { isUsernameTaken, searchPeople, usernameSearchKey } from '../services/people-search';
 import { getLibraryVisibility, libraryVisibilityLabels, type LibraryVisibility } from '../services/library-visibility';
@@ -91,6 +91,7 @@ import { CommunityAvatar, useCommunityPortraits } from './CommunityIdentity';
 import { HomeResume } from './HomeResume';
 import { HomeActivity } from './HomeActivity';
 import { ActivityTime } from './ActivityTime';
+import { ActivityMediaBadge } from './ActivityMediaBadge';
 import { LibraryGrid } from './LibraryGrid';
 import { resumeQueue, libraryStatusCounts, homeStatusLabel, normalizeSavedViews } from '../services/home-library';
 import { PublicProfileHeader, PublicProfileOverview, ProfileOwnerTools } from './PublicProfile';
@@ -966,6 +967,7 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
                                     <p className="text-gray-300 text-sm leading-relaxed">
                                         <button type="button" className="font-semibold text-white hover:underline" onClick={() => openUserProfile({ uid: item.userId, username: item.username })}>{item.username || 'AniLog member'}</button>{' '}
                                         <span className="opacity-60 mr-1">{item.context}</span>{' '}
+                                        <ActivityMediaBadge mediaId={media?.kitsuId} />
                                         {openTitle && item.animeTitle ? (
                                             <button type="button" aria-haspopup="dialog" onClick={openTitle} className={`max-w-full rounded-sm break-words text-left font-bold hover:underline focus-visible:outline focus-visible:outline-2 ${theme.accentText}`}>{item.animeTitle}</button>
                                         ) : <span className={`font-bold ${theme.accentText}`}>{item.animeTitle}</span>}
@@ -978,11 +980,11 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
                                     {item.noteContent && item.spoiler && <details className="mt-2 rounded-lg border border-red-500/15 bg-red-500/[0.04] p-2 text-xs text-gray-400"><summary className="cursor-pointer font-bold text-red-300">Spoiler — click to reveal</summary><p className="mt-2 italic">“{item.noteContent}”</p></details>}
                                     <ActivityTime timestamp={item.timestamp} />
                                     <SocialActions db={db} activityId={item.id} userId={userId} username={username} readOnly={readOnly} initiallyOpen={Boolean(activityId)} />
-                                    {item.episodes && <details className="mt-2 text-xs text-gray-400">
-                                        <summary className="cursor-pointer hover:text-white">Individual episode activity</summary>
-                                        {item.episodes.slice(1).map(episode => <div key={episode.id} className="mt-2 border-l border-white/10 pl-3">
-                                            <p>Episode {episode.number}</p>
-                                            <SocialActions db={db} activityId={episode.id} userId={userId} username={username} readOnly={readOnly} />
+                                    {item.progressUpdates && <details className="mt-2 text-xs text-gray-400">
+                                        <summary className="cursor-pointer hover:text-white">{item.progressKind === 'reading' ? 'Individual reading updates' : 'Individual episode activity'}</summary>
+                                        {item.progressUpdates.slice(1).map(update => <div key={update.id} className="mt-2 border-l border-white/10 pl-3">
+                                            <p>{item.progressKind === 'reading' ? `${update.value}% read` : `Episode ${update.value}`}</p>
+                                            <SocialActions db={db} activityId={update.id} userId={userId} username={username} readOnly={readOnly} />
                                         </div>)}
                                     </details>}
                                 </div>
@@ -1314,14 +1316,9 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 if (existingData.notes !== notes && notes && shareNoteActivity) {
                      await logActivity({ userId, username, type: 'note', animeTitle: title, animeKitsuId: kitsuId, animeImageUrl: poster, context: `added a note to`, noteContent: notes });
                 }
-                if (existingData.watchedEpisodes !== episodes && episodes > 0) {
-                     if (isVn) {
-                         if (episodes % 10 === 0) {
-                             await logActivity({ userId, username, type: 'progress', animeTitle: title, animeKitsuId: kitsuId, animeImageUrl: poster, context: `read ${episodes}% of` });
-                         }
-                     } else if (data.watchedEpisodes > (Number(existingData.watchedEpisodes) || 0)) {
-                         await logActivity({ userId, username, type: 'progress', animeTitle: title, animeKitsuId: kitsuId, animeImageUrl: poster, context: `watched episode ${data.watchedEpisodes} of` });
-                     }
+                if (data.watchedEpisodes > (Number(existingData.watchedEpisodes) || 0)) {
+                     const context = isVn ? `read ${data.watchedEpisodes}% of` : `watched episode ${data.watchedEpisodes} of`;
+                     await logActivity({ userId, username, type: 'progress', animeTitle: title, animeKitsuId: kitsuId, animeImageUrl: poster, context });
                 }
             }
 
@@ -1407,6 +1404,14 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                             <div className="flex items-start gap-4 pr-8 mb-4"><img src={poster} alt="" className="md:hidden w-20 h-28 shrink-0 object-cover rounded-lg border border-white/15 [@media(max-height:450px)]:hidden" referrerPolicy="no-referrer" /><div className="min-w-0"><p className="text-[10px] font-semibold uppercase text-cyan-200/70 mb-2">{isVn ? 'Visual novel' : String(details.showType || anime.showType || 'Anime').replaceAll('_', ' ')}</p><h2 className="text-2xl sm:text-3xl font-bold text-white leading-tight break-words">{title}</h2>{!isVn && resolvedRuntime.duration > 0 && <p className="text-xs text-gray-400 mt-3 flex items-center gap-2"><ClockIcon size={13} />{resolvedRuntime.film ? `${exactTime(resolvedRuntime.duration)} film` : `${resolvedRuntime.duration} min / episode${resolvedRuntime.total ? ` · ${resolvedRuntime.total} episodes` : ''}`}</p>}</div></div>
                             {detailsError && <p role="status" className="mb-3 text-xs text-amber-300">{detailsError}</p>}
                             {isVn && isOwner && logLoaded && <VnJournal key={kitsuId} journal={vnJournal} busy={loading} onSave={value => handleSave(value, true)} onChange={value => { setVnJournal(value); setJournalDirty(true); }} />}
+                            {isVn && isOwner && logLoaded && <fieldset disabled={loading} className="mb-4 mt-3 flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3 disabled:opacity-60">
+                                <label htmlFor="vn-reading-progress" className="text-sm font-semibold text-gray-200">Reading progress</label>
+                                <div className="flex items-center gap-2 text-xs font-semibold text-gray-300">
+                                    <button type="button" aria-label="Decrease reading progress by 5 percent" disabled={episodes <= 0} onClick={() => setEpisodes(current => Math.max(0, current - 5))} className="min-h-9 rounded-md bg-white/5 px-2 hover:bg-white/10 disabled:opacity-40">−5%</button>
+                                    <span className="flex items-center gap-1"><input id="vn-reading-progress" aria-label="Reading progress" type="number" min="0" max="100" value={episodes} onChange={event => setEpisodes(Math.min(100, Math.max(0, Math.floor(Number(event.target.value) || 0))))} className="w-16 rounded-md border border-white/10 bg-black/30 px-2 py-2 text-sm text-white" />%</span>
+                                    <button type="button" aria-label="Increase reading progress by 5 percent" disabled={episodes >= 100} onClick={() => setEpisodes(current => Math.min(100, current + 5))} className="min-h-9 rounded-md bg-white/5 px-2 hover:bg-white/10 disabled:opacity-40">+5%</button>
+                                </div>
+                            </fieldset>}
                             {isVn && isOwner && logLoaded && logError && <p role="alert" className="mb-4 text-sm text-red-300">{logError}</p>}
                             {synopsis && (
                                 <div className="mb-4"><p className={`text-gray-400 text-sm leading-relaxed ${synopsisExpanded ? '' : 'line-clamp-3'}`}>{synopsis}</p><button onClick={() => setSynopsisExpanded(value => !value)} aria-expanded={synopsisExpanded} className="inline-flex items-center gap-1.5 text-xs text-cyan-200/70 mt-2 hover:text-white">{synopsisExpanded ? 'Less' : 'Synopsis'}<ChevronDownIcon size={13} className={synopsisExpanded ? 'rotate-180' : ''} /></button></div>
@@ -1562,7 +1567,6 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                 </div>
 
                                 <details className="rounded-2xl border border-white/10 bg-black/20 p-4"><summary className="cursor-pointer text-xs font-bold uppercase tracking-widest text-gray-400 hover:text-white">Tracking details</summary><div className="mt-5 space-y-6">
-                                {isVn && <label className="flex items-center justify-between gap-3 text-sm text-gray-300">Reading progress <span className="flex items-center gap-2"><input type="number" aria-label="Reading progress" min="0" max="100" value={episodes} onChange={event => setEpisodes(Math.min(100, Math.max(0, Math.floor(Number(event.target.value) || 0))))} className="w-20 rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-white" />%</span></label>}
                                 <div className="grid gap-4 sm:grid-cols-2">
                                     <button aria-pressed={favorite} onClick={() => setFavorite(current => !current)} className={`flex items-center justify-between rounded-xl border p-4 text-left transition-colors ${favorite ? 'border-pink-500/30 bg-pink-500/10 text-pink-300' : 'border-white/10 bg-black/20 text-gray-400 hover:bg-white/5'}`}>
                                         <span><span className="block text-sm font-black">Favorite</span><span className="mt-1 block text-[10px] uppercase tracking-wider opacity-60">Pin to your taste profile</span></span>
@@ -2744,7 +2748,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
       {(['anime', 'vn', 'characters']).includes(module) && <IdentityShowcase kind={module as 'anime' | 'vn' | 'characters'} identity={identity} />}
       {!visitor && module === 'activity' && <div className="grid lg:grid-cols-2 gap-8 border-t border-white/10 pt-7">
         <section className="min-w-0"><h2 className="text-lg font-semibold mb-4">Recent activity</h2>
-          {activityLoading ? <p className="text-sm text-gray-500">Loading activity...</p> : activityError ? <p className="text-sm text-gray-500">{activityError}</p> : groupEpisodeActivity(activityData).slice(0, 5).map(item => <div key={item.id} className="flex gap-3 py-3 border-b border-white/5 min-w-0">{item.animeImageUrl && <img src={item.animeImageUrl} alt="" loading="lazy" className="w-9 h-12 rounded object-cover shrink-0" />}<div className="min-w-0"><p className="text-sm text-gray-300 break-words">{item.context} <span className="text-white font-medium">{item.animeTitle}</span></p>{item.noteContent && <details className="text-xs text-gray-400 mt-2"><summary className="cursor-pointer">{item.spoiler ? 'Spoiler note' : 'Note'}</summary><p className="mt-2 break-words">{item.noteContent}</p></details>}<p className="text-xs text-gray-500 mt-1">{item.timestamp?.seconds ? new Date(item.timestamp.seconds * 1000).toLocaleDateString() : ''}</p></div></div>)}
+          {activityLoading ? <p className="text-sm text-gray-500">Loading activity...</p> : activityError ? <p className="text-sm text-gray-500">{activityError}</p> : groupProgressActivity(activityData).slice(0, 5).map(item => <div key={item.id} className="flex gap-3 py-3 border-b border-white/5 min-w-0">{item.animeImageUrl && <img src={item.animeImageUrl} alt="" loading="lazy" className="w-9 h-12 rounded object-cover shrink-0" />}<div className="min-w-0"><p className="text-sm text-gray-300 break-words">{item.context} <ActivityMediaBadge mediaId={activityTitle(item)?.kitsuId} /><span className="text-white font-medium">{item.animeTitle}</span></p>{item.noteContent && <details className="text-xs text-gray-400 mt-2"><summary className="cursor-pointer">{item.spoiler ? 'Spoiler note' : 'Note'}</summary><p className="mt-2 break-words">{item.noteContent}</p></details>}<p className="text-xs text-gray-500 mt-1">{item.timestamp?.seconds ? new Date(item.timestamp.seconds * 1000).toLocaleDateString() : ''}</p></div></div>)}
           {!activityLoading && !activityError && !activityData.length && <p className="text-sm text-gray-500">No recent activity.</p>}
         </section>
         <section className="min-w-0"><h2 className="text-lg font-semibold mb-4">Activity</h2><div className="overflow-x-auto">{!activityLoading && !activityError && <ActivityHeatmap data={activityData} theme={theme} />}</div><p className="text-xs text-gray-500 mt-3">Based on the most recent 20 activity events.</p></section>

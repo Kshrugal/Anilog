@@ -5,6 +5,7 @@ import { followedIds, subscribeCommunityActivity } from '../services/community-a
 import { activityTitle } from '../services/media-following';
 import { CommunityAvatar, useCommunityPortraits } from './CommunityIdentity';
 import { ActivityTime } from './ActivityTime';
+import { ActivityMediaBadge } from './ActivityMediaBadge';
 
 const activityFilters = [
   { id: 'all', label: 'All' },
@@ -80,6 +81,7 @@ export function HomeActivity({ db, appId, userId, accentText, onOpen, onSelectTi
             <p className="line-clamp-2 break-words text-xs text-gray-300">
               <span className="font-semibold text-white">{item.username || 'Anilog member'}</span>{' '}
               {item.context}{' '}
+              <ActivityMediaBadge mediaId={title?.kitsuId} />
               {title && item.animeTitle ? <button type="button" aria-haspopup="dialog" onClick={() => onSelectTitle(title)} className={`inline rounded-sm text-left hover:underline focus-visible:outline focus-visible:outline-2 ${accentText}`}>{item.animeTitle}</button>
                 : <span className={accentText}>{item.animeTitle}</span>}
             </p>

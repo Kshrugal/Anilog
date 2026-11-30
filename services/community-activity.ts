@@ -21,7 +21,7 @@ export function recentActivityId(id: string) {
   return `${String(9_999_999_999_999 - Date.now()).padStart(13, '0')}-${id}`;
 }
 
-const EPISODE_SESSION_GAP_MS = 24 * 60 * 60 * 1000;
+const PROGRESS_SESSION_GAP_MS = 24 * 60 * 60 * 1000;
 
 function compareActivity(a, b) {
   return (b.timestamp?.seconds || 0) - (a.timestamp?.seconds || 0) ||
@@ -29,33 +29,42 @@ function compareActivity(a, b) {
     b.id.localeCompare(a.id);
 }
 
-export function groupEpisodeActivity(items: any[]) {
-  const sessions = new Map<string, { episode: number; time: number; index: number }>();
+function progressUpdate(item) {
+  if (item.type !== 'progress' || item.noteContent || item.spoiler) return null;
+  const episode = Number(/^watched (?:episode|ep) ([1-9]\d*)(?: of)?$/.exec(item.context)?.[1]);
+  if (Number.isSafeInteger(episode)) return { kind: 'episode', value: episode };
+  const percent = Number(/^read (\d{1,3}(?:\.\d+)?)% of$/.exec(item.context)?.[1]);
+  return percent > 0 && percent <= 100 ? { kind: 'reading', value: percent } : null;
+}
+
+export function groupProgressActivity(items: any[]) {
+  const sessions = new Map<string, { value: number; time: number; index: number }>();
   const grouped: any[] = [];
-  // Work oldest first so the first episode's thread stays attached as a session grows.
+  // Work oldest first so the first update's thread stays attached as a session grows.
   for (const item of [...items].sort(compareActivity).reverse()) {
-    const match = item.type === 'progress' && !item.noteContent && !item.spoiler &&
-      /^watched (?:episode|ep) ([1-9]\d*)(?: of)?$/.exec(item.context);
-    const episode = match ? Number(match[1]) : NaN;
+    const update = progressUpdate(item);
     const time = item.timestamp?.seconds * 1000 + (item.timestamp?.nanoseconds || 0) / 1e6;
-    if (!item.userId || !item.animeKitsuId || !Number.isSafeInteger(episode) || !Number.isFinite(time)) {
+    if (!item.userId || !item.animeKitsuId || !update || !Number.isFinite(time)) {
       grouped.push(item);
       continue;
     }
-    const key = JSON.stringify([item.userId, String(item.animeKitsuId), item.sharedBy ?? null, item.audience ?? null]);
+    const { kind, value } = update;
+    const key = JSON.stringify([item.userId, String(item.animeKitsuId), kind, item.sharedBy ?? null, item.audience ?? null]);
     const previous = sessions.get(key);
-    if (previous && episode === previous.episode + 1 && time - previous.time <= EPISODE_SESSION_GAP_MS) {
+    const continues = previous && (kind === 'reading' ? value > previous.value : value === previous.value + 1);
+    if (continues && time - previous.time <= PROGRESS_SESSION_GAP_MS) {
       const first = grouped[previous.index];
-      const episodes = [...(first.episodes || [{ id: first.id, number: previous.episode }]), { id: item.id, number: episode }];
+      const progressUpdates = [...(first.progressUpdates || [{ id: first.id, value: previous.value }]), { id: item.id, value }];
       grouped[previous.index] = {
         ...item,
         id: first.id,
-        context: `watched episodes ${episodes[0].number}–${episode} of`,
-        episodes,
+        context: kind === 'reading' ? `read up to ${value}% of` : `watched episodes ${progressUpdates[0].value}–${value} of`,
+        progressKind: kind,
+        progressUpdates,
       };
-      sessions.set(key, { ...previous, episode, time });
+      sessions.set(key, { ...previous, value, time });
     } else {
-      sessions.set(key, { episode, time, index: grouped.length });
+      sessions.set(key, { value, time, index: grouped.length });
       grouped.push(item);
     }
   }
@@ -68,7 +77,7 @@ export function subscribeCommunityActivity(db: Firestore, appId: string, viewerI
   const results = new Map<string, any[]>();
   const publish = () => {
     const unique = new Map([...results.values()].flat().map(item => [item.id, item]));
-    onItems(groupEpisodeActivity([...unique.values()]).slice(0, count));
+    onItems(groupProgressActivity([...unique.values()]).slice(0, count));
   };
   const stops = authorIds.map(authorId => {
     const own = authorId === viewerId;
