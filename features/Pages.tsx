@@ -73,7 +73,8 @@ import {
   fetchMediaDetails, logActivity, normalizeTitle,
 } from "../App";
 import { getAniListAiringSchedule, getAniListDiscovery, getAniListPersonalized, getAniListSeasonal, getAniListUserAnimeList, searchAniList } from "../services/anilist";
-import { nextProgress, planImport, importPayload, resetBackup } from "../services/tracking";
+import { planImport, importPayload, resetBackup } from "../services/tracking";
+import { saveQuickProgress } from '../services/quick-progress';
 import { MediaFollowing } from './MediaFollowing';
 import { activityTitle, mediaFollowingId } from '../services/media-following';
 import { saveActivityInteraction } from '../services/activity-interactions';
@@ -252,37 +253,36 @@ export function HomePage({ db, userId, username, showToast }) {
     pendingProgressRef.current.add(entryId);
     setPendingProgress(value => [...value, entryId]);
     try {
-        const docRef = doc(db, `artifacts/${appId}/public/data/users/${userId}/animeList`, entryId);
-        const result = await runTransaction(db, async transaction => {
-          const snapshot = await transaction.get(docRef);
-          if (!snapshot.exists()) throw new Error('This library entry no longer exists.');
-          const current = snapshot.data();
-          if (current.status && !['watching', 'reading'].includes(current.status)) return null;
-          const next = nextProgress({ ...current, mediaType: profileIsVn({ ...current, kitsuId: anime.kitsuId || entryId }) ? 'vn' : 'anime' });
-          if (!next) return null;
-          transaction.update(docRef, next.changes);
-          return { ...next, title: current.title, imageUrl: current.imageUrl, mediaId: current.kitsuId || entryId };
-        });
-        if (!result) return;
-        const { isVn, progress: newEp, completed: isNowComplete, title, imageUrl, mediaId } = result;
-        logActivity({
-            userId, 
-            username, 
-            type: 'progress', 
-            animeTitle: title,
-            animeKitsuId: mediaId,
-            animeImageUrl: imageUrl,
-            context: isVn ? `read ${newEp}% of` : `watched episode ${newEp} of`
-        });
+        const result = await saveQuickProgress(db, appId, userId, username, entryId, anime.kitsuId);
+        if (!result) {
+          showToast('This title is no longer available for quick progress.', 'error');
+          return;
+        }
+        const { isVn, progress, completed, title, undo } = result;
         showToast(
-          isNowComplete
+          completed
             ? `${title} completed!`
-            : isVn ? `Marked ${newEp}% of ${title}` : `Marked ep ${newEp} of ${title}`,
-          'success'
+            : isVn ? `Marked ${progress}% of ${title}` : `Logged episode ${progress} of ${title}`,
+          'success',
+          {
+            label: 'Undo',
+            userId,
+            run: async () => {
+              try {
+                const reverted = await undo();
+                showToast(reverted ? 'Progress undone.' : 'This log has changed since then.', reverted ? 'success' : 'error');
+                return true;
+              } catch (error) {
+                console.error('Undo progress failed', error);
+                showToast('Could not undo progress. Try Undo again.', 'error');
+                return false;
+              }
+            },
+          },
         );
     } catch(e) {
         console.error("Quick update failed", e);
-        showToast("Failed to update", 'error');
+        showToast('Could not log progress. Check your connection and try again.', 'error');
     } finally {
         pendingProgressRef.current.delete(entryId);
         setPendingProgress(value => value.filter(id => id !== entryId));

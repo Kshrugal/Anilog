@@ -45,61 +45,141 @@ test('progress caps, completes once, keeps dates, and handles unknown episode to
   assert.equal(nextProgress({ watchedEpisodes: Infinity, totalEpisodes: Infinity }).progress, 1);
 });
 
-test('actual quick handler retries concurrent writes without losing increments or duplicating activity', async () => {
-  let value = { watchedEpisodes: 10, totalEpisodes: 12, title: 'Title', imageUrl: 'cover' };
+const quickSource = await readFile(new URL('../services/quick-progress.ts', import.meta.url), 'utf8');
+const quickCode = ts.transpileModule(quickSource.replace(/^import .+;$/gm, '').replace('export async function', 'async function'), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+}).outputText;
+const quickRoot = 'artifacts/app/public/data';
+const quickEntry = `${quickRoot}/users/me/animeList/entry`;
+
+function quickProgressFixture(entry) {
+  const records = new Map(entry ? [[quickEntry, entry]] : []);
   let version = 0;
-  const activities = [];
-  const toasts = [];
+  let id = 0;
+  const remove = Symbol('delete field');
+  const fixture = { denyActivity: false, records, calls: 0 };
   const runTransaction = async (_db, callback) => {
+    fixture.calls++;
     for (;;) {
       const readVersion = version;
-      const readValue = { ...value };
-      let changes;
-      const result = await callback({ get: async () => snapshot(readValue), update: (_ref, update) => { changes = update; } });
+      const reads = new Map(records);
+      const writes = [];
+      const result = await callback({
+        get: async ref => snapshot(reads.get(ref.path)),
+        set: (ref, value) => writes.push([ref.path, value]),
+        update: (ref, changes) => {
+          const updated = { ...reads.get(ref.path), ...changes };
+          for (const key of Object.keys(updated)) if (updated[key] === remove) delete updated[key];
+          writes.push([ref.path, updated]);
+        },
+        delete: ref => writes.push([ref.path, null]),
+      });
       if (readVersion !== version) continue;
-      if (changes) { value = { ...value, ...changes }; version++; }
+      if (fixture.denyActivity && writes.some(([path]) => path.includes('/activity/'))) throw new Error('Activity write rejected');
+      for (const [path, value] of writes) {
+        if (value) records.set(path, value);
+        else records.delete(path);
+      }
+      if (writes.length) version++;
       return result;
     }
   };
   const bindings = {
-    db: {}, userId: 'me', username: 'Me', appId: 'app', doc: quiet, runTransaction,
-    nextProgress, logActivity: activity => activities.push(activity), showToast: message => toasts.push(message),
+    collection: (_db, path) => ({ path }),
+    doc: (parent, path, key) => parent.path
+      ? { path: `${parent.path}/${path ?? ++id}`, id: path ?? String(id) }
+      : { path: `${path}/${key}`, id: key },
+    runTransaction, serverTimestamp: () => 'server time', deleteField: () => remove,
+    FOLLOWER_ACTIVITY_AUDIENCE: 'followers', recentActivityId: key => `recent-${key}`,
+    profileIsVn: profile.profileIsVn, nextProgress,
   };
-  const increment = handler('HomePage', 'handleQuickIncrement', bindings);
-  const otherTab = handler('HomePage', 'handleQuickIncrement', bindings);
-  const stale = { id: '1', watchedEpisodes: 0 };
-  await Promise.all([increment(stale), otherTab(stale)]);
-  await increment(stale);
-  assert.equal(value.watchedEpisodes, 12);
-  assert.equal(value.status, 'completed');
-  assert.equal(activities.length, 2);
-  assert.equal(toasts.length, 2);
+  fixture.saveQuickProgress = new Function(...Object.keys(bindings), `${quickCode}\nreturn saveQuickProgress;`)(...Object.values(bindings));
+  fixture.save = (mediaId = '1') => fixture.saveQuickProgress({}, 'app', 'me', 'Me', 'entry', mediaId);
+  fixture.entry = () => records.get(quickEntry);
+  fixture.activities = () => [...records].filter(([path]) => path.includes('/activity/')).map(([, value]) => value);
+  return fixture;
+}
+
+test('concurrent quick saves keep each increment and publish exactly one follower activity per save', async () => {
+  const fixture = quickProgressFixture({ watchedEpisodes: 9, totalEpisodes: 12, title: 'Title', notes: 'private' });
+  const [first, second] = await Promise.all([fixture.save(), fixture.save()]);
+  assert.equal(first.progress, 10);
+  assert.equal(second.progress, 11);
+  assert.equal(await first.undo(), false);
+  assert.equal(fixture.entry().watchedEpisodes, 11);
+  assert.deepEqual(fixture.activities().map(item => item.context), ['watched episode 10 of', 'watched episode 11 of']);
+  assert.ok(fixture.activities().every(item => item.audience === 'followers' && !('notes' in item)));
+  assert.equal(await second.undo(), true);
+  assert.equal(fixture.entry().watchedEpisodes, 10);
+  assert.equal(fixture.entry().notes, 'private');
+  assert.deepEqual(fixture.activities().map(item => item.context), ['watched episode 10 of']);
 });
 
-test('pending progress blocks repeat clicks, releases after failures, and handles VN IDs', async () => {
-  let release;
-  let calls = 0;
-  const activities = [], pending = { current: new Set() };
-  const transaction = new Promise(resolve => { release = resolve; });
-  const increment = handler('HomePage', 'handleQuickIncrement', { db: {}, userId: 'me', username: 'Me', appId: 'app', doc: quiet, nextProgress, pendingProgressRef: pending, runTransaction: async (_db, callback) => { calls++; await transaction; return callback({ get: async () => snapshot({ watchedEpisodes: 98, title: 'Novel' }), update: (_ref, changes) => assert.equal(changes.watchedEpisodes, 100) }); }, logActivity: item => activities.push(item), showToast: quiet });
-  const first = increment({ id: 'v11' });
-  await increment({ id: 'v11' });
-  assert.equal(calls, 1); assert.equal(pending.current.size, 1);
-  release(); await first;
-  assert.equal(pending.current.size, 0); assert.equal(activities.length, 1); assert.match(activities[0].context, /read 100%/);
-  const failed = handler('HomePage', 'handleQuickIncrement', { db: {}, userId: 'me', username: 'Me', appId: 'app', doc() { throw new Error('Invalid reference'); }, pendingProgressRef: pending, showToast: quiet, console: { error: quiet } });
-  await failed({ id: 'x' }); assert.equal(pending.current.size, 0);
+test('undo reverses completion, preserves legacy dates, and rejects newer edits', async () => {
+  const fixture = quickProgressFixture({ watchedEpisodes: '98', completedAt: '2020-01-01', title: 'Novel' });
+  const result = await fixture.save('v11');
+  assert.equal(result.completed, true);
+  assert.equal(fixture.entry().status, 'completed');
+  assert.equal(fixture.activities()[0].context, 'read 100% of');
+  assert.equal(await result.undo(), true);
+  assert.equal(fixture.entry().watchedEpisodes, '98');
+  assert.equal(fixture.entry().completedAt, '2020-01-01');
+  assert.equal('status' in fixture.entry(), false);
+  assert.equal(fixture.activities().length, 0);
+
+  const newer = await fixture.save('v11');
+  fixture.records.set(quickEntry, { ...fixture.entry(), watchedEpisodes: 95 });
+  assert.equal(await newer.undo(), false);
+  assert.equal(fixture.entry().watchedEpisodes, 95);
+  assert.equal(fixture.activities().length, 1);
+});
+
+test('an activity write rejection rolls back both quick progress and undo', async () => {
+  const fixture = quickProgressFixture({ watchedEpisodes: 3, totalEpisodes: 4, status: 'watching' });
+  fixture.denyActivity = true;
+  await assert.rejects(fixture.save(), /rejected/);
+  assert.equal(fixture.entry().watchedEpisodes, 3);
+  assert.equal(fixture.activities().length, 0);
+
+  fixture.denyActivity = false;
+  const result = await fixture.save();
+  fixture.denyActivity = true;
+  await assert.rejects(result.undo(), /rejected/);
+  assert.equal(fixture.entry().watchedEpisodes, 4);
+  assert.equal(fixture.activities().length, 1);
+  fixture.denyActivity = false;
+  assert.equal(await result.undo(), true);
+  assert.equal(fixture.entry().status, 'watching');
+  assert.equal('completedAt' in fixture.entry(), false);
+  assert.equal(fixture.activities().length, 0);
+});
+
+test('the Home handler blocks repeat taps while saving and offers undo after a successful retry', async () => {
+  const fixture = quickProgressFixture({ watchedEpisodes: 3, totalEpisodes: 4, status: 'watching' });
+  const pending = { current: new Set() };
+  const toasts = [];
+  const increment = handler('HomePage', 'handleQuickIncrement', {
+    db: {}, userId: 'me', username: 'Me', appId: 'app', pendingProgressRef: pending,
+    saveQuickProgress: fixture.saveQuickProgress, showToast: (...args) => toasts.push(args), console: { error: quiet },
+  });
+  fixture.denyActivity = true;
+  await Promise.all([increment({ id: 'entry' }), increment({ id: 'entry' })]);
+  assert.equal(fixture.calls, 1);
+  assert.equal(pending.current.size, 0);
+  assert.match(toasts[0][0], /try again/);
+  fixture.denyActivity = false;
+  await increment({ id: 'entry' });
+  assert.equal(toasts[1][2].label, 'Undo');
+  assert.equal(await toasts[1][2].run(), true);
+  assert.equal(fixture.entry().watchedEpisodes, 3);
+  assert.equal(fixture.activities().length, 0);
 });
 
 test('deleted quick-increment records are not recreated or logged', async () => {
-  let logged = false;
-  const increment = handler('HomePage', 'handleQuickIncrement', {
-    db: {}, userId: 'me', username: 'Me', appId: 'app', doc: quiet, nextProgress,
-    runTransaction: async (_db, callback) => callback({ get: async () => snapshot(undefined) }),
-    logActivity: () => { logged = true; }, showToast: quiet, console: { error: quiet },
-  });
-  await increment({ id: 'gone' });
-  assert.equal(logged, false);
+  const fixture = quickProgressFixture();
+  assert.equal(await fixture.save(), null);
+  assert.equal(fixture.entry(), undefined);
+  assert.equal(fixture.activities().length, 0);
 });
 
 test('decimal scores use integer buckets and exact values for mean and median', () => {

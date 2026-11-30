@@ -493,22 +493,43 @@ export function AnimatedCounter({ value }) {
   return <motion.span>{display}</motion.span>;
 }
 
-function ToastContainer({ toasts, removeToast }) {
-    return createPortal(
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 w-full max-w-sm px-4">
+type ToastAction = { label: string; userId: string; run: () => Promise<boolean> };
+type ToastMessage = { id: number; message: string; type: string; action?: ToastAction };
+
+function ToastActionButton({ action, dismiss }: { action: ToastAction; dismiss: () => void }) {
+    const [pending, setPending] = useState(false);
+    const running = useRef(false);
+    async function run() {
+        if (running.current) return;
+        running.current = true;
+        setPending(true);
+        try {
+            if (await action.run()) dismiss();
+        } finally {
+            running.current = false;
+            setPending(false);
+        }
+    }
+    return <button type="button" disabled={pending} onClick={run} className="min-h-10 rounded-md px-3 text-sm font-bold text-white underline decoration-white/40 underline-offset-4 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 disabled:opacity-60">
+        {pending ? 'Undoing…' : action.label}
+    </button>;
+}
+
+function ToastContainer({ toasts, removeToast }: { toasts: ToastMessage[]; removeToast: (id: number) => void }) {
+    const renderGroup = (messages: ToastMessage[], position: string) => (
+        <div className={`pointer-events-none fixed z-[100] flex w-full max-w-sm flex-col gap-2 px-4 ${position}`}>
             <AnimatePresence>
-                {toasts.map((toast) => (
+                {messages.map((toast) => (
                     <motion.div
                         key={toast.id}
                         initial={{ opacity: 0, y: -20, scale: 0.9, filter: 'blur(10px)' }}
                         animate={{ opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }}
                         exit={{ opacity: 0, y: -20, scale: 0.9, filter: 'blur(10px)' }}
                         layout
-                        onClick={() => removeToast(toast.id)}
-                        className={`p-4 rounded-xl shadow-2xl backdrop-blur-xl border cursor-pointer flex items-center gap-3 ${
+                        className={`pointer-events-auto flex items-center gap-2 rounded-xl border bg-[#14151b]/95 p-3 shadow-2xl backdrop-blur-xl ${
                             toast.type === 'error' 
-                                ? 'bg-red-500/20 border-red-500/50 text-red-200 shadow-red-500/10' 
-                                : 'bg-white/10 border-white/20 text-white shadow-blue-500/10'
+                                ? 'border-red-500/50 text-red-200 shadow-red-500/10'
+                                : 'border-white/20 text-white shadow-blue-500/10'
                         }`}
                     >
                         {toast.type === 'error' ? (
@@ -516,11 +537,21 @@ function ToastContainer({ toasts, removeToast }) {
                         ) : (
                             <svg className="w-5 h-5 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
                         )}
-                        <span className="text-sm font-bold">{toast.message}</span>
+                        <span role={toast.type === 'error' ? 'alert' : 'status'} className="min-w-0 flex-1 break-words text-sm font-bold">{toast.message}</span>
+                        {toast.action && <ToastActionButton action={toast.action} dismiss={() => removeToast(toast.id)} />}
+                        <button type="button" aria-label="Dismiss notification" onClick={() => removeToast(toast.id)} className="grid h-10 w-10 shrink-0 place-items-center rounded-md text-white/70 hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2">
+                            <CloseIcon size={16} aria-hidden="true" />
+                        </button>
                     </motion.div>
                 ))}
             </AnimatePresence>
-        </div>,
+        </div>
+    );
+    return createPortal(
+        <>
+            {renderGroup(toasts.filter(toast => !toast.action), 'left-1/2 top-4 -translate-x-1/2')}
+            {renderGroup(toasts.filter(toast => toast.action), 'bottom-[calc(max(1.5rem,env(safe-area-inset-bottom))+4.5rem)] left-1/2 -translate-x-1/2 sm:bottom-6 sm:left-auto sm:right-2 sm:translate-x-0')}
+        </>,
         document.body
     );
 }
@@ -1201,7 +1232,8 @@ export default function App() {
   const [guestMode, setGuestMode] = useState(() => !auth || sessionStorage.getItem('anilog_guest') === 'true');
   const publicLibraryError = usePublicLibrary(db, appId, guestMode ? null : userId);
   const ownIdentity = useProfileIdentity(db, appId, guestMode ? null : userId);
-  const [toasts, setToasts] = useState([]);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const toastId = useRef(0);
   const [isCmdOpen, setIsCmdOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const closeNotifications = useCallback(() => setIsNotificationsOpen(false), []);
@@ -1301,10 +1333,10 @@ export default function App() {
       return () => document.removeEventListener('keydown', down);
   }, []);
 
-  const showToast = useCallback((message, type = 'success') => {
-      const id = Date.now();
-      setToasts(prev => [...prev, { id, message, type }]);
-      setTimeout(() => setToasts(prev => prev.filter(t => t.id !== id)), 3000);
+  const showToast = useCallback((message: string, type = 'success', action?: ToastAction) => {
+      const id = ++toastId.current;
+      setToasts(prev => [...(action ? prev.filter(toast => !toast.action) : prev), { id, message, type, action }]);
+      if (!action) setTimeout(() => setToasts(prev => prev.filter(t => t.id !== id)), 3000);
   }, []);
 
   // Resolve shared/refreshed profile URLs without relying on in-memory state.
@@ -1552,7 +1584,7 @@ export default function App() {
     <ErrorBoundary>
       <ThemeContext.Provider value={{ theme, setThemeId, viewMode, setViewMode, showTrail, setShowTrail, setPage, sidebarCollapsed, setSidebarCollapsed, density, setDensity, showQuickTip, setShowQuickTip, showAmbient, setShowAmbient, backdrop, setBackdrop }}>
       <div className="min-h-screen bg-[#050505] text-gray-100 font-sans flex flex-col relative overflow-hidden selection:bg-white/20">
-        <ToastContainer toasts={toasts} removeToast={removeToast} />
+        <ToastContainer toasts={toasts.filter(toast => !toast.action || (!guestMode && toast.action.userId === userId))} removeToast={removeToast} />
         <CommandPalette isOpen={isCmdOpen} onClose={() => setIsCmdOpen(false)} setPage={setPage} theme={theme} setThemeId={setThemeId} userId={guestMode ? null : userId} />
         
         {isNotificationsOpen && !guestMode && <NotificationCenter key={userId} db={db} userId={userId} onClose={closeNotifications} setPage={setPage} openUserProfile={openUserProfile} onOpenActivity={id => navigate(`/social?activity=${encodeURIComponent(id)}`)} notices={followInbox.notices} noticeError={followInbox.error} />}
