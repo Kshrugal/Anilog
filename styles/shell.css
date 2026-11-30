@@ -255,7 +255,10 @@ select.anilog-control option { color:#f4f4f5; background:#191d26; }
 .stats-time-tile:hover img { transform:scale(1.045); }
 .stats-time-caption { display:grid; align-content:end; min-height:118px; width:100%; position:relative; padding:12px; background:linear-gradient(transparent,#080a10ef 80%); }
 .stats-time-caption strong { color:var(--stats-accent); font-size:18px; }
-.stats-time-caption span { font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.stats-time-values { display:flex; flex-wrap:wrap; align-items:baseline; column-gap:8px; font-variant-numeric:tabular-nums; }
+.stats-time-caption .stats-time-chapters { color:#a7f3d0; }
+.stats-time-values strong + .stats-time-chapters { font-size:12px; }
+.stats-time-name { font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 @media(max-width:640px) { .stats-time-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 .media-detail-overlay { position:fixed; inset:0; z-index:100; }
 .media-detail-scene {
