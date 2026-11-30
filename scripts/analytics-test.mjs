@@ -13,7 +13,7 @@ const analyticsUrl = `data:text/javascript;base64,${Buffer.from(compile(source).
 const helpers = await import(analyticsUrl);
 const tasteSource = compile(await readFile(new URL('../services/taste.ts', import.meta.url), 'utf8'))
   .replace("'./franchises'", `'${franchiseUrl}'`).replace("'./analytics'", `'${analyticsUrl}'`);
-const { analyzeTaste } = await import(`data:text/javascript;base64,${Buffer.from(tasteSource).toString('base64')}`);
+const { analyzeTaste, plannedTastePicks } = await import(`data:text/javascript;base64,${Buffer.from(tasteSource).toString('base64')}`);
 
 const { analyze, timeFor, suggestedGroup, remainingAnime, remainingManga } = helpers;
 const entries = [
@@ -118,7 +118,7 @@ function render(tab, format = 'all', data = entries, { editableGroups = true, pr
   let index = 0;
   const state = { 1: tab, ...(format ? { 3: format } : {}), ...(selectedInsight ? { 9: selectedInsight } : {}), ...(spotlight ? { 11: spotlight } : {}) };
   const iconBindings = Object.fromEntries(dashboardSource.match(/import \{([^}]+)\} from 'lucide-react'/)[1].split(',').map(name => name.trim()).map(name => [name, icons[name]]));
-  const binding = { TastePanel: () => React.createElement('div', null, 'Taste profile'), React, ...helpers, ...iconBindings, useFranchiseCatalogue: () => ({ catalogue: {}, state: { loading: false, done: 0, total: data.length }, retry() {} }), useEffect() {}, useMemo: callback => callback(), useState: initial => [Object.hasOwn(state, index) ? state[index++] : (index++, typeof initial === 'function' ? initial() : initial), () => {}], localStorage: { getItem: key => key === 'anilog:stats-view:test' ? JSON.stringify(preferences) : '{}' } };
+  const binding = { TastePanel: () => React.createElement('div', null, 'Across media'), React, ...helpers, ...iconBindings, useFranchiseCatalogue: () => ({ catalogue: {}, state: { loading: false, done: 0, total: data.length }, retry() {} }), useEffect() {}, useMemo: callback => callback(), useState: initial => [Object.hasOwn(state, index) ? state[index++] : (index++, typeof initial === 'function' ? initial() : initial), () => {}], localStorage: { getItem: key => key === 'anilog:stats-view:test' ? JSON.stringify(preferences) : '{}' } };
   const js = compile(body).replace(/export \{\};?/, '');
   const Dashboard = new Function(...Object.keys(binding), `${js}\nreturn AnalyticsDashboard;`)(...Object.values(binding));
   return renderToStaticMarkup(React.createElement(Dashboard, { entries: data, userId: 'test', editableGroups, onSelect() {} }));
@@ -199,24 +199,63 @@ test('insight shelves rank real saved progress and skip open-ended or unstarted 
   assert.doesNotMatch(html, /Open manga|Planned title/);
 });
 
-test('taste separates medium averages, explicit favorites, ratings, and drops', () => {
+const tasteEntry = (id, score, genres, extras) => ({ id, title: id, status: 'completed', score, genres, ...extras });
+
+test('taste compares genres within media and ignores under-sampled comparisons', () => {
   const data = [
-    { id: 'anilist:20', title: 'Pinned show', status: 'completed', score: 7.5, genres: ['Drama', 'Drama'] },
-    { id: 'anilist:21', title: 'Rated show', status: 'watching', score: 8.5, genres: ['Drama'] },
-    { id: 'manga:30', title: 'Dropped manga', status: 'dropped', score: 4, genres: ['Comedy'] },
-    { id: 'manga:31', title: 'Unrated drop', status: 'dropped', score: 0, genres: ['Comedy'] },
-    { id: 'v12', title: 'Pinned novel', status: 'reading', score: 6, genres: ['Mystery'] },
-    { id: 'v13', title: 'Invalid score', status: 'planned', score: 12 },
+    ...Array.from({ length: 4 }, (_, i) => tasteEntry(`anime:${i}`, 8.5, ['Drama', ' drama '])),
+    ...Array.from({ length: 3 }, (_, i) => tasteEntry(`other:${i}`, 8.5, ['Adventure'])),
+    tasteEntry('missing-genres', 1, []),
+    ...Array.from({ length: 4 }, (_, i) => tasteEntry(`manga:${100 + i}`, i === 0 ? 4 : 5, i === 0 ? ['Drama'] : ['Adventure'])),
+    tasteEntry('v12', 10, ['Drama']),
+    tasteEntry('v13', 12, ['Drama'], { status: 'planning' }),
   ];
-  const pins = { anime: [{ id: 'anilist:20' }], vn: [{ id: 'vndb:v12' }], characters: [] };
-  const all = analyzeTaste(data, 'all', pins);
-  assert.deepEqual(all.media.map(({ mean, rated, started, dropped }) => [mean, rated, started, dropped]), [[8, 2, 2, 0], [4, 1, 2, 2], [6, 1, 1, 0]]);
-  assert.deepEqual(all.affinities.map(row => [row.name, row.liked.length]), [['Drama', 2]]);
-  assert.deepEqual(all.dropPatterns.map(row => [row.name, row.dropped.length]), [['Comedy', 2]]);
-  assert.deepEqual(all.picks.map(entry => entry.title), ['Pinned show', 'Pinned novel']);
-  assert.deepEqual(analyzeTaste(data, 'manga', pins).low.map(entry => entry.title), ['Dropped manga']);
+  const { media, genres } = analyzeTaste(data, 'all');
+  assert.deepEqual(media.map(({ mean, rated }) => [mean, rated]), [[7.5625, 8], [4.75, 4], [10, 1]]);
+  const drama = genres.find(genre => genre.key === 'drama');
+  assert.equal(drama.score.titles.length, 5);
+  assert.equal(drama.score.otherCount, 6);
+  assert.ok(Math.abs(drama.score.delta + .2) < 1e-10, 'the expected score is weighted by the same media mix');
+  assert.equal(analyzeTaste(data, 'vn').genres[0].score, null);
 });
 
+test('genre drop rates use decided titles and favorites match exact pinned IDs', () => {
+  const data = [
+    ...Array.from({ length: 4 }, (_, i) => tasteEntry(`anilist:${120 + i}`, i ? 7 : 8, ['Mystery'], { status: i < 2 ? 'dropped' : 'completed' })),
+    ...Array.from({ length: 4 }, (_, i) => tasteEntry(`anilist:${124 + i}`, 6, ['Action'])),
+    tasteEntry('anilist:160', 0, ['Mystery'], { status: 'watching' }),
+    tasteEntry('anilist:161', 0, ['Mystery'], { status: 'planned' }),
+  ];
+  const pins = { anime: [{ id: 'anilist:120' }, { id: 'anilist:123' }], vn: [], characters: [] };
+  const mystery = analyzeTaste(data, 'all', pins).genres.find(genre => genre.key === 'mystery');
+  assert.equal(mystery.drop.actual, .5);
+  assert.equal(mystery.drop.baseline, 0);
+  assert.equal(mystery.drop.titles.length, 4);
+  assert.equal(mystery.favorite.actual, .4);
+  assert.equal(mystery.favorite.titles.length, 5);
+});
+
+test('planned picks find meaningful matches, exclude started titles and stay within the media filter', () => {
+  const data = [
+    ...Array.from({ length: 4 }, (_, i) => tasteEntry(`anilist:${200 + i}`, 9, ['Mystery', 'Sci-Fi'], { favorite: i === 0 })),
+    ...Array.from({ length: 4 }, (_, i) => tasteEntry(`anilist:${210 + i}`, 6, ['Action'], { status: i < 2 ? 'dropped' : 'completed' })),
+    tasteEntry('anilist:301', 0, ['Mystery', 'Sci-Fi'], { status: 'planning' }),
+    tasteEntry('anilist:302', 0, ['Action'], { status: 'planned' }),
+    tasteEntry('anilist:303', 0, ['Mystery'], { status: 'planned', watchedEpisodes: 1 }),
+    tasteEntry('anilist:304', 0, ['Mystery'], { status: 'planned', attributes: { status: 'NOT_YET_RELEASED' } }),
+    tasteEntry('manga:330', 0, ['Mystery', 'Sci-Fi'], { status: 'planned' }),
+    tasteEntry('anilist:305', 0, ['Comedy'], { status: 'planned' }),
+    tasteEntry('anilist:306', 0, ['Mystery', 'Sci-Fi', 'Action'], { status: 'planned' }),
+  ];
+  const appearances = { 'anilist:80': ['anilist:305', 'anilist:303'] };
+  const picks = plannedTastePicks(analyzeTaste(data, 'all'), appearances);
+  assert.deepEqual(picks.map(({ entry }) => entry.id), ['anilist:301', 'anilist:306', 'anilist:305']);
+  assert.equal(picks[0].strongest.score.delta, 3);
+  assert.equal(picks[0].favorite.entry.id, 'anilist:200');
+  assert.equal(picks[1].risk.drop.delta, .5);
+  assert.deepEqual(picks[2].characters, ['anilist:80']);
+  assert.deepEqual(plannedTastePicks(analyzeTaste(data, 'manga'), appearances), []);
+});
 test('franchise and timeline layout rules stay independent of catalogue filters', async () => {
   const styles = await readFile(new URL('../styles/shell.css', import.meta.url), 'utf8');
   assert.match(styles, /\.stats-franchise-heading \{ display:grid; grid-template-columns:/);

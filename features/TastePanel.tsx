@@ -1,14 +1,62 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowUpRight, Heart, Sparkles, Star } from 'lucide-react';
-import type { LibraryEntry } from '../services/analytics';
+import { ArrowRight, ArrowUpRight, Bookmark, ChevronRight, Compass, Sparkles } from 'lucide-react';
+import { entryId, type LibraryEntry } from '../services/analytics';
 import { createMediaCache } from '../services/media-cache';
 import { loadCharacterTitleLinks } from '../services/profile-artwork';
-import { showcaseUrl, type ProfileIdentity } from '../services/profile-identity';
-import { analyzeTaste, tasteKeys, tasteScore } from '../services/taste';
+import type { ProfileIdentity } from '../services/profile-identity';
+import { analyzeTaste, plannedTastePicks, tasteMedia, tasteScore, tasteThreshold, type TasteGenre, type TasteMetric } from '../services/taste';
 
 const characterCache = createMediaCache<Record<string, string[]>>({ ttlMs: 15 * 60_000, maxEntries: 20 });
 const emptyCharacters: ProfileIdentity['showcases']['characters'] = [];
-const formatLabels = { all: 'All media', anime: 'Anime', manga: 'Manga', vn: 'Visual novels' };
+const metrics = [
+  { id: 'score', label: 'Scores', cohort: 'rated', heading: 'Average rating' },
+  { id: 'drop', label: 'Drops', cohort: 'finished or dropped', heading: 'Drop rate' },
+  { id: 'favorite', label: 'Favorites', cohort: 'eligible', heading: 'Favorite rate' },
+] as const;
+const formatLabels = Object.fromEntries(tasteMedia.map(({ id, label }) => [id, label]));
+const percent = (value: number) => `${Math.round(value * 100)}%`;
+const metricValue = (value: number, metric: TasteMetric) => metric === 'score' ? value.toFixed(1) : percent(value);
+const storyTypes = [
+  { id: 'score', label: 'Tends to score higher', direction: 1 },
+  { id: 'score', label: 'Tends to score lower', direction: -1 },
+  { id: 'drop', label: 'Dropped more often', direction: 1 },
+  { id: 'favorite', label: 'More often a favorite', direction: 1 },
+] as const;
+
+function difference(value: number, metric: TasteMetric) {
+  const amount = metric === 'score' ? Math.round(Math.abs(value) * 10) / 10 : Math.round(Math.abs(value) * 100);
+  if (!amount) return 'Even';
+  return `${value > 0 ? '+' : '−'}${metric === 'score' ? amount.toFixed(1) : `${amount} pp`}`;
+}
+
+function TasteArt({ entry }: { entry: LibraryEntry }) {
+  const image = entry.imageUrl || entry.attributes?.posterImage?.small;
+  return <span className="stats-taste-art" aria-hidden="true">{image ? <img src={image} alt="" loading="lazy" /> : <Bookmark size={16} />}</span>;
+}
+
+function GenreEvidence({ comparison, metric, onSelect }: {
+  comparison: NonNullable<TasteGenre[TasteMetric]>;
+  metric: TasteMetric;
+  onSelect: (entry: LibraryEntry) => void;
+}) {
+  const [limit, setLimit] = useState(6);
+  const byResult = [...comparison.titles].sort((a, b) => a.result - b.result || String(a.entry.title).localeCompare(String(b.entry.title)));
+  const signed = comparison.delta >= 0 ? byResult.reverse() : byResult;
+  const rows = metric === 'score' && signed.length > 6 ? [...signed.slice(0, 5), signed[signed.length - 1], ...signed.slice(5, -1)] : signed;
+  const nextCount = Math.min(6, rows.length - limit);
+  return <>
+    <div className="stats-taste-evidence">
+      {rows.slice(0, limit).map(({ entry, result }) => (
+        <button type="button" key={entryId(entry)} onClick={() => onSelect(entry)} className="stats-taste-title">
+          <TasteArt entry={entry} />
+          <span>{entry.title}</span>
+          <span>{metric === 'score' ? `${result}/10` : metric === 'drop' ? result ? 'Dropped' : 'Completed' : result ? 'Favorite' : 'In library'} <ArrowUpRight size={13} aria-hidden="true" /></span>
+        </button>
+      ))}
+    </div>
+    {nextCount > 0 && <button type="button" className="stats-taste-more" onClick={() => setLimit(limit + nextCount)}>Show {nextCount} more {nextCount === 1 ? 'title' : 'titles'} <ChevronRight size={15} aria-hidden="true" /></button>}
+  </>;
+}
 
 export function TastePanel({ entries, format, showcases, onFormat, onSelect }: {
   entries: LibraryEntry[];
@@ -20,9 +68,14 @@ export function TastePanel({ entries, format, showcases, onFormat, onSelect }: {
   const model = useMemo(() => analyzeTaste(entries, format, showcases), [entries, format, showcases]);
   const characters = showcases?.characters ?? emptyCharacters;
   const characterKey = characters.map(item => item.id).sort().join('|');
-  const [lookups, setLookups] = useState<{ key: string; matches: Record<string, string[]>; incomplete: boolean } | null>(null);
+  const hasPlans = model.plans.length > 0;
+  const [lookups, setLookups] = useState<{ key: string; matches: Record<string, string[]> } | null>(null);
+  const [metric, setMetric] = useState<TasteMetric>('score');
+  const [choice, setChoice] = useState<string | null>(null);
+  const [genreLimit, setGenreLimit] = useState(8);
+  const [pickLimit, setPickLimit] = useState(3);
   useEffect(() => {
-    if (!characterKey) return;
+    if (!characterKey || !hasPlans) return;
     let active = true;
     const ids = characterKey.split('|');
     const requests = (['anilist', 'vndb'] as const).flatMap(source => {
@@ -32,39 +85,37 @@ export function TastePanel({ entries, format, showcases, onFormat, onSelect }: {
     void Promise.allSettled(requests).then(results => {
       if (!active) return;
       const matches = Object.assign({}, ...results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []));
-      setLookups({ key: characterKey, matches, incomplete: results.some(result => result.status === 'rejected') });
+      setLookups({ key: characterKey, matches });
     });
     return () => { active = false; };
-  }, [characterKey]);
-  const current = lookups?.key === characterKey ? lookups : null;
-  const characterTitleKeys = new Set(Object.values(current?.matches ?? {}).flat());
-  const characterStandouts = model.standouts.filter(entry => tasteKeys(entry).some(key => characterTitleKeys.has(key))).length;
-  const topMediums = model.media.filter(item => item.rated >= 3).sort((a, b) => (b.mean ?? 0) - (a.mean ?? 0));
-  const lead = topMediums.length > 1 && (topMediums[0].mean ?? 0) - (topMediums[1].mean ?? 0) >= .3 ? topMediums[0] : null;
-  const topGenre = model.affinities[0];
-  const genrePanels = [
-    { rows: model.affinities, title: 'Genres in standouts', kind: 'liked', caption: 'Standouts are favorites and titles rated 8 or higher.' },
-    { rows: model.dropPatterns, title: 'Genres in drops', kind: 'dropped', caption: 'Genres appear here after at least two dropped titles.' },
-  ] as const;
-  const scopes = [
-    { label: 'Favorites', description: 'Library favorites and matching profile picks', items: model.picks },
-    { label: 'Rated 8 or higher', description: 'The strongest scores in this selection', items: model.high },
-    { label: 'Rated 5 or lower', description: 'The lowest scores in this selection', items: model.low },
-    { label: 'Dropped', description: 'Titles marked Dropped, with or without a score', items: model.drops },
-  ];
-  const evidence = (items: LibraryEntry[]) => items.slice(0, 6).map(entry => (
-    <button type="button" key={String(entry.id || entry.kitsuId)} onClick={() => onSelect(entry)} className="stats-taste-title">
-      <span>{entry.title}</span><span>{tasteScore(entry) ? `${tasteScore(entry)}/10` : 'Unrated'} <ArrowUpRight size={13} aria-hidden="true" /></span>
-    </button>
-  ));
+  }, [characterKey, hasPlans]);
+
+  const characterMatches = lookups?.key === characterKey ? lookups.matches : undefined;
+  const picks = useMemo(() => plannedTastePicks(model, characterMatches), [model, characterMatches]);
+  const favoriteCharacterNames = new Map(characters.map(character => [character.id, character.title]));
+  const ranked = (kind: TasteMetric) => model.genres.filter(genre => genre[kind])
+    .sort((a, b) => Math.abs(b[kind]?.delta ?? 0) - Math.abs(a[kind]?.delta ?? 0)
+      || (b[kind]?.titles.length ?? 0) - (a[kind]?.titles.length ?? 0) || a.name.localeCompare(b.name));
+  const genres = ranked(metric);
+  const active = genres.find(genre => genre.key === choice) || genres[0];
+  const comparison = active?.[metric];
+  const metricLabel = metrics.find(item => item.id === metric) ?? metrics[0];
+  const insights = storyTypes.flatMap(({ id, label, direction }) => {
+    const genre = ranked(id).find(row => {
+      const result = row[id];
+      return result && result.delta * direction >= tasteThreshold[id] && (id === 'score' || result.total >= 2);
+    });
+    const result = genre?.[id];
+    return genre && result ? [{ id, label, genre, result }] : [];
+  });
+
+  function chooseMetric(next: TasteMetric, genre: string | null = null) {
+    setMetric(next);
+    setChoice(genre);
+    setGenreLimit(Math.max(8, genre ? ranked(next).findIndex(row => row.key === genre) + 1 : 0));
+  }
 
   return <div className="space-y-4 anilog-panel-enter">
-    <section className="stats-panel stats-taste-lead" aria-labelledby="stats-taste-heading">
-      <div className="stats-panel-heading"><h2 id="stats-taste-heading" className="flex items-center gap-2"><Sparkles size={18} aria-hidden="true" /> Taste profile</h2><span>{formatLabels[format]} · {model.rated.length.toLocaleString()} rated</span></div>
-      {topGenre ? <p className="mt-3 text-lg font-semibold text-white"><span className="stats-link">{topGenre.name}</span> appears in {topGenre.liked.length} of {model.standouts.length} standout titles.</p>
-        : <p className="mt-3 text-sm text-gray-300">Repeated genres emerge as more titles are rated or marked as favorites.</p>}
-      <p className="mt-2 text-sm text-gray-300">{model.standouts.length} standout titles · {model.high.length} rated 8+ · {model.low.length} rated 5 or below · {model.drops.length} dropped</p>
-    </section>
     <section className="stats-panel">
       <div className="stats-panel-heading"><h2>Across media</h2><span>Average of saved ratings</span></div>
       <div className="stats-taste-media mt-3" role="group" aria-label="Filter taste by media">
@@ -75,50 +126,74 @@ export function TastePanel({ entries, format, showcases, onFormat, onSelect }: {
           <span className="text-xs text-gray-300">{item.rated} rated · {item.started} started · {item.dropped} dropped</span>
         </button>)}
       </div>
-      {lead && <p className="mt-3 text-sm text-gray-300">{lead.label} has the highest average among media with at least three ratings, at {lead.mean?.toFixed(2)} from {lead.rated} titles.</p>}
     </section>
-    <div className="stats-taste-media !grid-cols-1 md:!grid-cols-2">
-      {genrePanels.map(({ rows, title, kind, caption }) => (
-        <section className="stats-panel" key={title}>
-          <div className="stats-panel-heading"><h2>{title}</h2></div>
-          <p className="mb-3 mt-1 text-xs text-gray-400">{caption}</p>
-          {rows.length ? rows.map(row => (
-            <details key={row.name} className="stats-disclosure mb-2">
-              <summary><span>{row.name}</span><span className="ml-auto text-xs text-gray-400">{row[kind].length} titles</span></summary>
-              <div className="px-3 pb-2">{evidence(row[kind])}</div>
-            </details>
-          )) : <p className="text-sm text-gray-400">No repeated genres in this selection yet.</p>}
-        </section>
-      ))}
-    </div>
-    <section className="stats-panel">
-      <div className="stats-panel-heading"><h2 className="flex items-center gap-2"><Heart size={16} aria-hidden="true" /> Character connections</h2></div>
-      {characters.length ? <>
-        <p className="my-2 text-sm text-gray-300">Favorite characters and their catalogue appearances in this library.</p>
-        {characterStandouts > 0 && <p className="mb-2 text-sm text-gray-200">Favorite characters appear in {characterStandouts} of {model.standouts.length} standout titles in this selection.</p>}
-        {!current && <p className="text-xs text-gray-400" role="status">Looking up appearances…</p>}
-        {current?.incomplete && <p className="text-xs text-gray-400">Some catalogue appearances are unavailable.</p>}
-        <div className="stats-taste-media mt-3">
-          {characters.map(character => {
-            const keys = new Set(current?.matches[character.id]);
-            const linked = model.selected.filter(entry => tasteKeys(entry).some(key => keys.has(key)))
-              .sort((a, b) => tasteScore(b) - tasteScore(a));
-            return <div className="stats-taste-character" key={character.id}>
-              <a href={showcaseUrl(character)} target="_blank" rel="noopener noreferrer" className="stats-taste-character-link"><img src={character.imageUrl} alt="" width="32" height="40" loading="lazy" /><span>{character.title}</span><ArrowUpRight size={13} aria-hidden="true" /></a>
-              {linked.length ? evidence(linked.slice(0, 3)) : current && !current.incomplete && <p className="text-xs text-gray-400">No matches in this selection.</p>}
-            </div>;
+    <section className="stats-panel stats-taste-lead">
+      <div className="stats-panel-heading"><h2 className="flex items-center gap-2"><Sparkles size={17} aria-hidden="true" /> What stands out</h2><span>{formatLabels[format] || 'All media'}</span></div>
+      {insights.length > 0 && <div className="stats-taste-stories">
+        {insights.map(({ id, label, genre, result }) => <button type="button" key={label} className="stats-taste-story" aria-pressed={id === metric && active?.key === genre.key} onClick={() => chooseMetric(id, genre.key)}>
+          <span>{label}</span>
+          <strong>{genre.name}</strong>
+          <span>{id === 'score' ? `${metricValue(result.actual, id)}/10 vs ${metricValue(result.baseline, id)}/10 for other genres`
+            : `${metricValue(result.actual, id)} here vs ${metricValue(result.baseline, id)} elsewhere`}</span>
+          <ArrowRight size={16} aria-hidden="true" />
+        </button>)}
+      </div>}
+      <div className="stats-taste-explorer-heading">
+        <h3>Explore genres</h3>
+        <div className="anilog-segments stats-nav-small" role="group" aria-label="Taste comparisons">
+          {metrics.map(({ id, label }) => <button type="button" key={id} aria-pressed={metric === id} onClick={() => chooseMetric(id)}>{label}</button>)}
+        </div>
+      </div>
+      {active && comparison ? <div className="stats-taste-explorer">
+        <div className="stats-taste-rankings" role="group" aria-label="Select a genre">
+          {genres.slice(0, genreLimit).map(genre => {
+            const result = genre[metric];
+            if (!result) return null;
+            const width = Math.min(50, Math.abs(result.delta) / (metric === 'score' ? 4 : 1) * 100);
+            return <button type="button" key={genre.key} aria-pressed={active.key === genre.key} onClick={() => setChoice(genre.key)} className="stats-taste-genre">
+              <span>{genre.name}</span><span className="stats-taste-delta" data-lower={result.delta < 0}>{difference(result.delta, metric)}</span>
+              <span aria-hidden="true" className="stats-taste-axis"><span style={{ width: `${width}%`, left: `${result.delta >= 0 ? 50 : 50 - width}%` }} /></span>
+            </button>;
           })}
+          {genres.length > genreLimit && <button type="button" className="stats-taste-more" onClick={() => setGenreLimit(genreLimit + 8)}>Show more genres <ChevronRight size={15} aria-hidden="true" /></button>}
         </div>
-      </> : <p className="mt-2 text-sm text-gray-400">Favorite characters from the profile appear here when they’re available.</p>}
-    </section>
-    <section className="stats-panel">
-      <div className="stats-panel-heading mb-3"><h2 className="flex items-center gap-2"><Star size={16} aria-hidden="true" /> Titles behind the profile</h2></div>
-      {scopes.map(scope => <details className="stats-disclosure mb-2" key={scope.label}>
-        <summary>{scope.label}<span className="ml-auto text-xs text-gray-400">{scope.items.length} titles</span></summary>
-        <div className="px-3 pb-2"><p className="mb-1 text-xs text-gray-400">{scope.description}.</p>
-          {scope.items.length ? evidence(scope.items) : <p className="py-2 text-sm text-gray-400">No matching titles.</p>}
+        <div className="stats-taste-detail">
+          <div aria-live="polite">
+            <h4>{active.name}</h4>
+            <dl className="stats-taste-comparison">
+              <div><dt>{metricLabel.heading}{metric === 'score' ? ' (out of 10)' : ''}</dt><dd>{metricValue(comparison.actual, metric)}</dd></div>
+              <div><dt>Outside this genre</dt><dd>{metricValue(comparison.baseline, metric)}</dd></div>
+            </dl>
+            <p>{comparison.titles.length} titles {metricLabel.cohort} here · {comparison.otherCount} title{comparison.otherCount === 1 ? '' : 's'} in the comparison</p>
+          </div>
+          <GenreEvidence key={`${format}:${metric}:${active.key}`} comparison={comparison} metric={metric} onSelect={onSelect} />
         </div>
-      </details>)}
+      </div> : <p className="mt-3 text-sm text-gray-300">A comparison needs four titles in a genre and enough other titles in the same medium. {metric === 'drop' ? 'Only completed and dropped titles count.' : metric === 'favorite' ? 'Started, rated, and favorited titles count.' : 'Only titles with a saved rating count.'}</p>}
+      <details className="stats-disclosure mt-3">
+        <summary>How comparisons work</summary>
+        <p className="px-3 pb-3 text-sm text-gray-300">Each genre is compared with other tagged titles in the same medium. All media weights those comparisons by the number of titles in each medium. Drops count only completed or dropped titles. Favorites use titles you started, rated, or pinned.</p>
+      </details>
     </section>
+    {(hasPlans || picks.length > 0) && <section className="stats-panel">
+      <div className="stats-panel-heading"><h2 className="flex items-center gap-2"><Compass size={18} aria-hidden="true" /> What to start next</h2><span>From the planned list</span></div>
+      {picks.length ? <div className="stats-taste-picks">
+        {picks.slice(0, pickLimit).map(({ entry, medium, strongest, favorite, characters: matches, risk }) => {
+          const names = matches.map(id => favoriteCharacterNames.get(id)).filter(Boolean);
+          return <button className="stats-taste-pick" type="button" onClick={() => onSelect(entry)} key={entryId(entry)}>
+            <TasteArt entry={entry} />
+            <span>
+              <span className="stats-taste-pick-medium">{formatLabels[medium]}</span>
+              <strong>{entry.title}</strong>
+              {strongest && <span>{strongest.name} averages {metricValue(strongest.score.actual, 'score')}/10 here, {strongest.score.delta.toFixed(1)} points above other {formatLabels[medium].toLowerCase()}.</span>}
+              {favorite && <span>Shares {favorite.shared.join(', ')} with <b>{favorite.entry.title}</b>, a favorite.</span>}
+              {names.length > 0 && <span>Features {names.join(', ')} from favorite characters.</span>}
+              {risk && <span>{risk.name} has a higher drop rate · {percent(risk.drop.actual)} vs {percent(risk.drop.baseline)} elsewhere.</span>}
+            </span>
+            <ArrowUpRight size={16} aria-hidden="true" />
+          </button>;
+        })}
+      </div> : <p className="mt-3 text-sm text-gray-300">No strong matches in the planned list for this selection yet.</p>}
+      {picks.length > pickLimit && <button type="button" className="stats-taste-more mt-2" onClick={() => setPickLimit(pickLimit + 3)}>Show more picks <ChevronRight size={15} aria-hidden="true" /></button>}
+    </section>}
   </div>;
 }
