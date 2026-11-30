@@ -263,13 +263,23 @@ function formatFuzzyDate(date: { year?: number; month?: number; day?: number } |
     .join('-');
 }
 
-export async function getAniListUserAnimeList(userName: string) {
-  const data = await queryAniList(`query ($userName: String!) {
-    MediaListCollection(userName: $userName, type: ANIME) {
+export type AniListImportScope = 'anime' | 'manga' | 'both';
+
+const importStatus: Record<string, string> = {
+  CURRENT: 'watching',
+  REPEATING: 'watching',
+  COMPLETED: 'completed',
+  PLANNING: 'planned',
+  PAUSED: 'paused',
+  DROPPED: 'dropped',
+};
+
+export async function getAniListUserLists(userName: string, scope: AniListImportScope) {
+  const types = scope === 'both' ? ['anime', 'manga'] as const : [scope];
+  const selections = types.map(type => `
+    ${type}: MediaListCollection(userName: $userName, type: ${type.toUpperCase()}) {
       user { id name siteUrl }
       lists {
-        name
-        status
         entries {
           status
           score(format: POINT_10_DECIMAL)
@@ -280,13 +290,29 @@ export async function getAniListUserAnimeList(userName: string) {
           updatedAt
           startedAt { year month day }
           completedAt { year month day }
-          media { ${MEDIA_FIELDS} }
+          media {
+            id
+            title { romaji english native }
+            episodes
+            chapters
+            format
+            status
+            genres
+            coverImage { extraLarge large medium }
+          }
         }
       }
     }
-  }`, { userName });
+  `);
+  const data = await queryAniList(`query ($userName: String!) { ${selections.join('\n')} }`, { userName });
+  if (types.some(type => !data[type]?.user)) return { user: undefined, entries: [] };
+  return {
+    user: data[types[0]].user,
+    entries: types.flatMap(type => mapImportCollection(data[type], type)),
+  };
+}
 
-  const collection = data.MediaListCollection;
+function mapImportCollection(collection: any, mediaType: 'anime' | 'manga') {
   const rawEntries = (collection?.lists || []).flatMap((list: any) => list.entries || []);
   // A title may appear in both standard and custom lists. A private copy must
   // exclude that ID entirely, rather than exposing notes from another copy.
@@ -298,38 +324,27 @@ export async function getAniListUserAnimeList(userName: string) {
     seenIds.add(id);
     return true;
   });
-  return {
-    user: collection?.user,
-    entries: entries.map((entry: any) => {
-      const mapped = mapAniListMedia(entry.media);
-      const statusMap: Record<string, string> = {
-        CURRENT: 'watching',
-        REPEATING: 'watching',
-        COMPLETED: 'completed',
-        PLANNING: 'planned',
-        PAUSED: 'paused',
-        DROPPED: 'dropped',
-      };
-      return {
-        kitsuId: mapped.id,
-        title: mapped.attributes.canonicalTitle,
-        imageUrl: mapped.attributes.posterImage.original,
-        totalEpisodes: mapped.attributes.episodeCount || 0,
-        status: statusMap[entry.status] || 'planned',
-        watchedEpisodes: entry.progress || 0,
-        score: entry.score || 0,
-        notes: entry.notes || '',
-        genres: mapped.attributes.genres || [],
-        mediaType: 'anime',
-        showType: mapped.attributes.showType || '',
-        provider: 'anilist',
-        anilistId: entry.media.id,
-        anilistUserName: collection.user.name,
-        repeatCount: entry.repeat || 0,
-        startedAt: formatFuzzyDate(entry.startedAt),
-        completedAt: formatFuzzyDate(entry.completedAt),
-        updatedAt: entry.updatedAt ? entry.updatedAt * 1000 : Date.now(),
-      };
-    }),
-  };
+  return entries.map((entry: any) => {
+    const { id, attributes } = mapAniListMedia({ ...entry.media, type: mediaType.toUpperCase() });
+    return {
+      kitsuId: id,
+      title: attributes.canonicalTitle,
+      imageUrl: attributes.posterImage.original,
+      totalEpisodes: mediaType === 'manga' ? attributes.chapterCount : attributes.episodeCount,
+      status: importStatus[entry.status] || 'planned',
+      watchedEpisodes: entry.progress || 0,
+      score: entry.score || 0,
+      notes: entry.notes || '',
+      genres: attributes.genres,
+      mediaType,
+      showType: attributes.showType,
+      provider: 'anilist',
+      anilistId: entry.media.id,
+      anilistUserName: collection.user.name,
+      repeatCount: entry.repeat || 0,
+      startedAt: formatFuzzyDate(entry.startedAt),
+      completedAt: formatFuzzyDate(entry.completedAt),
+      updatedAt: entry.updatedAt ? entry.updatedAt * 1000 : Date.now(),
+    };
+  });
 }

@@ -74,7 +74,7 @@ import {
   DeciderModal, JournalView, exportUserData,
   fetchMediaDetails, logActivity, normalizeTitle,
 } from "../App";
-import { getAniListAiringSchedule, getAniListDiscovery, getAniListPersonalized, getAniListSeasonal, getAniListUserAnimeList, getPopularAniListTitles, searchAniListTitles } from "../services/anilist";
+import { getAniListAiringSchedule, getAniListDiscovery, getAniListPersonalized, getAniListSeasonal, getAniListUserLists, getPopularAniListTitles, searchAniListTitles, type AniListImportScope } from "../services/anilist";
 import { planImport, importPayload, progressActivityContext, resetBackup } from "../services/tracking";
 import { progressActivityData, saveQuickProgress } from '../services/quick-progress';
 import { MediaFollowing } from './MediaFollowing';
@@ -2184,11 +2184,18 @@ export function StatsPage({ db, userId, username }) {
 
 
 
+const aniListImportOptions = [
+  ['anime', 'Anime only'],
+  ['manga', 'Manga only'],
+  ['both', 'Both'],
+] as const;
+
 function AniListImportPanel({ db, userId, myList, onImported, showToast }) {
   const storageKey = `anilog:anilist-import:${userId}`;
   const [anilistUsername, setAniListUsername] = useState(() => {
     try { return localStorage.getItem(storageKey) || ''; } catch { return ''; }
   });
+  const [scope, setScope] = useState<AniListImportScope>('anime');
   const [preview, setPreview] = useState(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -2200,6 +2207,7 @@ function AniListImportPanel({ db, userId, myList, onImported, showToast }) {
   const importPlan = useMemo(() => planImport(preview?.entries || [], freshList || myList, updateExisting, normalizeTitle), [preview, freshList, myList, updateExisting]);
   const importableEntries = importPlan.filter(item => item.importable).map(item => item.entry);
   const conflictingEntries = importPlan.filter(item => item.reason !== 'Add');
+  const mangaCount = preview?.entries.filter(entry => entry.mediaType === 'manga').length || 0;
 
   const statusCounts = useMemo(() => {
     if (!preview) return {};
@@ -2216,9 +2224,10 @@ function AniListImportPanel({ db, userId, myList, onImported, showToast }) {
     setLoadingPreview(true);
     setError("");
     setPreview(null);
+    setLastImport(null);
     try {
-      const result = await getAniListUserAnimeList(cleanName);
-      if (!result.user) throw new Error("AniList user not found or their anime list is private.");
+      const result = await getAniListUserLists(cleanName, scope);
+      if (!result.user) throw new Error("AniList user not found or the selected lists are private.");
       const current = await getDocsFromServer(collection(db, `artifacts/${appId}/public/data/users/${userId}/animeList`));
       setFreshList(current.docs.map(entry => ({ ...entry.data(), id: entry.id })));
       setPreview(result);
@@ -2244,6 +2253,7 @@ function AniListImportPanel({ db, userId, myList, onImported, showToast }) {
       for (const { entry, importable } of plan) {
         if (!importable) continue;
         const entryRef = doc(db, `artifacts/${appId}/public/data/users/${userId}/animeList`, String(entry.kitsuId));
+        // Imports write directly to the library, without publishing tracking activity.
         const saved = await runTransaction(db, async transaction => {
           const snapshot = await transaction.get(entryRef);
           if (snapshot.exists() && !updateExisting) return null;
@@ -2273,8 +2283,21 @@ function AniListImportPanel({ db, userId, myList, onImported, showToast }) {
       <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <h3>Import from AniList</h3>
-          <p className="mt-2 max-w-xl text-sm leading-relaxed text-gray-400">Review a public AniList anime list before importing. Existing AniLog entries are preserved by default.</p>
+          <p className="mt-2 max-w-xl text-sm leading-relaxed text-gray-400">Review your public AniList lists before importing. Your existing entries are preserved by default, and imports don’t create activity posts.</p>
         </div>
+      </div>
+
+      <div role="group" aria-label="AniList lists to import" className="anilog-segments max-w-full">
+        {aniListImportOptions.map(([value, label]) => (
+          <button key={value} type="button" aria-pressed={scope === value} disabled={loadingPreview || importing} className="disabled:opacity-60"
+            onClick={() => {
+              if (scope === value) return;
+              setScope(value);
+              setPreview(null);
+              setLastImport(null);
+              setError('');
+            }}>{label}</button>
+        ))}
       </div>
 
       <form onSubmit={loadPreview} className="account-form">
@@ -2283,7 +2306,7 @@ function AniListImportPanel({ db, userId, myList, onImported, showToast }) {
           aria-label="AniList username"
           value={anilistUsername}
           disabled={loadingPreview || importing}
-          onChange={event => { setAniListUsername(event.target.value); setPreview(null); setError(''); }}
+          onChange={event => { setAniListUsername(event.target.value); setPreview(null); setLastImport(null); setError(''); }}
           placeholder="AniList username"
           className="anilog-control"
         />
@@ -2292,7 +2315,7 @@ function AniListImportPanel({ db, userId, myList, onImported, showToast }) {
         </button>
       </form>
 
-      {error && <p className="mt-4 rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-300">{error}</p>}
+      {error && <p role="alert" className="mt-4 rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-300">{error}</p>}
       {lastImport && !preview && (
         <div className="mt-4 flex flex-col gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-4 text-sm text-emerald-200 sm:flex-row sm:items-center sm:justify-between">
           <span><strong>{lastImport.imported}</strong> entries imported from {lastImport.username}.</span>
@@ -2304,7 +2327,11 @@ function AniListImportPanel({ db, userId, myList, onImported, showToast }) {
         <div className="mt-6 rounded-2xl border border-white/10 bg-black/30 p-5">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <p className="font-black text-white">{preview.user.name} · {preview.entries.length} anime</p>
+              <p className="font-black text-white">
+                {preview.user.name}
+                {scope !== 'manga' && ` · ${preview.entries.length - mangaCount} anime`}
+                {scope !== 'anime' && ` · ${mangaCount} manga`}
+              </p>
               <div className="mt-2 flex flex-wrap gap-2">
                 {Object.entries(statusCounts).map(([status, count]) => (
                   <span key={status} className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[10px] font-bold uppercase text-gray-300">{status}: {String(count)}</span>
@@ -2314,6 +2341,8 @@ function AniListImportPanel({ db, userId, myList, onImported, showToast }) {
             <a href={preview.user.siteUrl} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-blue-400 hover:text-blue-300">View on AniList ↗</a>
           </div>
 
+          {preview.entries.length === 0 && <p className="mt-4 text-sm text-gray-400">No public entries found in the selected lists.</p>}
+
           <div className="mt-5 flex items-center justify-between gap-4 rounded-xl bg-white/5 p-4">
             <label className="flex cursor-pointer items-center gap-3 text-sm text-gray-300">
               <input type="checkbox" checked={updateExisting} disabled={importing} onChange={event => setUpdateExisting(event.target.checked)} className="h-4 w-4 accent-blue-500" />
@@ -2322,7 +2351,21 @@ function AniListImportPanel({ db, userId, myList, onImported, showToast }) {
             <span className="whitespace-nowrap text-xs text-gray-500">{preview.entries.length - importableEntries.length} skipped</span>
           </div>
 
-          {conflictingEntries.length > 0 && <details className="mt-3 rounded-xl border border-amber-500/15 bg-amber-500/[0.04] p-4"><summary className="cursor-pointer text-xs font-bold text-amber-300">Review {conflictingEntries.length} existing matches or duplicates</summary><div className="mt-3 grid gap-2 sm:grid-cols-2">{conflictingEntries.slice(0, 12).map(({ entry, reason }, index) => <div key={`${entry.kitsuId}-${index}`} className="flex items-center justify-between gap-3 rounded-lg bg-black/20 px-3 py-2"><span className="truncate text-xs text-gray-300">{entry.title}</span><span className="shrink-0 text-[9px] font-black uppercase text-amber-300">{reason}</span></div>)}</div>{conflictingEntries.length > 12 && <p className="mt-2 text-[10px] text-gray-600">And {conflictingEntries.length - 12} more matches.</p>}</details>}
+          {conflictingEntries.length > 0 && <details className="mt-3 rounded-xl border border-amber-500/15 bg-amber-500/[0.04] p-4">
+            <summary className="cursor-pointer text-xs font-bold text-amber-300">Review {conflictingEntries.length} existing matches or duplicates</summary>
+            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+              {conflictingEntries.slice(0, 12).map(({ entry, reason }, index) => (
+                <div key={`${entry.kitsuId}-${index}`} className="flex items-center justify-between gap-3 rounded-lg bg-black/20 px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-xs text-gray-300">{entry.title}</p>
+                    {scope === 'both' && <p className="mt-0.5 text-[10px] capitalize text-gray-400">{entry.mediaType}</p>}
+                  </div>
+                  <span className="shrink-0 text-[9px] font-black uppercase text-amber-300">{reason}</span>
+                </div>
+              ))}
+            </div>
+            {conflictingEntries.length > 12 && <p className="mt-2 text-[10px] text-gray-600">And {conflictingEntries.length - 12} more matches.</p>}
+          </details>}
 
           <button onClick={importList} disabled={importing || importableEntries.length === 0} className="mt-4 w-full rounded-2xl bg-gradient-to-r from-blue-600 to-purple-600 px-6 py-4 text-sm font-black text-white shadow-lg transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50">
             {importing ? "Importing…" : `Import ${importableEntries.length} ${importableEntries.length === 1 ? 'Entry' : 'Entries'}`}

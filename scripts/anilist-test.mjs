@@ -155,16 +155,19 @@ function entry(id, overrides = {}) {
   };
 }
 
-function collection(lists) {
-  return { data: { MediaListCollection: { user: { id: 9, name: 'Viewer' }, lists } } };
+function collection(lists, type = 'anime') {
+  return { data: { [type]: { user: { id: 9, name: 'Viewer' }, lists } } };
 }
 
 test('import deduplicates IDs across standard/custom lists and preserves mapped fields', async t => {
-  mockPayload(t, collection([
+  const fetchMock = mockPayload(t, collection([
     { entries: [entry(1), entry(2, { status: 'COMPLETED' })] },
     { entries: [entry(1), entry(2, { status: 'COMPLETED' })] },
   ]));
-  const result = await api.getAniListUserAnimeList('Viewer');
+  const result = await api.getAniListUserLists('Viewer', 'anime');
+  const request = JSON.parse(fetchMock.mock.calls[0].arguments[1].body);
+  assert.match(request.query, /type: ANIME/);
+  assert.doesNotMatch(request.query, /type: MANGA/);
   assert.equal(result.user.name, 'Viewer');
   assert.deepEqual(result.entries.map(item => item.kitsuId), ['anilist:1', 'anilist:2']);
   const first = result.entries[0];
@@ -183,14 +186,45 @@ test('private imports are excluded even when a public duplicate comes first', as
     { entries: [entry(1, { notes: 'Must not leak' }), entry(2, { private: true, notes: 'Secret' })] },
     { entries: [entry(1, { private: true }), entry(3)] },
   ]));
-  const result = await api.getAniListUserAnimeList('Viewer');
+  const result = await api.getAniListUserLists('Viewer', 'anime');
   assert.deepEqual(result.entries.map(item => item.kitsuId), ['anilist:3']);
   assert.doesNotMatch(JSON.stringify(result), /Must not leak|Secret/);
 });
 
 test('import skips missing media and tolerates empty or missing collections', async t => {
   const fetchMock = mockPayload(t, collection([{ entries: [entry(1, { media: null }), entry(2)] }, {}]));
-  assert.deepEqual((await api.getAniListUserAnimeList('Viewer')).entries.map(item => item.kitsuId), ['anilist:2']);
-  fetchMock.mock.mockImplementation(async () => ({ ok: true, json: async () => ({ data: { MediaListCollection: null } }) }));
-  assert.deepEqual(await api.getAniListUserAnimeList('Viewer'), { user: undefined, entries: [] });
+  assert.deepEqual((await api.getAniListUserLists('Viewer', 'anime')).entries.map(item => item.kitsuId), ['anilist:2']);
+  fetchMock.mock.mockImplementation(async () => ({ ok: true, json: async () => ({ data: { anime: null } }) }));
+  assert.deepEqual(await api.getAniListUserLists('Viewer', 'anime'), { user: undefined, entries: [] });
+});
+
+test('manga-only import keeps chapter progress and leaves ongoing totals open', async t => {
+  const fetchMock = mockPayload(t, collection([{ entries: [
+    entry(30013, { media: { id: 30013, chapters: 1050, status: 'RELEASING', format: 'MANGA' }, progress: 750 }),
+    entry(30011, { media: { id: 30011, chapters: 700, status: 'FINISHED', format: 'MANGA' }, status: 'COMPLETED', progress: 700 }),
+  ] }], 'manga'));
+  const { entries } = await api.getAniListUserLists('Viewer', 'manga');
+  const request = JSON.parse(fetchMock.mock.calls[0].arguments[1].body);
+  assert.match(request.query, /type: MANGA/);
+  assert.doesNotMatch(request.query, /type: ANIME/);
+  assert.deepEqual(entries.map(({ kitsuId, mediaType, status, watchedEpisodes, totalEpisodes }) =>
+    [kitsuId, mediaType, status, watchedEpisodes, totalEpisodes]), [
+    ['manga:30013', 'manga', 'watching', 750, 0],
+    ['manga:30011', 'manga', 'completed', 700, 700],
+  ]);
+});
+
+test('both lists are loaded in one request and an empty list still permits import', async t => {
+  const { data: { anime } } = collection([{ entries: [entry(20)] }]);
+  const { data: { manga } } = collection([{ entries: [entry(30011), entry(30012, { private: true })] }], 'manga');
+  const payload = { data: { anime, manga } };
+  const fetchMock = mockPayload(t, payload);
+  assert.deepEqual((await api.getAniListUserLists('Viewer', 'both')).entries.map(item => item.kitsuId), ['anilist:20', 'manga:30011']);
+  assert.equal(fetchMock.mock.calls.length, 1);
+  const request = JSON.parse(fetchMock.mock.calls[0].arguments[1].body);
+  assert.match(request.query, /anime: MediaListCollection\(userName: \$userName, type: ANIME\)/);
+  assert.match(request.query, /manga: MediaListCollection\(userName: \$userName, type: MANGA\)/);
+  assert.deepEqual(request.variables, { userName: 'Viewer' });
+  manga.lists = [];
+  assert.deepEqual((await api.getAniListUserLists('Viewer', 'both')).entries.map(item => item.kitsuId), ['anilist:20']);
 });

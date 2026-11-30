@@ -230,26 +230,28 @@ test('merging import payload preserves private notes and settings', () => {
   assert.equal(entry.notes, 'public imported note');
 });
 
-test('actual import handler replans from server and skips cross-provider title conflicts', async () => {
+test('actual import handler replans from server and writes anime and manga only to the library', async () => {
   const writes = [];
   let imported;
-  const entries = [{ kitsuId: 'anilist:1', title: 'Same' }, { kitsuId: 'anilist:2', title: 'Exact', notes: 'public', score: 9 }];
+  const manga = { kitsuId: 'manga:3', title: 'Same', mediaType: 'manga', watchedEpisodes: 24 };
+  const entries = [{ kitsuId: 'anilist:1', title: 'Same' }, { kitsuId: 'anilist:2', title: 'Exact', notes: 'public', score: 9 }, manga];
   const existing = { notes: 'private', shareNoteActivity: false, score: 4 };
   const run = handler('AniListImportPanel', 'importList', {
     preview: { entries, user: { name: 'Source' } }, importing: false, importableEntries: entries,
     updateExisting: true, db: {}, userId: 'me', appId: 'app',
     setImporting: quiet, setError: quiet, setFreshList: quiet, setLastImport: quiet, setPreview: quiet, setAniListUsername: quiet,
-    collection: quiet, doc: (_db, _path, id) => ({ id }),
+    collection: quiet, doc: (_db, path, id) => ({ path, id }),
     getDocsFromServer: async () => querySnapshot([['kitsu:1', { title: 'Same' }], ['anilist:2', { title: 'Exact', ...existing }]]),
-    runTransaction: async (_db, callback) => callback({ get: async () => snapshot(existing), set: (ref, payload) => writes.push({ ref, payload }) }),
+    runTransaction: async (_db, callback) => callback({ get: async ref => snapshot(ref.id === 'anilist:2' ? existing : undefined), set: (ref, payload) => writes.push({ ref, payload }) }),
     planImport, normalizeTitle: normalize, importPayload, onImported: result => { imported = result; }, showToast: quiet,
   });
   await run();
-  assert.equal(writes.length, 1);
-  assert.equal(writes[0].ref.id, 'anilist:2');
+  assert.deepEqual(writes.map(({ ref }) => ref.id), ['anilist:2', 'manga:3']);
+  assert.ok(writes.every(({ ref }) => ref.path === 'artifacts/app/public/data/users/me/animeList'));
   assert.equal(writes[0].payload.notes, undefined);
   assert.equal(imported[0].notes, 'private');
   assert.equal(imported[0].shareNoteActivity, false);
+  assert.deepEqual(imported[1], { ...manga, id: 'manga:3' });
 });
 
 test('actual import handler protects an exact ID created after preview when overwrite is off', async () => {
