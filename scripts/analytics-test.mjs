@@ -10,7 +10,7 @@ const source = await readFile(new URL('../services/analytics.ts', import.meta.ur
 const franchiseSource = await readFile(new URL('../services/franchises.ts', import.meta.url), 'utf8');
 const franchiseUrl = `data:text/javascript;base64,${Buffer.from(compile(franchiseSource)).toString('base64')}`;
 const helpers = await import(`data:text/javascript;base64,${Buffer.from(compile(source).replace(/from ['"]\.\/franchises['"]/, `from '${franchiseUrl}'`)).toString('base64')}`);
-const { analyze, timeFor, suggestedGroup, remainingAnime } = helpers;
+const { analyze, timeFor, suggestedGroup, remainingAnime, remainingManga } = helpers;
 const entries = [
   { id: '1', title: 'Story', status: 'completed', totalEpisodes: '12', watchedEpisodes: '99', durationMinutes: 20, score: 8.5, completedAt: '2026-11-01', repeatCount: 2 },
   { id: '2', title: 'Story Season 2', status: 'completed', totalEpisodes: 12, score: 9.4 },
@@ -79,6 +79,32 @@ test('manga context cannot inflate completed anime, episode counts, or anime que
   assert.equal(result.chaptersRead, 700);
   assert.equal(remainingAnime([{ ...manga, status: 'watching' }]).minutes, 0);
 });
+const mangaEntries = [
+  { kitsuId: 'manga:30011', title: 'Naruto', status: 'completed', completedAt: '2026-11-01', watchedEpisodes: 200, totalEpisodes: 700, repeatCount: 3, score: 8.5, genres: ['Action', 'Action'] },
+  { kitsuId: 'manga:30013', title: 'One Piece', status: 'reading', watchedEpisodes: 75, totalEpisodes: 1000, genres: ['Adventure'] },
+  { kitsuId: 'manga:99', title: 'Reading queue', status: 'reading', watchedEpisodes: 35, genres: ['Action', 'Adventure'] },
+  { kitsuId: 'manga:100', title: 'Future title', status: 'planned', totalEpisodes: 12 },
+  { kitsuId: 'manga:101', title: 'Unrecorded progress', status: 'completed', totalEpisodes: 30 },
+];
+test('manga totals use saved chapter progress across rankings and timelines; forecasts use only known lengths', () => {
+  const catalogue = {
+    'anilist:30013': { key: 'anilist:30013', type: 'MANGA', title: 'One Piece', chapterCount: 1000, status: 'RELEASING' },
+    'anilist:99': { key: 'anilist:99', type: 'MANGA', title: 'Reading queue', chapterCount: 85, status: 'FINISHED' },
+  };
+  const result = analyze(mangaEntries, {}, true, { catalogue });
+  assert.equal(result.chaptersRead, 310);
+  assert.equal(result.completedManga, 2);
+  assert.equal(result.groups.find(group => group.name === 'Naruto').chapters, 200);
+  assert.deepEqual(result.genres.Action, { count: 2, mangaTitles: 2, chapters: 235, minutes: 0 });
+  assert.equal(result.years['2026'].chapters, 200);
+  assert.equal(result.rated, 1);
+  assert.equal(result.undatedCompleted, 1);
+  assert.equal(result.missingAnimeTime + result.missingVnTime + result.minutes + result.episodes, 0);
+  assert.equal(result.times['manga:30013'].chapterTotal, 0);
+  assert.equal(result.times['manga:99'].chapterTotal, 85);
+  assert.equal(result.times['manga:99'].sourceUrl, 'https://anilist.co/manga/99');
+  assert.deepEqual(remainingManga([...entries, ...mangaEntries], catalogue), { chapters: 62, unknown: 1 });
+});
 const dashboardSource = await readFile(new URL('../features/Analytics.tsx', import.meta.url), 'utf8');
 const tree = ts.createSourceFile('Analytics.tsx', dashboardSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const declarations = tree.statements.filter(ts.isImportDeclaration).length;
@@ -106,13 +132,32 @@ test('all analytics tabs render real fixture and empty states without invalid nu
   assert.match(render('timeline'), /Completion year/);
   assert.match(render('timeline'), /datetime="2026-11-01"/i);
 });
-test('saved Stats preferences are opt-in and own-account only; reading filters explain the anime forecast', () => {
-  const preferences = { remember: true, format: 'manga', daily: 75, repeats: true };
+test('saved Stats preferences are opt-in and own-account only', () => {
+  const preferences = { remember: true, format: 'manga', daily: 75, dailyChapters: 30, repeats: true };
   const owner = render('lab', null, entries, { preferences });
-  assert.match(owner, /View anime queue/);
+  assert.match(owner, /value="30" selected="">30 chapters per day/);
+  assert.doesNotMatch(owner, /Daily minutes/);
   assert.match(owner, /Rewatches included/);
   const visitor = render('lab', null, entries, { preferences, editableGroups: false });
   assert.match(visitor, /aria-label="Daily minutes"[^>]*value="45"/);
   assert.doesNotMatch(visitor, /Remember my Stats preferences|Rewatches included/);
   assert.doesNotMatch(render('franchises', 'all', entries, { editableGroups: false }), /Edit group for/);
+});
+test('shared Stats dashboard shows manga progress throughout personal and public views', () => {
+  for (const editableGroups of [false, true]) {
+    const options = { editableGroups };
+    const overview = render('overview', 'all', [...entries, ...mangaEntries], options);
+    assert.match(overview, /Completed manga/);
+    assert.match(overview, /Chapters read/);
+    assert.match(overview, /Most chapters by universe/);
+    assert.match(overview, /Genre chart measure/);
+    const manga = render('overview', 'manga', mangaEntries, options);
+    assert.match(manga, /Chapters by genre/);
+    assert.doesNotMatch(manga, /Known time|Completed anime<\/dt>/);
+    const franchises = render('franchises', 'manga', mangaEntries, options);
+    assert.match(franchises, /value="chapters" selected="">Chapters read/);
+    assert.match(franchises, /200 chapters read/);
+    assert.match(render('timeline', 'manga', mangaEntries, options), /<time dateTime="2026-11-01">|200 chapters read/i);
+    assert.match(render('lab', 'manga', mangaEntries, options), /Remaining known manga queue/);
+  }
 });

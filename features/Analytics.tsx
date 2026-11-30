@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { BarChart3, CalendarDays, ChevronDown, ClipboardList, Pencil, RotateCcw, Search, Settings2, Star, Timer, X, Clock3, Layers3, Check, BookOpen, Tv } from 'lucide-react';
-import { analyze, entryId, exactTime, remainingAnime, statusOf, visualNovel, mangaEntry, type LibraryEntry } from '../services/analytics';
+import { analyze, entryId, exactTime, remainingAnime, remainingManga, statusOf, visualNovel, mangaEntry, type LibraryEntry } from '../services/analytics';
 import { useFranchiseCatalogue } from './useFranchiseCatalogue';
 import { RuntimeAudit } from './RuntimeAudit';
 
@@ -10,9 +10,10 @@ const input = 'anilog-control';
 const cover = (entry: LibraryEntry) => entry.imageUrl || entry.attributes?.posterImage?.small;
 const views = [
   ['overview', 'Overview', BarChart3], ['franchises', 'Franchises', Layers3],
-  ['timeline', 'Timeline', CalendarDays], ['lab', 'Time Lab', Timer], ['runtimes', 'Runtimes', ClipboardList],
+  ['timeline', 'Timeline', CalendarDays], ['lab', 'Time Lab', Timer], ['runtimes', 'Audit', ClipboardList],
 ] as const;
 const formats = ['all', 'anime', 'manga', 'vn'];
+const readingPaces = [1, 5, 10, 15, 20, 30, 50, 100];
 const completionDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 const countLabel = (count: number, unit: string) => `${count.toLocaleString()} ${unit}${count === 1 ? '' : 's'}`;
 
@@ -32,9 +33,11 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
   const [repeats, setRepeats] = useState(savedPreferences?.repeats === true);
   const [bucket, setBucket] = useState<number | null>(null);
   const [year, setYear] = useState('all');
-  const [metric, setMetric] = useState('time');
+  const [metric, setMetric] = useState(format === 'manga' ? 'chapters' : 'time');
   const [query, setQuery] = useState('');
   const [daily, setDaily] = useState([15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180].includes(savedPreferences?.daily) ? Number(savedPreferences.daily) : 45);
+  const [dailyChapters, setDailyChapters] = useState(readingPaces.includes(savedPreferences?.dailyChapters) ? Number(savedPreferences.dailyChapters) : 10);
+  const [genreMetric, setGenreMetric] = useState<'time' | 'chapters' | null>(null);
   const [scope, setScope] = useState('active');
   const [editing, setEditing] = useState<LibraryEntry | null>(null);
   const [groupDraft, setGroupDraft] = useState('');
@@ -50,13 +53,13 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
   useEffect(() => {
     if (!editableGroups || !remember) return;
     try {
-      localStorage.setItem(preferencesKey, JSON.stringify({ remember, format, grouping, repeats, daily }));
+      localStorage.setItem(preferencesKey, JSON.stringify({ remember, format, grouping, repeats, daily, dailyChapters }));
     } catch { /* Browser storage can be disabled while the dashboard is open. */ }
-  }, [editableGroups, remember, format, grouping, repeats, daily, preferencesKey]);
+  }, [editableGroups, remember, format, grouping, repeats, daily, dailyChapters, preferencesKey]);
 
   function changeRemember(next: boolean) {
     try {
-      if (next) localStorage.setItem(preferencesKey, JSON.stringify({ remember: next, format, grouping, repeats, daily }));
+      if (next) localStorage.setItem(preferencesKey, JSON.stringify({ remember: next, format, grouping, repeats, daily, dailyChapters }));
       else localStorage.removeItem(preferencesKey);
       setRemember(next);
       setPreferenceError(false);
@@ -66,23 +69,35 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
     setFormat(next);
     setBucket(null);
     setYear('all');
+    setMetric(current => next === 'manga' && current === 'time' ? 'chapters' : next !== 'all' && next !== 'manga' && current === 'chapters' ? 'time' : current);
   }
   const filtered = useMemo(() => entries.filter(e => format === 'all' || (format === 'manga' ? mangaEntry(e) : format === 'vn' ? visualNovel(e) : !visualNovel(e) && !mangaEntry(e))), [entries, format]);
   const stats = useMemo(() => analyze(filtered, overrides, repeats, { catalogue, grouping }), [filtered, overrides, repeats, catalogue, grouping]);
-  const groups = useMemo(() => stats.groups.filter(g => `${g.name} ${g.entries.map(e => e.title).join(' ')}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())).sort((a, b) => metric === 'titles' ? b.entries.length - a.entries.length : metric === 'score' ? average(b.scores) - average(a.scores) : b.minutes - a.minutes), [stats, query, metric]);
-  const backlog = useMemo(() => tab === 'lab' ? remainingAnime(filtered.filter(e => scope === 'all' || ['watching', 'paused'].includes(statusOf(e))), catalogue) : null, [tab, filtered, scope, catalogue]);
+  const groups = useMemo(() => stats.groups.filter(g => `${g.name} ${g.entries.map(e => e.title).join(' ')}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
+    .sort((a, b) => rankValue(b, metric) - rankValue(a, metric) || a.name.localeCompare(b.name)), [stats.groups, query, metric]);
+  const mangaMode = format === 'manga';
+  const hasManga = filtered.some(mangaEntry);
+  const queue = useMemo(() => {
+    if (tab !== 'lab') return null;
+    const eligible = filtered.filter(e => scope === 'all' || ['watching', 'paused'].includes(statusOf(e)));
+    return { anime: remainingAnime(eligible, catalogue), manga: remainingManga(eligible, catalogue) };
+  }, [tab, filtered, scope, catalogue]);
   const timePending = catalogueState.loading && stats.missingAnimeTime > 0;
   const scoreEntries = bucket === null ? [] : stats.buckets[bucket];
   const maxBucket = Math.max(1, ...stats.buckets.map(b => b.length));
-  const genreRows = Object.entries(stats.genres).sort((a, b) => b[1].minutes - a[1].minutes).slice(0, 10);
+  const chapterGenres = mangaMode || (format === 'all' && hasManga && (genreMetric ?? (filtered.every(mangaEntry) ? 'chapters' : 'time')) === 'chapters');
+  const genreValue = (row: typeof stats.genres[string]) => chapterGenres ? row.chapters : row.minutes;
+  const genreRows = Object.entries(stats.genres).filter(([, row]) => !chapterGenres || row.mangaTitles > 0)
+    .sort((a, b) => genreValue(b[1]) - genreValue(a[1]) || (chapterGenres ? b[1].mangaTitles - a[1].mangaTitles : b[1].count - a[1].count)).slice(0, 10);
   const yearRows = Object.entries(stats.years).sort((a, b) => b[0].localeCompare(a[0]));
   const maxYear = Math.max(1, ...yearRows.map(([, row]) => row.entries.length));
-  const timeGroups = [...stats.groups].filter(group => group.minutes > 0).sort((a, b) => b.minutes - a.minutes).slice(0, 4);
+  const rankingMetrics = mangaMode ? ['chapters'] as const : hasManga ? ['minutes', 'chapters'] as const : ['minutes'] as const;
   const summaryMetrics = [
     ...(format === 'all' || format === 'anime' ? [{ label: 'Completed anime', value: stats.completedAnime, Icon: Tv }] : []),
     ...(format === 'all' || format === 'manga' ? [{ label: 'Completed manga', value: stats.completedManga, Icon: BookOpen }] : []),
-    ...(format === 'all' || format === 'vn' ? [{ label: 'Completed novels', value: stats.completedVns, Icon: BookOpen }] : []),
-    { label: 'Known time', value: timePending ? 'Updating…' : hours(stats.minutes), Icon: Clock3 },
+    ...(format === 'all' || format === 'vn' ? [{ label: 'Completed visual novels', value: stats.completedVns, Icon: BookOpen }] : []),
+    ...(format === 'all' || mangaMode ? [{ label: 'Chapters read', value: stats.chaptersRead, Icon: Layers3 }] : []),
+    ...(!mangaMode || stats.minutes ? [{ label: 'Known time', value: timePending ? 'Updating…' : hours(stats.minutes), Icon: Clock3 }] : []),
     { label: 'Mean score', value: stats.rated ? stats.mean.toFixed(2) : '—', Icon: Star },
   ];
   const saveGroup = (reset = false) => {
@@ -101,7 +116,8 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
           <span className="text-xs text-gray-400">
             {visualNovel(entry) ? 'Visual novel' : mangaEntry(entry) ? 'Manga' : 'Anime'} · {showDate
               ? <time dateTime={entry.completedAt}>{completionDate.format(new Date(`${entry.completedAt}T00:00:00Z`))}</time>
-              : statusOf(entry) === 'watching' ? 'In progress' : statusOf(entry)}
+              : statusOf(entry) === 'watching' ? (visualNovel(entry) || mangaEntry(entry) ? 'Reading' : 'Watching') : statusOf(entry)}
+            {mangaEntry(entry) && ` · ${countLabel(stats.times[entryId(entry)].chapters, 'chapter')} read`}
           </span>
         </span>
         <span className="text-sm text-gray-300 shrink-0">{score > 0 && score <= 10 ? `${score.toLocaleString(undefined, { maximumFractionDigits: 2 })}/10` : 'Unrated'}</span>
@@ -135,7 +151,7 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
       </dl>
       {!timePending && (stats.missingAnimeTime > 0 || stats.missingVnTime > 0) && <p className="text-xs text-amber-200"><button className="min-h-8 underline underline-offset-4" onClick={() => { setShowMissingRuntimes(true); setTab('runtimes'); }}>{countLabel(stats.missingAnimeTime + stats.missingVnTime, 'title')} missing time data</button></p>}
     </>}
-    {tab === 'runtimes' && <RuntimeAudit entries={filtered} times={stats.times} onSelect={onSelect} initialFilter={showMissingRuntimes ? 'missing' : 'all'} />}
+    {tab === 'runtimes' && <RuntimeAudit key={format} entries={filtered} times={stats.times} onSelect={onSelect} format={format} initialFilter={showMissingRuntimes && !mangaMode ? 'missing' : 'all'} />}
     {(tab === 'overview' || tab === 'franchises') && <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 items-center">
       <div className="flex flex-wrap items-center gap-2"><span className="text-xs text-gray-400">Group by</span>
         <div className="anilog-segments stats-nav-small" role="group" aria-label="Group franchises by">{(['universe', 'franchise'] as const).map(value => <button key={value} aria-pressed={grouping === value} onClick={() => setGrouping(value)}>{value === 'universe' ? 'Universe' : 'Series'}</button>)}</div>
@@ -162,35 +178,51 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
         <section className="stats-panel">
           <div className="stats-panel-heading">
             <h2>Library mix</h2>
-            <span>{(format === 'all' || format === 'anime') && countLabel(stats.episodes, 'episode')}{format === 'all' && ' · '}{(format === 'all' || format === 'manga') && countLabel(stats.chaptersRead, 'chapter')}</span>
+            {(format === 'all' || format === 'anime') && <span>{countLabel(stats.episodes, 'episode')} watched</span>}
           </div>
           <div className="stats-status-ribbon" aria-hidden="true">{Object.entries(stats.statuses).map(([status, count]) => count > 0 && <span key={status} data-status={status} style={{ flex: count }} />)}</div>
           <dl className="stats-status-grid">{Object.entries(stats.statuses).map(([status, count]) => <div key={status}>
-            <dt><span className="stats-status-dot" data-status={status} />{status === 'watching' ? 'In progress' : status}</dt><dd>{count.toLocaleString()}</dd>
+            <dt><span className="stats-status-dot" data-status={status} />{status === 'watching' ? (format === 'all' ? 'In progress' : format === 'anime' ? 'Watching' : 'Reading') : status}</dt><dd>{count.toLocaleString()}</dd>
           </div>)}</dl>
         </section>
       </div>
-      <section className="stats-panel">
-        <div className="stats-panel-heading mb-3"><h2>Most time by {grouping === 'universe' ? 'universe' : 'series'}</h2><button onClick={() => { setQuery(''); setTab('franchises'); }} className="stats-link min-h-10 text-sm">All franchises</button></div>
-        {timeGroups.length > 0 ? <div className="stats-time-grid">{timeGroups.map(g => <button type="button" key={g.id} onClick={() => { setQuery(g.name); setTab('franchises'); }} className="stats-time-tile" aria-label={`${g.name}, ${hours(g.minutes)}. View franchise`}>
-          {cover(g.entries[0]) && <img src={cover(g.entries[0])} alt="" loading="lazy" decoding="async" />}
-          <span className="stats-time-caption"><strong>{hours(g.minutes)}</strong><span>{g.name}</span></span>
-        </button>)}</div> : <p className="text-sm text-gray-400">No known time for this selection.</p>}
-      </section>
+      {rankingMetrics.map(measure => {
+        const chapters = measure === 'chapters';
+        const leaders = stats.groups.filter(group => group[measure] > 0).sort((a, b) => b[measure] - a[measure]).slice(0, 4);
+        const openRanking = (name = '') => { setQuery(name); setMetric(chapters ? 'chapters' : 'time'); setTab('franchises'); };
+        return <section key={measure} className="stats-panel">
+          <div className="stats-panel-heading mb-3"><h2>Most {chapters ? 'chapters' : 'time'} by {grouping === 'universe' ? 'universe' : 'series'}</h2><button onClick={() => openRanking()} className="stats-link min-h-10 text-sm">All franchises</button></div>
+          {leaders.length ? <div className="stats-time-grid">{leaders.map(group => {
+            const poster = cover((chapters ? group.entries.find(mangaEntry) : group.entries[0]) ?? group.entries[0]);
+            const value = chapters ? countLabel(group.chapters, 'chapter') : hours(group.minutes);
+            return <button type="button" key={group.id} onClick={() => openRanking(group.name)} className="stats-time-tile" aria-label={`${group.name}, ${value}. View franchise`}>
+              {poster && <img src={poster} alt="" loading="lazy" decoding="async" />}
+              <span className="stats-time-caption"><strong>{value}</strong><span>{group.name}</span></span>
+            </button>;
+          })}</div> : <p className="text-sm text-gray-400">{chapters ? 'No chapters logged for this selection.' : 'No known time for this selection.'}</p>}
+        </section>;
+      })}
       {genreRows.length > 0 && <section className="stats-panel">
-        <div className="stats-panel-heading mb-4"><h2>Time by genre</h2></div>
+        <div className="stats-panel-heading mb-4"><h2>{chapterGenres ? 'Chapters' : 'Time'} by genre</h2>
+          {format === 'all' && hasManga && <div className="anilog-segments" role="group" aria-label="Genre chart measure">
+            <button type="button" aria-pressed={!chapterGenres} onClick={() => setGenreMetric('time')}>Time</button>
+            <button type="button" aria-pressed={chapterGenres} onClick={() => setGenreMetric('chapters')}>Chapters</button>
+          </div>}
+        </div>
         <div className="grid gap-x-8 gap-y-4 sm:grid-cols-2">{genreRows.map(([name, row]) => <div key={name} className="space-y-1.5">
-          <div className="flex justify-between gap-3 text-sm"><span>{name} <span className="text-xs text-gray-400">{countLabel(row.count, 'title')}</span></span><strong className="tabular-nums text-gray-200">{hours(row.minutes)}</strong></div>
-          <div className="stats-progress" aria-hidden="true"><span style={{ width: `${row.minutes / Math.max(1, genreRows[0][1].minutes) * 100}%` }} /></div>
+          <div className="flex justify-between gap-3 text-sm"><span>{name} <span className="text-xs text-gray-400">{countLabel(chapterGenres ? row.mangaTitles : row.count, 'title')}</span></span><strong className="text-right tabular-nums text-gray-200">{chapterGenres ? countLabel(row.chapters, 'chapter') : hours(row.minutes)}</strong></div>
+          <div className="stats-progress" aria-hidden="true"><span style={{ width: `${genreValue(row) / Math.max(1, genreValue(genreRows[0][1])) * 100}%` }} /></div>
         </div>)}</div>
-        <details className="stats-disclosure mt-4"><summary>How genre time is counted</summary><p className="px-4 pb-3 text-xs text-gray-300">A title can have several genres, so these totals overlap. {countLabel(filtered.filter(e => !e.genres?.length).length, 'listing')} without saved genre metadata.</p></details>
+        <details className="stats-disclosure mt-4"><summary>How genres are counted</summary><p className="px-4 pb-3 text-xs text-gray-300">A title can have several genres, so these totals overlap. {countLabel(filtered.filter(e => (!chapterGenres || mangaEntry(e)) && !e.genres?.length).length, 'listing')} without saved genre metadata.</p></details>
       </section>}
     </div>}
     {tab === 'franchises' && <section className="stats-panel space-y-3">
       <div className="stats-panel-heading"><h2>Franchise rankings</h2><span>{grouping === 'universe' ? countLabel(groups.length, 'universe') : `${groups.length.toLocaleString()} series`}</span></div>
-      <div className="stats-controls"><label className="anilog-search-field"><Search size={16} aria-hidden="true" /><input aria-label="Search franchises" placeholder="Search franchises or titles" className={input} value={query} onChange={e => setQuery(e.target.value)} /></label><select aria-label="Rank franchises by" value={metric} onChange={e => setMetric(e.target.value)} className={input}><option value="time">Time invested</option><option value="titles">Title count</option><option value="score">Mean score</option></select></div>
+      <div className="stats-controls"><label className="anilog-search-field"><Search size={16} aria-hidden="true" /><input aria-label="Search franchises" placeholder="Search franchises or titles" className={input} value={query} onChange={e => setQuery(e.target.value)} /></label><select aria-label="Rank franchises by" value={metric} onChange={e => setMetric(e.target.value)} className={input}><option value="time">Time invested</option>{(format === 'all' || mangaMode) && <option value="chapters">Chapters read</option>}<option value="titles">Title count</option><option value="score">Mean score</option></select></div>
       {storageError && <p role="alert" className="text-amber-300 text-sm">{storageError}</p>}
-      {groups.map(g => <details key={g.id} className="stats-franchise">
+      {groups.map(g => {
+        const onlyManga = g.entries.every(mangaEntry);
+        return <details key={g.id} className="stats-franchise">
         <summary className="stats-franchise-heading">
           <ChevronDown size={15} className="stats-franchise-chevron shrink-0" aria-hidden="true" />
           {cover(g.entries[0]) && <img src={cover(g.entries[0])} alt="" loading="lazy" decoding="async" className="w-9 h-12 rounded object-cover shrink-0" />}
@@ -198,18 +230,24 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
             <p className="text-xs text-gray-300 mt-1">{countLabel(g.entries.length, 'listing')} · {g.completed.toLocaleString()} completed · {g.scores.length ? `${average(g.scores).toFixed(2)} mean` : 'Unrated'}</p>
             {g.franchises.length > 1 && <p className="text-xs stats-link mt-1">{g.franchises.length} connected series</p>}
           </div>
-          <span className="text-sm font-semibold shrink-0 text-right tabular-nums">{g.minutes || !g.unknownTimeCount ? hours(g.minutes) : 'Unlogged'}{g.unknownTimeCount > 0 && <span className="block text-[11px] font-normal text-amber-200 mt-1">{g.unknownTimeCount} missing time</span>}</span>
+          <span className="text-sm font-semibold shrink-0 text-right tabular-nums">
+            {(metric === 'chapters' || onlyManga) ? countLabel(g.chapters, 'chapter') : (g.minutes || !g.unknownTimeCount ? hours(g.minutes) : 'Unlogged')}
+            {metric !== 'chapters' && g.chapters > 0 && !onlyManga && <span className="block text-xs font-normal text-gray-300">{countLabel(g.chapters, 'chapter')}</span>}
+            {metric === 'time' && onlyManga && g.minutes > 0 && <span className="block text-xs font-normal text-gray-300">{hours(g.minutes)}</span>}
+            {g.unknownTimeCount > 0 && <span className="block text-[11px] font-normal text-amber-200 mt-1">{g.unknownTimeCount} missing time</span>}
+          </span>
         </summary>
         <div className="px-2 sm:px-4 pb-3">
           {g.franchises.length > 1 && <p className="text-xs text-gray-400 mb-3">{g.franchises.join(' · ')}</p>}
           {g.entries.map(e => { const time = stats.times[entryId(e)]; return <div key={entryId(e)} className="flex gap-1 sm:gap-2 items-center border-t border-white/10">
             <div className="flex-1 min-w-0">{titleList([e])}</div>
-            <span title={time.basis} className={`text-xs whitespace-nowrap tabular-nums ${time.unknown ? 'text-amber-200/80' : 'text-gray-300'}`}>{time.unknown ? visualNovel(e) || mangaEntry(e) ? 'Not logged' : 'Unknown' : exactTime(time.minutes)}</span>
+            {(!mangaEntry(e) || time.minutes > 0) && <span title={time.basis} className={`text-xs whitespace-nowrap tabular-nums ${time.unknown ? 'text-amber-200/80' : 'text-gray-300'}`}>{time.unknown ? visualNovel(e) ? 'Not logged' : 'Unknown' : exactTime(time.minutes)}</span>}
             {editableGroups && <button className="grid size-10 place-items-center rounded-lg text-gray-300 hover:bg-white/5 hover:text-white shrink-0" title="Edit franchise group" aria-label={`Edit group for ${e.title}`} onClick={event => { setEditorTrigger(event.currentTarget); setEditing(e); setGroupDraft(overrides[entryId(e)] || g.name); }}><Pencil size={15} /></button>}
           </div>; })}
           <details className="mt-3 text-xs text-gray-400"><summary className="cursor-pointer py-2">Grouping evidence</summary><div className="divide-y divide-white/5">{g.entries.map(e => { const membership = stats.memberships[entryId(e)]; return <div key={entryId(e)} className="py-3 space-y-1"><p className="text-gray-200">{e.title}</p><p>{membership.basis}{membership.creators.length ? ` · ${membership.creators.join(', ')}` : ''}</p>{membership.source && <a href={membership.source} target="_blank" rel="noreferrer" className="text-cyan-300 underline">Source</a>}</div>; })}</div></details>
         </div>
-      </details>)}{!groups.length && <p className="text-gray-400 py-4">No matching franchises.</p>}
+        </details>;
+      })}{!groups.length && <p className="text-gray-400 py-4">No matching franchises.</p>}
       <details className="stats-disclosure text-xs"><summary>How rankings work</summary><p className="px-4 pb-3 text-gray-300">Only saved library entries contribute to totals.{editableGroups ? ' Custom group edits stay in this browser.' : ''}</p></details>
     </section>}
     {tab === 'timeline' && <section className="stats-panel space-y-4">
@@ -222,7 +260,8 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
       {yearRows.length > 0 && <div className="stats-year-grid">
         {yearRows.map(([value, row]) => <button key={value} onClick={() => setYear(year === value ? 'all' : value)} aria-pressed={year === value} className="stats-year">
           <span className="text-sm font-semibold">{value}</span>
-          <span className="text-sm text-gray-300">{countLabel(row.entries.length, 'title')} · {hours(row.minutes)}</span>
+          <span className="text-sm text-gray-300">{countLabel(row.entries.length, 'title')}{(row.minutes > 0 || (!mangaMode && !row.chapters)) && ` · ${hours(row.minutes)}`}</span>
+          {(mangaMode || row.chapters > 0) && <span className="text-xs text-emerald-200">{countLabel(row.chapters, 'chapter')} read</span>}
           <span className="stats-progress" aria-hidden="true"><span style={{ width: `${row.entries.length / maxYear * 100}%` }} /></span>
         </button>)}
       </div>}
@@ -231,33 +270,58 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
         : <p className="text-sm text-gray-400 py-4">No completion dates recorded yet.</p>}
       <details className="stats-disclosure text-xs">
         <summary>Timeline coverage · {stats.undatedCompleted} undated</summary>
-        <p className="px-4 pb-3 text-gray-300">{countLabel(stats.undatedCompleted, 'completed listing')} without a valid finish date. Each year groups titles by their saved completion date and shows the total time invested in those titles.</p>
+        <p className="px-4 pb-3 text-gray-300">{countLabel(stats.undatedCompleted, 'completed listing')} without a valid finish date. Years are based on saved completion dates. Time and chapters reflect the full recorded progress on those titles.</p>
       </details>
     </section>}
-    {tab === 'lab' && <section className="stats-panel space-y-5">
-      <div className="stats-panel-heading"><h2>Time Lab</h2><span>Anime queue estimate</span></div>
-      {format === 'vn' || format === 'manga' ? <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-white/10 px-4 py-3">
+    {tab === 'lab' && queue && <section className="stats-panel space-y-5">
+      <div className="stats-panel-heading">
+        <h2>Time Lab</h2>
+        {format !== 'vn' && <select aria-label="Time Lab queue" className={input} value={scope} onChange={e => setScope(e.target.value)}><option value="active">In progress + paused</option><option value="all">Include planned titles</option></select>}
+      </div>
+      {format === 'vn' && <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-white/10 px-4 py-3">
         <p role="status" className="flex-1 text-sm text-gray-300">Queue estimates use anime episode runtimes and progress.</p>
         <button type="button" onClick={() => changeFormat('anime')} className="stats-link min-h-10 text-sm">View anime queue</button>
-      </div> : backlog && <>
+      </div>}
+      {(format === 'all' || format === 'anime') && <>
         <div className="grid gap-4 md:grid-cols-2">
-          <div className="stats-metric space-y-4">
-            <label className="block text-sm">Queue<select aria-label="Time Lab queue" className={`${input} block w-full mt-2`} value={scope} onChange={e => setScope(e.target.value)}><option value="active">Watching + paused anime</option><option value="all">Watching + paused + planned anime</option></select></label>
+          <div className="stats-metric space-y-3">
+            <h3 className="text-sm font-semibold">Anime watch pace</h3>
             <label className="block text-sm">Daily budget <strong className="stats-link float-right tabular-nums">{daily} min</strong>
               <input aria-label="Daily minutes" type="range" min="15" max="180" step="15" value={daily} onChange={e => setDaily(Number(e.target.value))} className="block h-9 w-full" />
             </label>
           </div>
           <div className="stats-metric">
             <p className="text-sm text-gray-300">Remaining known anime queue</p>
-            {backlog.minutes > 0 ? <dl className="mt-3 grid grid-cols-2 gap-3">
-              <div><dt>Remaining time</dt><dd>{hours(backlog.minutes)}</dd></div>
-              <div><dt>Days at this pace</dt><dd>{Math.ceil(backlog.minutes / daily).toLocaleString()}</dd></div>
-            </dl> : <p role="status" className="mt-3 text-sm text-gray-300">{backlog.unknown ? 'Remaining time is unavailable for this queue.' : 'No known episodes remaining in this queue.'}</p>}
-            {backlog.unknown > 0 && <p className="text-xs text-amber-200 mt-3">{countLabel(backlog.unknown, 'title')} missing runtime or episode totals</p>}
+            {queue.anime.minutes > 0 ? <dl className="mt-3 grid grid-cols-2 gap-3">
+              <div><dt>Remaining time</dt><dd>{hours(queue.anime.minutes)}</dd></div>
+              <div><dt>Days at this pace</dt><dd>{Math.ceil(queue.anime.minutes / daily).toLocaleString()}</dd></div>
+            </dl> : <p role="status" className="mt-3 text-sm text-gray-300">{queue.anime.unknown ? 'Remaining time is unavailable for this queue.' : 'No known episodes remaining in this queue.'}</p>}
+            {queue.anime.unknown > 0 && <p className="text-xs text-amber-200 mt-3">{countLabel(queue.anime.unknown, 'title')} missing runtime or episode totals</p>}
           </div>
         </div>
-        <details className="stats-disclosure text-xs"><summary>What the queue estimate includes</summary><p className="px-4 pb-3 text-gray-300">Estimates use known catalogue runtimes, with saved duration as a fallback. Titles with unknown runtimes or episode totals, future unaired episodes, and any future additions are excluded. Visual novel playtime and manga chapters are tracked separately from this forecast.</p></details>
       </>}
+      {(mangaMode || (format === 'all' && hasManga)) && <div className="grid gap-4 md:grid-cols-2">
+        <div className="stats-metric space-y-3">
+          <h3 className="text-sm font-semibold">Manga reading pace</h3>
+          <label className="block text-sm">Daily chapters
+            <select aria-label="Daily chapters" value={dailyChapters} onChange={event => setDailyChapters(Number(event.target.value))} className={`${input} mt-2 block w-full`}>
+              {readingPaces.map(pace => <option key={pace} value={pace}>{countLabel(pace, 'chapter')} per day</option>)}
+            </select>
+          </label>
+        </div>
+        <div className="stats-metric">
+          <p className="text-sm text-gray-300">Remaining known manga queue</p>
+          {queue.manga.chapters > 0 ? <dl className="mt-3 grid grid-cols-2 gap-3">
+            <div><dt>Chapters remaining</dt><dd>{queue.manga.chapters.toLocaleString()}</dd></div>
+            <div><dt>Days at this pace</dt><dd>{Math.ceil(queue.manga.chapters / dailyChapters).toLocaleString()}</dd></div>
+          </dl> : <p role="status" className="mt-3 text-sm text-gray-300">No known chapters remaining in this queue.</p>}
+          {queue.manga.unknown > 0 && <p className="mt-3 text-xs text-amber-200">{countLabel(queue.manga.unknown, 'title')} with open or unknown chapter totals</p>}
+        </div>
+      </div>}
+      {format !== 'vn' && <details className="stats-disclosure text-xs"><summary>What the queue estimates include</summary><div className="space-y-2 px-4 pb-3 text-gray-300">
+        {format !== 'manga' && <p>Anime estimates use catalogue runtimes with saved duration as a fallback. Titles with unknown runtimes or totals and future unaired episodes are excluded.</p>}
+        {(mangaMode || hasManga) && <p>The manga forecast subtracts recorded chapters from known totals and divides the result by your daily chapter goal. Ongoing titles with open totals are listed separately.</p>}
+      </div></details>}
       {stats.minutes > 0 && <div>
         <h3 className="font-medium text-sm mb-3">Time invested</h3>
         <dl className="stats-metrics">
@@ -271,11 +335,12 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
     <details className="stats-disclosure text-xs text-gray-300"><summary>Counting & estimates</summary><div className="space-y-3 px-4 pb-4 leading-relaxed max-w-3xl">
       <p>Completed anime counts each distinct anime marked Completed. Verified AniList and Kitsu records for the same release count once. Separately catalogued seasons, films, and specials each count as a title. Manga and visual novels have their own counters. Library mix and Timeline show saved entries.</p>
       {stats.completedAnimeListings !== stats.completedAnime && <p>{stats.completedAnimeListings.toLocaleString()} completed anime entries correspond to {countLabel(stats.completedAnime, 'distinct anime title')} after matching catalogue IDs.</p>}
-      <p>Grouping uses AniList source, adaptation, sequel and spin-off relationships, official VNDB relations, exact provider mappings, and reviewed franchise aliases. Universe view includes larger umbrellas such as TYPE-MOON; Series view separates Fate, Tsukihime and its other branches. Anime and visual novels can belong to the same group. External catalogue entries are relationship context only and never add untracked titles or time.</p>
+      <p>Grouping uses AniList source, adaptation, sequel and spin-off relationships, official VNDB relations, exact provider mappings, and reviewed franchise aliases. Universe view includes larger umbrellas such as TYPE-MOON. Series view separates Fate, Tsukihime and its other branches. Anime, manga and visual novels can share a group. The charts count time and chapters from saved library entries.</p>
       <p>Original creators and VN developers provide supporting evidence. A shared director, animation studio, composer, character cameo or generic OTHER relationship never automatically merges franchises. Unconfirmed title fallbacks remain explicitly identified under Grouping evidence; catalogue coverage is not a guarantee of perfect taxonomy. {editableGroups ? 'Custom grouping overrides stay in this browser and do not alter the saved library.' : 'This public view does not apply a visitor’s personal grouping overrides.'}</p>
       <p>The old title-based counter would group your completed anime into {stats.legacyCompletedGroups} series. This figure is shown for comparison.</p>
       <p>Anime time uses each listing’s catalogue runtime and episode count, with saved duration metadata only when the catalogue is missing a runtime. Completed finished listings count their full episode total; in-progress listings count recorded episodes only. Airing shows never add future unaired episodes. Series use the catalogue’s general per-episode duration, so unusual-length episodes, skipped credits, and unlogged rewatches can differ from actual viewing time. There is no universal 24-minute assumption. {repeats ? 'Logged repeat counts add full known finished anime episode totals.' : 'Rewatches are excluded unless enabled above.'} The Runtime audit shows the calculation and source for each listing.</p>
-      <p>Visual-novel time uses logged playtime only, never reading percentage or guessed length. {stats.missingVnTime} non-planned novels have no logged hours. Ratings exclude zero, invalid and out-of-range values; decimal scores stay exact. Histogram bins are (0,1], (1,2], and so on.</p>
+      <p>Manga chapters come from the progress saved on each library entry, including imported progress. Marking a title complete doesn’t fill in unread chapters, and reread counts don’t multiply chapters. Chapter progress stays separate from measured or estimated hours.</p>
+      <p>Visual-novel time uses logged playtime only, never reading percentage or guessed length. {stats.missingVnTime} non-planned novels have no logged hours. Ratings exclude zero, invalid and out-of-range values. Decimal scores stay exact. Histogram bins are (0,1], (1,2], and so on.</p>
     </div></details>
     {editing && <FranchiseEditor returnFocus={editorTrigger} onDismiss={() => setEditing(null)}>
       <form onSubmit={e => { e.preventDefault(); saveGroup(); }} className="p-5 space-y-4">
@@ -308,5 +373,11 @@ function FranchiseEditor({ children, returnFocus, onDismiss }: { children: React
     const bounds = event.currentTarget.getBoundingClientRect();
     if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) onDismiss();
   }}>{children}</dialog>;
+}
+function rankValue(group: ReturnType<typeof analyze>['groups'][number], metric: string) {
+  if (metric === 'titles') return group.entries.length;
+  if (metric === 'score') return average(group.scores);
+  if (metric === 'chapters') return group.chapters;
+  return group.minutes;
 }
 function average(values: number[]) { return values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0; }

@@ -58,11 +58,11 @@ test('backlog, profile analytics and source links use the same runtime metadata'
 const audit = await readFile(new URL('../features/RuntimeAudit.tsx', import.meta.url), 'utf8');
 const ast = ts.createSourceFile('RuntimeAudit.tsx', audit, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const body = ast.statements.filter(n => !ts.isImportDeclaration(n)).map(n => n.getText(ast).replace(/^export /, '')).join('\n');
-function renderAudit({ search = '', filter = 'all', page = 0 } = {}) {
+function renderAudit({ search = '', filter = 'all', page = 0, format = 'all', library = entries } = {}) {
   let index = 0; const states = [search, filter, page];
   const bindings = { React, ...helpers, useState: () => [states[index++], () => {}], useMemo: callback => callback(), Search: icons.Search, ChevronLeft: icons.ChevronLeft, ChevronRight: icons.ChevronRight, ExternalLink: icons.ExternalLink };
   const Component = new Function(...Object.keys(bindings), `${compile(body)};return RuntimeAudit;`)(...Object.values(bindings));
-  return renderToStaticMarkup(React.createElement(Component, { entries, times: analyze(entries, {}, false, { catalogue }).times, onSelect() {} }));
+  return renderToStaticMarkup(React.createElement(Component, { entries: library, format, times: analyze(library, {}, false, { catalogue }).times, onSelect() {} }));
 }
 test('audit exposes exact minutes, per-title calculations, sources and missing-data filters', () => {
   const html = renderAudit();
@@ -70,6 +70,20 @@ test('audit exposes exact minutes, per-title calculations, sources and missing-d
   assert.match(renderAudit({ filter: 'missing' }), /No matching listings/);
   assert.match(renderAudit({ search: 'Garden listing 7' }), /2h 1m/);
   assert.doesNotMatch(html, /0\.4h/);
+});
+test('manga audit shows chapter totals and keeps open series separate from missing runtime', () => {
+  const manga = [
+    { kitsuId: 'manga:30013', title: 'Ongoing manga', status: 'watching', watchedEpisodes: 25 },
+    { kitsuId: 'manga:30011', title: 'Known manga', status: 'completed', watchedEpisodes: 70, totalEpisodes: 70 },
+  ];
+  const html = renderAudit({ format: 'manga', library: manga });
+  assert.match(html, /Chapter audit/);
+  assert.match(html, /Chapters read<\/dt><dd>25/);
+  assert.match(html, /Total chapters<\/dt><dd>70/);
+  assert.match(html, /Open \/ unknown/);
+  assert.doesNotMatch(html, /Full runtime|Missing time data/);
+  assert.doesNotMatch(renderAudit({ filter: 'open', library: [...manga, ...entries] }), /Known manga|Garden listing/);
+  assert.doesNotMatch(renderAudit({ filter: 'missing', library: manga }), /Ongoing manga|Known manga/);
 });
 
 const pagesSource = await readFile(new URL('../features/Pages.tsx', import.meta.url), 'utf8');

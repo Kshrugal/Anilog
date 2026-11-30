@@ -2577,6 +2577,7 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
       return { 
           total: myList.length,
           daysWatched: (summary.minutes / 1440).toFixed(1),
+          chapters: summary.chaptersRead,
           timePending: runtimeState.loading && summary.missingAnimeTime > 0,
           meanScore: summary.mean.toFixed(1),
           completed,
@@ -2625,6 +2626,7 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
                 <dl className="stats-metrics">
                     <div className="stats-metric"><dt>Total titles</dt><dd>{stats.total.toLocaleString()}</dd></div>
                     <div className="stats-metric"><dt>Days of known time</dt><dd>{stats.timePending ? '…' : stats.daysWatched}</dd></div>
+                    {stats.chapters > 0 && <div className="stats-metric"><dt>Chapters read</dt><dd>{stats.chapters.toLocaleString()}</dd></div>}
                     <div className="stats-metric"><dt>Mean score</dt><dd>{stats.meanScore}</dd></div>
                 </dl>
                 <div className="space-y-1.5">
@@ -2890,6 +2892,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
             timePending: runtimeState.loading && summary.missingAnimeTime > 0,
             daysConsumed: (summary.minutes / 1440).toFixed(1),
             eps: summary.episodes,
+            chapters: summary.chaptersRead,
             completed,
             completionRate: list.length ? Math.round((completed / list.length) * 100) : 0,
             meanScore: summary.mean.toFixed(1)

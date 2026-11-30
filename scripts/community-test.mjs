@@ -6,7 +6,7 @@ import ts from 'typescript';
 const source = await readFile(new URL('../services/community-activity.ts', import.meta.url), 'utf8');
 const code = ts.transpile(source.replace(/^import .*\n/m, '').replace(/^export /gm, ''), { target: ts.ScriptTarget.ES2022 });
 const listeners = [];
-const service = runInNewContext(code + '\n({ followedIds, followingPeople, groupProgressActivity, subscribeCommunityActivity });', {
+const service = runInNewContext(code + '\n({ chapterProgress, followedIds, followingPeople, groupProgressActivity, subscribeCommunityActivity });', {
   collection: (_db, path) => path, doc: (_db, path) => path, limit: count => ({ count }), orderBy: (...order) => ({ order }),
   where: (...filter) => ({ filter }), query: (...args) => args,
   onSnapshot: (request, ...args) => {
@@ -153,6 +153,7 @@ const pathValue = path => {
 };
 const detail = runInNewContext(await tsSource('profile') + await tsSource('media-following') + '\n({ loadMediaFollowing, followingRow, mediaFollowingId, activityTitle });', {
   followedIds: service.followedIds,
+  chapterProgress: service.chapterProgress,
   doc: (_db, path) => path, collection: (_db, path) => path, query: (...args) => args, where: (...args) => args, limit: count => count,
   getDocFromServer: async path => ({ data: () => pathValue(path) }),
   getDocsFromServer: async ([, ...constraints]) => {
@@ -170,6 +171,10 @@ assert.equal(detail.activityTitle({ animeKitsuId: 'anilist:20', animeTitle: 'Ani
 assert.equal(detail.activityTitle({ animeKitsuId: 'v20', animeTitle: 'Visual novel' }).kitsuId, 'v20');
 assert.equal(detail.activityTitle({ animeKitsuId: 20, mediaType: 'vn' }).kitsuId, 'v20');
 assert.equal(detail.activityTitle({ animeKitsuId: '20' }).kitsuId, '20');
+assert.equal(detail.activityTitle({ animeKitsuId: 'manga:30011', type: 'add' }).kitsuId, 'manga:30011');
+assert.equal(detail.activityTitle({ animeKitsuId: 'anilist:30011', type: 'micro_review', mediaType: 'manga' }).kitsuId, 'manga:30011');
+assert.equal(detail.activityTitle({ animeKitsuId: 30011, type: 'progress', context: 'read chapters 12–16 of' }).kitsuId, 'manga:30011');
+assert.equal(detail.activityTitle({ animeKitsuId: 20, type: 'text_post', context: 'read chapter 2 of' }).kitsuId, '20');
 assert.equal(detail.activityTitle({ animeKitsuId: 'invalid/path', animeTitle: 'Invalid link' }), null);
 assert.equal(detail.activityTitle({ animeTitle: 'Text only' }), null);
 const controller = new AbortController();
