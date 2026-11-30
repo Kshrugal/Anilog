@@ -83,7 +83,7 @@ import { activityTitle, mediaFollowingId } from '../services/media-following';
 import { saveActivityInteraction } from '../services/activity-interactions';
 import { VnJournal } from './VnJournal';
 import { VnDiscovery } from './VnDiscovery';
-import { VN_LANGUAGES, VN_PLATFORMS, vnSynopsis } from '../services/vndb';
+import { browseVns, VN_FILTER_DEFAULTS, VN_LANGUAGES, VN_PLATFORMS, vnSynopsis } from '../services/vndb';
 import { readVnJournal, validVnProgress, vnJournalFields } from '../services/vn-journal';
 import { AnalyticsDashboard } from './Analytics';
 import { followedIds, followingPeople, FOLLOWER_ACTIVITY_AUDIENCE, groupProgressActivity, recentActivityId, subscribeCommunityActivity } from '../services/community-activity';
@@ -95,6 +95,9 @@ import { CommunityAvatar, useCommunityPortraits } from './CommunityIdentity';
 import { HomeResume } from './HomeResume';
 import { HomeActivity } from './HomeActivity';
 import { ActivityTime } from './ActivityTime';
+import { MediaPoster } from './MediaPoster';
+import { useDialogFocus } from './useDialogFocus';
+import { sharedTitleId, titleLinkPath } from '../services/title-links';
 import { ActivityMediaBadge } from './ActivityMediaBadge';
 import { LibraryGrid } from './LibraryGrid';
 import { resumeQueue, libraryStatusCounts, homeStatusLabel, normalizeSavedViews } from '../services/home-library';
@@ -575,195 +578,116 @@ export function HomePage({ db, userId, username, showToast }) {
   );
 }
 
-function VnCatalogue({ onSelect }) {
-    return <VnDiscovery onSelect={onSelect} renderSkeleton={() => <AnimeCardSkeleton />} renderTile={(novel, open) => <AnimeCard anime={novel} onCardClick={open} catalogueMeta={{
+function vnCatalogueMeta(novel) {
+    return {
         subtitle: novel.minutes > 0 ? (novel.minutes < 60 ? `~${novel.minutes} min` : `~${Number((novel.minutes / 60).toFixed(1))}h`) : novel.length,
         communityScore: novel.rating === null ? '' : `${(novel.rating / 10).toFixed(1)}/10`,
-    }} />} />;
+    };
 }
 
-export function SearchPage({ db, userId, username, onConfetti, showToast: _showToast, readOnly = false }) {
-    const [query, setQuery] = useState("");
-    const [results, setResults] = useState([]);
-    const [loading, setLoading] = useState(false);
-    const [searchError, setSearchError] = useState("");
+function VnCatalogue({ onSelect }) {
+    return <VnDiscovery onSelect={onSelect} renderSkeleton={() => <AnimeCardSkeleton />}
+        renderTile={(novel, open) => <AnimeCard anime={novel} onCardClick={open} catalogueMeta={vnCatalogueMeta(novel)} />} />;
+}
+
+const searchTypes = [['anime', 'Anime'], ['vn', 'Visual novels'], ['all', 'All titles']] as const;
+
+export function SearchPage({ db, userId, username, onConfetti, onSignIn = undefined, onDismissSharedTitle = undefined, readOnly = false }) {
+    const [query, setQuery] = useState('');
+    const [searchType, setSearchType] = useState<(typeof searchTypes)[number][0]>('anime');
     const [searchAttempt, setSearchAttempt] = useState(0);
-    const [selectedAnime, setSelectedAnime] = useState(null);
-    const [trending, setTrending] = useState([]);
-    const [isSeasonal, setIsSeasonal] = useState(false);
-    const [searchType, setSearchType] = useState("anime"); // 'anime' | 'vn'
-    const { theme } = useContext(ThemeContext);
+    const [result, setResult] = useState<{ key: string; titles: any[]; failures: string[] }>(null);
+    const [selected, setSelected] = useState(null);
+    const [params, setParams] = useSearchParams();
+    const linkedTitle = params.get('title');
+    const { theme, setPage } = useContext(ThemeContext);
+    const term = query.trim();
+    const ready = term.length >= 2;
+    const key = JSON.stringify([term, searchType, searchAttempt]);
+    const current = result?.key === key ? result : null;
 
     useEffect(() => {
-        if (searchType === 'vn') return;
-        let isMounted = true;
-        getAniListDiscovery(10)
-            .then(data => { if (isMounted) setTrending(data.trending); })
-            .catch(err => console.error('AniList trending error:', err));
-        return () => { isMounted = false; };
-    }, [searchType]);
+        if (!ready) return;
+        const controller = new AbortController();
+        const timer = setTimeout(async () => {
+            const requests: [string, Promise<any[]>][] = [];
+            if (searchType !== 'vn') requests.push(['Anime', searchAniList(term).then(items =>
+                items.map(item => ({ ...item.attributes, id: item.id, kitsuId: item.id, mediaType: 'anime' })))]);
+            if (searchType !== 'anime') requests.push(['Visual novels', browseVns(term, VN_FILTER_DEFAULTS, 1,
+                AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])).then(result => result.items)]);
+            const settled = await Promise.allSettled(requests.map(([, request]) => request));
+            if (controller.signal.aborted) return;
+            setResult({
+                key,
+                titles: settled.flatMap(item => item.status === 'fulfilled' ? item.value : []),
+                failures: settled.flatMap((item, index) => item.status === 'rejected' ? [requests[index][0]] : []),
+            });
+        }, 350);
+        return () => { clearTimeout(timer); controller.abort(); };
+    }, [key, ready, searchType, term]);
 
-    useEffect(() => {
-        if (searchType === 'vn') return;
-        let isMounted = true;
-        setLoading(isSeasonal || query.trim().length >= 3);
-        setSearchError("");
-        const delayDebounceFn = setTimeout(() => {
-            if (isSeasonal) {
-                setLoading(true);
-                getAniListSeasonal(20)
-                    .then(data => {
-                        if (isMounted) {
-                            setResults(data);
-                            setLoading(false);
-                        }
-                    })
-                    .catch(err => {
-                        console.error('AniList seasonal error:', err);
-                        if (isMounted) { setResults([]); setLoading(false); setSearchError("Seasonal anime could not be loaded. Please try again."); }
-                    });
-                return;
-            }
+    function closeLinkedTitle() {
+        const next = new URLSearchParams(params);
+        next.delete('title');
+        if (sharedTitleId(linkedTitle)) onDismissSharedTitle?.();
+        setParams(next, { replace: true });
+    }
 
-            if (query.trim().length < 3) {
-                if (isMounted) { setResults([]); setLoading(false); }
-                return;
-            }
-            setLoading(true);
-
-            searchAniList(query, 20)
-                .then(data => {
-                    if (isMounted) {
-                        setResults(data);
-                        setLoading(false);
-                    }
-                })
-                .catch(err => {
-                    console.error(err);
-                    if (isMounted) { setResults([]); setLoading(false); setSearchError(err.message || "Anime search is unavailable. Please try again."); }
-                });
-        }, 500);
-        return () => {
-            isMounted = false;
-            clearTimeout(delayDebounceFn);
-        };
-    }, [query, isSeasonal, searchType, searchAttempt]);
-
-    return (
-        <div className="space-y-8">
-            <div className="flex justify-between items-center flex-wrap gap-4">
-                <div className="space-y-1">
-                    <h2 className="text-4xl font-black text-white tracking-tight">Discover</h2>
-                    <p className="text-sm text-gray-500">Find new stories to experience</p>
-                </div>
-                
-                {searchType === 'anime' && (
-                    <button 
-                        onClick={() => { setIsSeasonal(!isSeasonal); setQuery(""); }}
-                        className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-all border ${isSeasonal ? `bg-white text-black border-white` : `bg-white/5 text-gray-400 border-white/10 hover:text-white`}`}
-                    >
-                        <CalendarIcon /> Seasonal Radar
-                    </button>
-                )}
-            </div>
-
-            {/* Segmented Control for Media Search Type */}
-            <div className="flex gap-2 p-1 bg-white/5 border border-white/10 rounded-xl w-fit">
-                {[
-                    { id: 'anime', label: 'Anime' },
-                    { id: 'vn', label: 'Visual Novels' }
-                ].map(tab => (
-                    <button
-                        key={tab.id}
-                        type="button"
-                        aria-pressed={searchType === tab.id}
-                        onClick={() => {
-                            setSearchType(tab.id);
-                            setQuery("");
-                            setResults([]);
-                            setIsSeasonal(false);
-                        }}
-                        className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all ${searchType === tab.id ? 'bg-white text-black shadow' : 'text-gray-400 hover:text-white'}`}
-                    >
-                        {tab.label}
-                    </button>
-                ))}
-            </div>
-            
-            {searchType === 'vn' ? <VnCatalogue onSelect={setSelectedAnime} /> : <>
-            {!isSeasonal && (
-                <div className="relative group">
-                    <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-gray-500 group-focus-within:text-blue-400 transition-colors">
-                        <SearchIcon />
-                    </div>
-                    <input
-                        type="text"
-                        className={`block w-full pl-12 pr-4 py-4 border border-white/10 rounded-2xl leading-5 bg-white/5 text-gray-100 placeholder-gray-500 focus:outline-none focus:ring-2 focus:${theme.accentBorder.replace('border-', 'ring-')} transition-all shadow-xl backdrop-blur-md`}
-                        placeholder={searchType === 'anime' ? "Search for anime..." : "Search for visual novels..."}
-                        value={query}
-                        onChange={(e) => setQuery(e.target.value)}
-                        autoFocus
-                    />
-                </div>
-            )}
-
-            {isSeasonal && (
-                <div className="p-4 bg-white/5 border border-white/10 rounded-2xl mb-4">
-                    <h3 className="text-lg font-bold text-white mb-1">Current Season Top Charts</h3>
-                        <p className="text-xs text-gray-400">Popular anime from the current AniList season.</p>
-                </div>
-            )}
-
-            {searchError && <div role="alert" className="flex items-center justify-between gap-4 rounded-lg border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-300"><span>{searchError}</span><button onClick={() => setSearchAttempt(value => value + 1)} title="Retry search" aria-label="Retry search" className="shrink-0 p-2 hover:text-white"><ResetIcon size={18} /></button></div>}
-
-            {loading && (
-                 <div className="flex justify-center py-20">
-                    <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-white"></div>
-                 </div>
-            )}
-
-            {!loading && results.length > 0 && (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4 sm:gap-6">
-                    {results.map((anime) => {
-                        const props = anime.mediaType === 'vn' 
-                            ? anime 
-                            : {...anime.attributes, id: anime.id, kitsuId: anime.id, mediaType: 'anime'};
-                        return (
-                            <AnimeCard 
-                                key={anime.id} 
-                                anime={props} 
-                                onCardClick={() => setSelectedAnime(props)} 
-                            />
-                        );
-                    })}
-                </div>
-            )}
-            
-            {!loading && !searchError && results.length === 0 && query.trim().length >= 3 && (
-                <div className="text-center py-20 opacity-50">
-                    <p className="text-xl font-bold">No results found for "{query}"</p>
-                    <p className="text-sm">Try a different search term.</p>
-                </div>
-            )}
-
-            {!loading && results.length === 0 && query.length < 3 && !isSeasonal && (
-                <AnimeCarousel title="Trending Now" animeList={trending} onAnimeClick={setSelectedAnime} isKitsuList={true} />
-            )}
-            </>}
-            {selectedAnime && (
-                <AnimeDetailsModal 
-                    anime={selectedAnime} 
-                    onClose={() => setSelectedAnime(null)} 
-                    db={db} 
-                    userId={userId} 
-                    ownerId={userId} 
-                    username={username}
-                    onComplete={onConfetti}
-                    readOnly={readOnly}
-                />
-            )}
+    return <div className="min-w-0 space-y-5">
+        <h1 className="text-3xl font-black tracking-tight text-white sm:text-4xl">Search</h1>
+        <div role="group" aria-label="Search media type" className="flex w-fit max-w-full flex-wrap gap-1 rounded-xl border border-white/10 bg-white/5 p-1">
+            {searchTypes.map(([id, label]) => <button key={id} type="button" aria-pressed={searchType === id}
+                onClick={() => setSearchType(id)} className={`min-h-10 rounded-lg px-3 text-xs font-bold transition-colors sm:px-4 ${searchType === id ? 'bg-white text-black' : 'text-gray-400 hover:text-white'}`}>{label}</button>)}
         </div>
-    );
+        <div className="relative">
+            <SearchIcon aria-hidden="true" className={`pointer-events-none absolute left-3 top-1/2 size-5 -translate-y-1/2 ${theme.accentText}`} />
+            <input type="search" aria-label="Search titles" maxLength={100} value={query} onChange={event => setQuery(event.target.value)}
+                placeholder={searchType === 'anime' ? 'Search anime…' : searchType === 'vn' ? 'Search visual novels…' : 'Search anime and visual novels…'}
+                className="block min-h-12 w-full min-w-0 rounded-xl border border-white/15 bg-white/5 py-2 pl-11 pr-4 text-white placeholder:text-gray-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/70" />
+        </div>
+        {!ready && <p className="text-sm text-gray-400">{term ? 'Enter at least 2 characters.' : 'Looking for ideas?'} {!term && <button type="button" className={`min-h-10 px-2 font-semibold hover:underline ${theme.accentText}`} onClick={() => setPage('discovery')}>Browse Discover</button>}</p>}
+        {ready && !current && <p role="status" className="py-10 text-sm text-gray-400">Searching…</p>}
+        {ready && current?.failures.length > 0 && <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-rose-500/25 p-3 text-sm text-rose-200">
+            <span>Could not search {current.failures.join(' and ').toLowerCase()}.</span>
+            <button type="button" onClick={() => setSearchAttempt(value => value + 1)} className="min-h-10 rounded-lg bg-white/10 px-3 font-semibold text-white">Retry</button>
+        </div>}
+        {ready && current && !current.failures.length && !current.titles.length && <p role="status" className="break-words py-10 text-gray-400">No results for “{term}”.</p>}
+        {ready && current?.titles.length > 0 && <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-5 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+            {current.titles.map(media => <div key={media.id} className="min-w-0">
+                <AnimeCard anime={media} onCardClick={() => setSelected(media)} catalogueMeta={media.mediaType === 'vn' ? vnCatalogueMeta(media) : undefined} />
+                {searchType === 'all' && <p className={`mt-1 text-xs ${theme.accentText}`}>{media.mediaType === 'vn' ? 'Visual novel' : 'Anime'}</p>}
+            </div>)}
+        </div>}
+        {linkedTitle !== null ? <SharedTitlePopup key={linkedTitle} id={sharedTitleId(linkedTitle)} onClose={closeLinkedTitle}
+            {...{ db, userId, username, onConfetti, onSignIn, readOnly }} /> :
+            selected && <AnimeDetailsModal anime={selected} db={db} userId={userId} ownerId={userId} username={username}
+                onClose={() => setSelected(null)} onComplete={onConfetti} readOnly={readOnly} />}
+    </div>;
+}
+
+function SharedTitlePopup({ id, db, userId, username, onConfetti, onSignIn, readOnly, onClose }) {
+    const [media, setMedia] = useState(null);
+    const [attempt, setAttempt] = useState(0);
+    const [failed, setFailed] = useState(false);
+    useEffect(() => {
+        if (!id) return;
+        let active = true;
+        fetchMediaDetails(id).then(result => {
+            if (!active) return;
+            if (result?.title || result?.attributes?.canonicalTitle) setMedia({ ...result, kitsuId: id });
+            else setFailed(true);
+        }).catch(() => { if (active) setFailed(true); });
+        return () => { active = false; };
+    }, [id, attempt]);
+
+    if (media) return <AnimeDetailsModal anime={media} preloaded db={db} userId={userId} ownerId={userId} username={username}
+        readOnly={readOnly} onSignIn={onSignIn} onComplete={onConfetti} onClose={onClose} />;
+
+    return <div className="flex flex-wrap items-center gap-3 rounded-xl border border-white/10 bg-white/5 p-4 text-sm">
+        <p role="status" className="min-w-0 flex-1 text-gray-300">{!id ? 'This title link is invalid.' : failed ? 'This title could not be loaded.' : 'Opening shared title…'}</p>
+        {failed && <button type="button" onClick={() => { setFailed(false); setAttempt(value => value + 1); }} className="min-h-10 rounded-lg bg-white/10 px-3 font-semibold text-white">Retry</button>}
+        <button type="button" onClick={onClose} className="min-h-10 rounded-lg border border-white/10 px-3 font-semibold text-white">Dismiss</button>
+    </div>;
 }
 
 const recentInteractionLimit = 50;
@@ -1159,10 +1083,8 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
     )
 }
 
-function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onComplete = undefined, readOnly = false, hideFollowing = false, sharedProgress = undefined }) {
+function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onComplete = undefined, readOnly = false, hideFollowing = false, sharedProgress = undefined, preloaded = false, onSignIn = undefined }) {
     const { theme } = useContext(ThemeContext);
-    const dialogRef = useRef(null);
-    const closeRef = useRef(onClose);
     const savingRef = useRef(false);
     const [status, setStatus] = useState("watching");
     const [episodes, setEpisodes] = useState(0);
@@ -1185,7 +1107,8 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
     const [logLoaded, setLogLoaded] = useState(false);
     const [logError, setLogError] = useState("");
     const [loadAttempt, setLoadAttempt] = useState(0);
-    const [hydratedMedia, setHydratedMedia] = useState(null);
+    const [hydratedMedia, setHydratedMedia] = useState(preloaded ? anime : null);
+    const [copyState, setCopyState] = useState<'idle' | 'copied' | 'manual'>('idle');
     const [detailsError, setDetailsError] = useState("");
     const [extraDetailsOpen, setExtraDetailsOpen] = useState(false);
     const [synopsisExpanded, setSynopsisExpanded] = useState(false);
@@ -1199,7 +1122,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
         if (journalDirty) setDiscardJournal(current => !current);
         else onClose();
     }, [journalDirty, onClose]);
-    useEffect(() => { closeRef.current = requestClose; savingRef.current = loading; }, [requestClose, loading]);
+    const dialogRef = useDialogFocus(requestClose, loading);
     const title = anime.title || anime.canonicalTitle || hydratedMedia?.attributes?.canonicalTitle || anime.attributes?.canonicalTitle;
     const poster = hydratedMedia?.attributes?.posterImage?.original || hydratedMedia?.attributes?.posterImage?.large || anime.imageUrl ||
         anime.posterImage?.original || 
@@ -1211,7 +1134,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
         anime.attributes?.posterImage?.medium || 
         anime.attributes?.posterImage?.small || 
         anime.attributes?.coverImage?.original ||
-        `https://placehold.co/300x450?text=${encodeURIComponent(title || '?')}`;
+        '';
     const totalEps = Number(hydratedMedia?.attributes?.episodeCount) > 0 ? Number(hydratedMedia.attributes.episodeCount) : anime.totalEpisodes || anime.episodeCount || anime.attributes?.episodeCount || 0;
     const details = hydratedMedia?.attributes || anime.attributes || anime;
     const relatedMedia = details.relations || [];
@@ -1231,31 +1154,18 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
     const followingMediaId = mediaFollowingId(anime);
     const showFollowing = !hideFollowing && db && userId && followingMediaId && auth?.currentUser?.uid === userId && !auth.currentUser.isAnonymous;
 
-    useEffect(() => {
-        const previousFocus = document.activeElement;
-        const previousOverflow = document.body.style.overflow;
-        document.body.style.overflow = 'hidden';
-        dialogRef.current?.focus({ preventScroll: true });
-        const onKeyDown = event => {
-            if (event.key === 'Escape' && !savingRef.current) { event.preventDefault(); closeRef.current(); }
-            if (event.key !== 'Tab') return;
-            const controls = Array.from(dialogRef.current?.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary, [tabindex="0"]') || []).filter((el: HTMLElement) => el.getClientRects().length) as HTMLElement[];
-            const first = controls[0], last = controls[controls.length - 1];
-            if (!first) { event.preventDefault(); return; }
-            if (!dialogRef.current?.contains(document.activeElement)) { event.preventDefault(); (event.shiftKey ? last : first).focus(); return; }
-            if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) { event.preventDefault(); last.focus(); }
-            else if (!event.shiftKey && (document.activeElement === last || document.activeElement === dialogRef.current)) { event.preventDefault(); first.focus(); }
-        };
-        document.addEventListener('keydown', onKeyDown);
-        return () => {
-            document.body.style.overflow = previousOverflow;
-            document.removeEventListener('keydown', onKeyDown);
-            if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus({ preventScroll: true });
-        };
-    }, []);
+    const sharePath = titleLinkPath(mediaFollowingId(anime));
+    async function copyTitleLink() {
+        try {
+            await navigator.clipboard.writeText(new URL(sharePath, window.location.origin).href);
+            setCopyState('copied');
+        } catch {
+            setCopyState('manual');
+        }
+    }
 
     useEffect(() => {
-        if (!kitsuId) return;
+        if (!kitsuId || preloaded) return;
         let active = true;
         setHydratedMedia(null);
         setDetailsError("");
@@ -1264,7 +1174,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
             .then(media => { if (active) { setHydratedMedia(media); if (media?.attributes?.genres?.length) setFetchedGenres(media.attributes.genres); } })
             .catch(() => { if (active) setDetailsError("Extra details could not be loaded."); });
         return () => { active = false; };
-    }, [kitsuId, isAniList, isVn]);
+    }, [kitsuId, isAniList, isVn, preloaded]);
 
     useEffect(() => {
         let active = true;
@@ -1496,7 +1406,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 aria-label={title || 'Media details'}
                 onClick={e => e.stopPropagation()}
             >
-                <button onClick={requestClose} disabled={loading} aria-label="Close details" title="Close details" className="absolute top-4 right-4 z-20 p-2 bg-black/50 hover:bg-black/70 rounded-full text-white backdrop-blur-md border border-white/10 transition-colors">
+                <button onClick={requestClose} disabled={loading} aria-label="Close details" title="Close details" className="absolute right-3 top-3 z-20 grid size-11 place-items-center rounded-full border border-white/10 bg-black/50 text-white backdrop-blur-md transition-colors hover:bg-black/70 focus-visible:outline focus-visible:outline-2">
                     <CloseIcon />
                 </button>
                 {discardJournal && <div role="group" aria-label="Unsaved journal changes" className="absolute inset-x-3 bottom-3 z-30 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/20 bg-[#141722] p-3 shadow-xl sm:inset-x-auto sm:right-4">
@@ -1504,9 +1414,9 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                     <div className="flex gap-2"><button type="button" onClick={() => setDiscardJournal(false)} className="rounded-md bg-white/10 px-3 py-2 text-xs font-semibold text-white">Keep editing</button><button type="button" onClick={onClose} className="rounded-md px-3 py-2 text-xs font-semibold text-rose-200 hover:bg-white/10">Discard</button></div>
                 </div>}
 
-                <div className="absolute inset-x-0 top-0 h-64 pointer-events-none overflow-hidden" aria-hidden="true"><img src={backdrop} alt="" className="w-full h-full object-cover opacity-[0.12]" referrerPolicy="no-referrer" /><div className="absolute inset-0 bg-gradient-to-t from-[#0b0d15] to-transparent" /></div>
+                <div className="absolute inset-x-0 top-0 h-64 pointer-events-none overflow-hidden" aria-hidden="true">{backdrop && <img src={backdrop} alt="" className="w-full h-full object-cover opacity-[0.12]" referrerPolicy="no-referrer" />}<div className="absolute inset-0 bg-gradient-to-t from-[#0b0d15] to-transparent" /></div>
                 <div className="hidden md:flex relative w-56 flex-col gap-4 p-5 flex-shrink-0 border-r border-white/10 bg-white/[0.02] [@media(max-height:450px)]:hidden">
-                    <img src={poster || "https://placehold.co/300x450"} alt={title || ''} className="w-full aspect-[2/3] object-cover rounded-lg border border-white/10 shadow-xl" referrerPolicy="no-referrer" />
+                    <MediaPoster src={poster} alt={title || ''} className="w-full aspect-[2/3] object-cover rounded-lg border border-white/10 shadow-xl" />
                     <p className="text-xs font-medium text-gray-400 uppercase">{isVn ? 'Visual novel' : String(details.showType || anime.showType || 'Anime').replaceAll('_', ' ')}</p>
                     {score > 0 && (
                         <div className="text-xs text-gray-400 flex items-center gap-2">
@@ -1520,7 +1430,14 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 <div className="relative flex-1 min-h-0 min-w-0 p-5 sm:p-6 md:p-8 overflow-y-auto overscroll-contain custom-scrollbar">
                     <div className="space-y-6">
                         <div>
-                            <div className="flex items-start gap-4 pr-8 mb-4"><img src={poster} alt="" className="md:hidden w-20 h-28 shrink-0 object-cover rounded-lg border border-white/15 [@media(max-height:450px)]:hidden" referrerPolicy="no-referrer" /><div className="min-w-0"><p className="text-[10px] font-semibold uppercase text-cyan-200/70 mb-2">{isVn ? 'Visual novel' : String(details.showType || anime.showType || 'Anime').replaceAll('_', ' ')}</p><h2 className="text-2xl sm:text-3xl font-bold text-white leading-tight break-words">{title}</h2>{!isVn && resolvedRuntime.duration > 0 && <p className="text-xs text-gray-400 mt-3 flex items-center gap-2"><ClockIcon size={13} />{resolvedRuntime.film ? `${exactTime(resolvedRuntime.duration)} film` : `${resolvedRuntime.duration} min / episode${resolvedRuntime.total ? ` · ${resolvedRuntime.total} episodes` : ''}`}</p>}</div></div>
+                            <div className="flex items-start gap-4 pr-8 mb-4"><MediaPoster src={poster} alt="" loading="eager" className="md:hidden w-16 sm:w-20 h-24 sm:h-28 shrink-0 object-cover rounded-lg border border-white/15 [@media(max-height:450px)]:hidden" /><div className="min-w-0"><p className="text-[10px] font-semibold uppercase text-cyan-200/70 mb-2">{isVn ? 'Visual novel' : String(details.showType || anime.showType || 'Anime').replaceAll('_', ' ')}</p><h2 className="text-2xl sm:text-3xl font-bold text-white leading-tight [overflow-wrap:anywhere]">{title}</h2>{!isVn && resolvedRuntime.duration > 0 && <p className="text-xs text-gray-400 mt-3 flex items-center gap-2"><ClockIcon size={13} />{resolvedRuntime.film ? `${exactTime(resolvedRuntime.duration)} film` : `${resolvedRuntime.duration} min / episode${resolvedRuntime.total ? ` · ${resolvedRuntime.total} episodes` : ''}`}</p>}</div></div>
+                            {sharePath && <div className="mb-3 flex flex-wrap items-center gap-x-3">
+                                <button type="button" onClick={copyTitleLink} className={`inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-xs font-semibold hover:bg-white/10 focus-visible:outline focus-visible:outline-2 ${theme.accentText}`}>
+                                    <CopyIcon size={15} aria-hidden="true" />Copy title link
+                                </button>
+                                {copyState === 'copied' && <p role="status" className="text-xs text-gray-300">Link copied.</p>}
+                                {copyState === 'manual' && <input aria-label="Title link" value={new URL(sharePath, window.location.origin).href} readOnly onFocus={event => event.currentTarget.select()} className="min-h-11 min-w-0 flex-1 rounded-lg border border-white/15 bg-black/30 px-2 text-xs text-white" />}
+                            </div>}
                             {detailsError && <p role="status" className="mb-3 text-xs text-amber-300">{detailsError}</p>}
                             {isVn && isOwner && logLoaded && <VnJournal key={kitsuId} journal={vnJournal} progress={Number(existingData?.watchedEpisodes) || 0} busy={loading} onSave={(value, session) => handleSave(value, true, session)} onChange={value => { setVnJournal(value); setJournalDirty(true); }} />}
                             {isVn && isOwner && logLoaded && <fieldset disabled={loading} className="mb-4 mt-3 flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3 disabled:opacity-60">
@@ -1611,6 +1528,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                             <div className="rounded-2xl border border-blue-500/20 bg-blue-500/10 p-6 text-center">
                                 <p className="font-bold text-white">Want to add this to your list?</p>
                                 <p className="mt-1 text-sm text-gray-400">Sign in or create a free account to track progress, ratings, and notes.</p>
+                                {onSignIn && <button type="button" onClick={onSignIn} className={`mt-4 min-h-11 rounded-lg px-4 text-sm font-bold text-white ${theme.button}`}>Sign in to add this title</button>}
                             </div>
                         ) : isOwner ? (
                             <fieldset disabled={!logLoaded || loading} className="min-w-0 space-y-6 border-t border-white/10 pt-6 disabled:opacity-60">
@@ -1771,6 +1689,37 @@ export function DiscoveryPage({ db, userId, username, readOnly = false }) {
     </div>;
 }
 
+function SeasonalCharts({ onSelect }) {
+    const [open, setOpen] = useState(false);
+    const [titles, setTitles] = useState(null);
+    const [failed, setFailed] = useState(false);
+    const pending = useRef(false);
+
+    async function loadSeason() {
+        if (pending.current) return;
+        pending.current = true;
+        setFailed(false);
+        try { setTitles(await getAniListSeasonal()); }
+        catch { setFailed(true); }
+        finally { pending.current = false; }
+    }
+
+    return <section>
+        <button type="button" aria-expanded={open} onClick={() => {
+            setOpen(!open);
+            if (!open && titles === null && !failed) void loadSeason();
+        }} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-semibold text-white hover:bg-white/10">
+            <CalendarIcon size={16} aria-hidden="true" />Seasonal charts
+        </button>
+        {open && <div className="mt-4">
+            {failed ? <p role="alert" className="text-sm text-rose-200">Seasonal anime could not be loaded. <button type="button" onClick={loadSeason} className="min-h-10 px-2 underline">Retry</button></p>
+                : titles === null ? <p role="status" className="text-sm text-gray-400">Loading seasonal anime…</p>
+                    : titles.length ? <AnimeCarousel title="Current season top charts" animeList={titles} onAnimeClick={onSelect} isKitsuList />
+                        : <p role="status" className="text-sm text-gray-400">No seasonal anime found.</p>}
+        </div>}
+    </section>;
+}
+
 function AnimeDiscoveryPage({ db, userId, username, readOnly }) {
     const [trending, setTrending] = useState([]);
     const [topAiring, setTopAiring] = useState([]);
@@ -1842,6 +1791,8 @@ function AnimeDiscoveryPage({ db, userId, username, readOnly }) {
                     </div>
                 </motion.section>
             )}
+
+            <SeasonalCharts onSelect={setSelectedAnime} />
 
             <AnimeCarousel title="Trending Now" animeList={trending} onAnimeClick={setSelectedAnime} isKitsuList={true} />
             
@@ -1941,7 +1892,22 @@ export function SchedulePage({ db, userId, username, readOnly = false }) {
     </div>;
 }
 
+function DeckDialog({ label, children, onClose, busy = false, wide = false }: React.PropsWithChildren<{
+    label: string; onClose: () => void; busy?: boolean; wide?: boolean;
+}>) {
+    const ref = useDialogFocus(onClose, busy);
+    return createPortal(
+        <div className="fixed inset-0 z-[110] grid place-items-center bg-black/80 p-3 backdrop-blur-md sm:p-4" onClick={() => { if (!busy) onClose(); }}>
+            <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={label}
+                onClick={event => event.stopPropagation()} className={`max-h-[90dvh] w-full min-w-0 overflow-y-auto overscroll-contain rounded-xl border border-white/10 bg-[#0a0a0a] p-4 outline-none sm:p-6 ${wide ? 'max-w-4xl' : 'max-w-3xl'}`}>
+                {children}
+            </div>
+        </div>, document.body);
+}
+
 export function DecksPage({ db, userId, username, showToast, readOnly = false }) {
+    const [params, setParams] = useSearchParams();
+    const linkedDeck = params.get('deck');
     const [decks, setDecks] = useState([]);
     const [library, setLibrary] = useState([]);
     const [view, setView] = useState(readOnly ? 'browse' : 'mine');
@@ -1961,8 +1927,6 @@ export function DecksPage({ db, userId, username, showToast, readOnly = false })
         return onSnapshot(collection(db, `artifacts/${appId}/public/data/grids`), snapshot => {
             const next: any[] = snapshot.docs.map(entry => ({ id: entry.id, ...entry.data() } as any)).filter(item => item.type === 'deck').sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
             setDecks(next);
-            const requestedId = new URLSearchParams(window.location.search).get('deck');
-            if (requestedId) setSelectedDeck(next.find(item => item.id === requestedId) || null);
         }, error => console.error('Deck listener failed:', error));
     }, [db]);
 
@@ -1970,6 +1934,18 @@ export function DecksPage({ db, userId, username, showToast, readOnly = false })
         if (!db || !userId || readOnly) return;
         return onSnapshot(collection(db, `artifacts/${appId}/public/data/users/${userId}/animeList`), snapshot => setLibrary(snapshot.docs.map(entry => ({ id: entry.id, ...entry.data() } as any)).sort((a, b) => String(a.title || '').localeCompare(String(b.title || '')))));
     }, [db, readOnly, userId]);
+
+    useEffect(() => {
+        if (linkedDeck) setSelectedDeck(decks.find(item => item.id === linkedDeck) || null);
+    }, [linkedDeck, decks]);
+    function closeDeck() {
+        setSelectedDeck(null);
+        if (linkedDeck) {
+            const next = new URLSearchParams(params);
+            next.delete('deck');
+            setParams(next, { replace: true });
+        }
+    }
 
     const startEditor = (deck = null) => {
         setEditing(deck || { id: null });
@@ -2027,8 +2003,57 @@ export function DecksPage({ db, userId, username, showToast, readOnly = false })
     return <div className="space-y-8"><div className="flex flex-col gap-4 border-b border-white/10 pb-6 sm:flex-row sm:items-end sm:justify-between"><div><p className={`text-[10px] font-black uppercase tracking-[0.2em] ${theme.accentText}`}>Community collections</p><h1 className="mt-2 text-3xl font-black text-white sm:text-4xl">Decks</h1><p className="mt-2 max-w-xl text-sm text-gray-500">Publish themed anime and VN collections, share them anywhere, or add someone’s picks to Planned in one tap.</p></div>{!readOnly && <button onClick={() => startEditor()} className={`flex items-center justify-center gap-2 rounded-lg px-4 py-3 text-xs font-black text-white ${theme.button}`}><PlusIcon className="h-4 w-4" /> New deck</button>}</div>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">{!readOnly && <div className="flex gap-2">{[{ id: 'mine', label: 'My decks' }, { id: 'browse', label: 'Explore all' }].map(option => <button key={option.id} onClick={() => setView(option.id)} className={`rounded-lg px-4 py-2 text-xs font-bold ${view === option.id ? 'bg-white text-black' : 'bg-white/5 text-gray-500 hover:text-white'}`}>{option.label}</button>)}</div>}<div className="relative sm:ml-auto"><SearchIcon className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-600" /><input value={deckQuery} onChange={event => setDeckQuery(event.target.value)} placeholder="Search titles, tags, creators…" className="w-full rounded-lg border border-white/10 bg-black/20 py-2.5 pl-9 pr-3 text-xs text-white sm:w-72" /></div></div>
         {visibleDecks.length ? <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{visibleDecks.map(deck => <article key={deck.id} className="overflow-hidden rounded-xl border border-white/10 bg-white/5 backdrop-blur-md"><button onClick={() => setSelectedDeck(deck)} className="block w-full text-left"><div className="grid h-36 grid-cols-4 bg-black/30">{deck.items.slice(0, 4).map(item => <img key={item.id} src={item.imageUrl} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" />)}</div><div className="p-4"><div className="flex items-start justify-between gap-3"><h2 className="line-clamp-2 font-black text-white">{deck.title}</h2><span className="shrink-0 text-[10px] font-bold text-gray-600">{deck.items.length}</span></div><p className="mt-1 line-clamp-2 text-xs leading-relaxed text-gray-500">{deck.description || 'A curated AniLog collection.'}</p>{deck.tags?.length > 0 && <div className="mt-3 flex flex-wrap gap-1">{deck.tags.slice(0, 3).map(tag => <span key={tag} className="rounded bg-white/5 px-2 py-1 text-[9px] font-bold text-gray-500">#{tag}</span>)}</div>}<p className="mt-3 text-[10px] font-bold text-gray-600">by {deck.username || 'AniLog user'}</p></div></button><div className="flex border-t border-white/5"><button onClick={() => copyDeck(deck)} className="flex flex-1 items-center justify-center gap-2 p-3 text-[10px] font-bold text-gray-400 hover:bg-white/5 hover:text-white"><CopyIcon className="h-3.5 w-3.5" /> Share</button>{deck.userId === userId && <button onClick={() => startEditor(deck)} className="flex-1 border-l border-white/5 p-3 text-[10px] font-bold text-blue-400 hover:bg-white/5">Edit</button>}</div></article>)}</div> : <div className="rounded-xl border border-dashed border-white/10 p-12 text-center"><DeckIcon className="mx-auto h-7 w-7 text-gray-700" /><p className="mt-3 font-bold text-white">{deckQuery ? 'No decks match that search' : 'No decks here yet'}</p><p className="mt-1 text-sm text-gray-500">{deckQuery ? 'Try a broader title, tag, or creator.' : 'Create the first collection worth sharing.'}</p></div>}
-        {editing && <div className="fixed inset-0 z-[110] grid place-items-center bg-black/80 p-4 backdrop-blur-md" onClick={() => setEditing(null)}><div onClick={event => event.stopPropagation()} className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-xl border border-white/10 bg-[#0a0a0a] p-6"><div className="flex items-center justify-between"><h2 className="text-xl font-black text-white">{editing.id ? 'Edit deck' : 'Create a deck'}</h2><button onClick={() => setEditing(null)} className="p-2 text-gray-500">×</button></div><div className="mt-5 grid gap-3 sm:grid-cols-2"><input value={title} onChange={event => setTitle(event.target.value)} maxLength={80} placeholder="Deck title" className="rounded-lg border border-white/10 bg-black/30 px-4 py-3 text-sm text-white" /><input value={tags} onChange={event => setTags(event.target.value)} placeholder="Tags, comma separated" className="rounded-lg border border-white/10 bg-black/30 px-4 py-3 text-sm text-white" /><textarea value={description} onChange={event => setDescription(event.target.value)} maxLength={500} placeholder="What makes this collection useful?" className="h-24 rounded-lg border border-white/10 bg-black/30 p-4 text-sm text-white sm:col-span-2" /></div><div className="mt-5 flex items-center justify-between"><p className="text-xs font-bold text-gray-400">Choose titles · {selectedIds.length}/40</p><button onClick={() => setSelectedIds([])} className="text-[10px] font-bold text-gray-600">Clear</button></div><div className="mt-3 grid max-h-72 grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3">{library.map(item => { const checked = selectedIds.includes(String(item.id)); return <button key={item.id} disabled={!checked && selectedIds.length >= 40} onClick={() => setSelectedIds(current => checked ? current.filter(id => id !== String(item.id)) : [...current, String(item.id)])} className={`flex min-w-0 items-center gap-2 rounded-lg border p-2 text-left ${checked ? 'border-blue-500/50 bg-blue-500/10' : 'border-white/5 bg-black/20 disabled:opacity-30'}`}><img src={item.imageUrl} alt="" className="h-12 w-9 rounded object-cover" /><span className="line-clamp-2 text-[10px] font-bold text-gray-300">{item.title}</span></button>})}</div><div className="mt-5 flex gap-2">{editing.id && <button onClick={removeDeck} className={`rounded-lg border px-4 py-3 text-xs font-black ${deleteArmed ? 'border-red-500 bg-red-500 text-white' : 'border-red-500/20 text-red-400'}`}>{deleteArmed ? 'Confirm delete' : 'Delete'}</button>}<button onClick={saveDeck} disabled={saving || !title.trim() || !selectedIds.length} className={`flex-1 rounded-lg py-3 text-xs font-black text-white disabled:opacity-40 ${theme.button}`}>{saving ? 'Saving…' : editing.id ? 'Save changes' : 'Publish deck'}</button></div></div></div>}
-        {selectedDeck && <div className="fixed inset-0 z-[110] grid place-items-center bg-black/80 p-4 backdrop-blur-md" onClick={() => setSelectedDeck(null)}><div onClick={event => event.stopPropagation()} className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-xl border border-white/10 bg-[#0a0a0a] p-6"><div className="flex items-start justify-between gap-4"><div><p className="text-[10px] font-black uppercase tracking-wider text-blue-400">Deck by {selectedDeck.username}</p><h2 className="mt-2 text-2xl font-black text-white">{selectedDeck.title}</h2><p className="mt-2 max-w-2xl text-sm text-gray-500">{selectedDeck.description}</p></div><button onClick={() => setSelectedDeck(null)} className="p-2 text-gray-500">×</button></div><div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4 md:grid-cols-5">{selectedDeck.items.map(item => <div key={item.id}><img src={item.imageUrl} alt="" className="aspect-[2/3] w-full rounded-lg object-cover" referrerPolicy="no-referrer" /><p className="mt-2 line-clamp-2 text-[10px] font-bold text-white">{item.title}</p></div>)}</div><div className="mt-6 flex flex-wrap gap-2"><button onClick={() => copyDeck(selectedDeck)} className="rounded-lg border border-white/10 px-4 py-3 text-xs font-bold text-gray-300"><CopyIcon className="mr-2 inline h-4 w-4" />Copy link</button>{!readOnly && <button onClick={() => addDeckToLibrary(selectedDeck)} className={`rounded-lg px-4 py-3 text-xs font-black text-white ${theme.button}`}>Add missing titles to Planned</button>}</div></div></div>}
+        {editing && <DeckDialog label={editing.id ? 'Edit deck' : 'Create a deck'} onClose={() => setEditing(null)} busy={saving}>
+            <div className="flex items-center justify-between gap-3">
+                <h2 className="text-xl font-black text-white">{editing.id ? 'Edit deck' : 'Create a deck'}</h2>
+                <button type="button" disabled={saving} aria-label="Close deck editor" onClick={() => setEditing(null)} className="grid size-11 shrink-0 place-items-center rounded-lg text-gray-300 hover:bg-white/10"><CloseIcon size={20} /></button>
+            </div>
+            <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                <input aria-label="Deck title" value={title} onChange={event => setTitle(event.target.value)} maxLength={80} placeholder="Deck title" className="min-w-0 rounded-lg border border-white/10 bg-black/30 px-4 py-3 text-sm text-white" />
+                <input aria-label="Tags, comma separated" value={tags} onChange={event => setTags(event.target.value)} placeholder="Tags, comma separated" className="min-w-0 rounded-lg border border-white/10 bg-black/30 px-4 py-3 text-sm text-white" />
+                <textarea aria-label="Deck description" value={description} onChange={event => setDescription(event.target.value)} maxLength={500} placeholder="What makes this collection useful?" className="h-24 min-w-0 rounded-lg border border-white/10 bg-black/30 p-4 text-sm text-white sm:col-span-2" />
+            </div>
+            <div className="mt-5 flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-gray-400">Choose titles · {selectedIds.length}/40</p>
+                <button type="button" onClick={() => setSelectedIds([])} disabled={!selectedIds.length || saving} className="min-h-11 rounded-lg px-2 text-xs font-bold text-gray-300 hover:bg-white/10 disabled:opacity-40">Clear</button>
+            </div>
+            <div className="mt-3 grid max-h-72 grid-cols-1 gap-2 overflow-y-auto min-[390px]:grid-cols-2 sm:grid-cols-3">
+                {library.map(item => {
+                    const id = String(item.id);
+                    const checked = selectedIds.includes(id);
+                    return <button key={item.id} type="button" aria-pressed={checked} disabled={saving || (!checked && selectedIds.length >= 40)}
+                        onClick={() => setSelectedIds(current => current.includes(id) ? current.filter(value => value !== id) : [...current, id])}
+                        className={`flex min-h-11 min-w-0 items-center gap-2 rounded-lg border p-2 text-left disabled:opacity-40 ${checked ? theme.accentBorder + ' bg-white/10' : 'border-white/10 bg-black/20'}`}>
+                        <MediaPoster src={item.imageUrl} alt="" className="h-12 w-9 shrink-0 rounded object-cover" />
+                        <span className="min-w-0 text-xs font-semibold text-gray-200 [overflow-wrap:anywhere]">{item.title}</span>
+                    </button>;
+                })}
+            </div>
+            <div className="mt-5 flex flex-wrap gap-2">
+                {editing.id && <button type="button" onClick={removeDeck} disabled={saving} className={`min-h-11 rounded-lg border px-4 text-xs font-bold ${deleteArmed ? 'border-red-500 bg-red-500 text-white' : 'border-red-500/20 text-red-400'}`}>{deleteArmed ? 'Confirm delete' : 'Delete'}</button>}
+                <button type="button" onClick={saveDeck} disabled={saving || !title.trim() || !selectedIds.length} className={`min-h-11 flex-1 rounded-lg px-4 text-xs font-bold text-white disabled:opacity-40 ${theme.button}`}>{saving ? 'Saving…' : editing.id ? 'Save changes' : 'Publish deck'}</button>
+            </div>
+        </DeckDialog>}
+        {selectedDeck && !editing && <DeckDialog label={selectedDeck.title} onClose={closeDeck} wide>
+            <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                    <p className={`text-xs font-bold [overflow-wrap:anywhere] ${theme.accentText}`}>Deck by {selectedDeck.username}</p>
+                    <h2 className="mt-2 text-2xl font-black text-white [overflow-wrap:anywhere]">{selectedDeck.title}</h2>
+                    <p className="mt-2 max-w-2xl text-sm text-gray-400 [overflow-wrap:anywhere]">{selectedDeck.description}</p>
+                </div>
+                <button type="button" aria-label="Close deck" onClick={closeDeck} className="grid size-11 shrink-0 place-items-center rounded-lg text-gray-300 hover:bg-white/10"><CloseIcon size={20} /></button>
+            </div>
+            <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4 md:grid-cols-5">
+                {selectedDeck.items.map(item => <div key={item.id} className="min-w-0">
+                    <MediaPoster src={item.imageUrl} alt="" className="aspect-[2/3] w-full rounded-lg object-cover" />
+                    <p className="mt-2 text-xs font-semibold text-white [overflow-wrap:anywhere]">{item.title}</p>
+                </div>)}
+            </div>
+            <div className="mt-6 flex flex-wrap gap-2">
+                <button type="button" onClick={() => copyDeck(selectedDeck)} className="min-h-11 rounded-lg border border-white/10 px-4 text-xs font-bold text-gray-200"><CopyIcon className="mr-2 inline size-4" aria-hidden="true" />Copy link</button>
+                {!readOnly && <button type="button" onClick={() => addDeckToLibrary(selectedDeck)} className={`min-h-11 rounded-lg px-4 text-xs font-bold text-white ${theme.button}`}>Add missing titles to Planned</button>}
+            </div>
+        </DeckDialog>}
     </div>;
 }
 

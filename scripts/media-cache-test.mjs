@@ -124,7 +124,7 @@ const cards = vm.createContext({
   window: { matchMedia: query => ({ matches: !query.includes('reduced-motion') }) },
   requestAnimationFrame: callback => { frames.set(++nextFrame, callback); return nextFrame; },
   cancelAnimationFrame: id => frames.delete(id),
-  PlusIcon: 'plus', HeartIcon: 'heart', StarIcon: 'star', BookOpenIcon: 'book',
+  PlusIcon: 'plus', HeartIcon: 'heart', StarIcon: 'star', MediaPoster: 'poster',
   open: () => { opened++; }, increment: () => { incremented++; },
 });
 vm.runInContext(transpile(component('AnimeCard')), cards);
@@ -153,8 +153,22 @@ assert.equal(incremented, 4);
 const catalogueCard = vm.runInContext('AnimeCard({anime: {title: "Novel", mediaType: "vn"}, onCardClick: open, catalogueMeta: {subtitle: "~8h", communityScore: "8.2/10"}})', cards);
 assert.equal(catalogueCard.props['aria-description'], '~8h. Community score 8.2/10');
 assert.equal(typeof catalogueCard.props.onMouseMove, 'function', 'catalogue tiles keep the shared tilt handler');
-assert.match(JSON.stringify(catalogueCard), /"type":"book"/, 'missing catalogue covers use an in-app fallback');
+assert.match(JSON.stringify(catalogueCard), /"type":"poster","props":\{"src":""/, 'missing catalogue covers use an in-app fallback');
 assert.doesNotMatch(JSON.stringify(catalogueCard), /placehold\.co/, 'filtered covers do not make a third-party placeholder request');
+const posterSource = await readFile(new URL('../features/MediaPoster.tsx', import.meta.url), 'utf8');
+let failedPoster = '';
+const posterSandbox = vm.createContext({
+  React: { createElement: (type, props, ...children) => ({ type, props, children }) },
+  BookOpen: 'book', useState: () => [failedPoster, value => { failedPoster = value; }],
+});
+const posterCode = ts.transpileModule(posterSource.replace(/^import .*$/gm, '').replace('export function', 'function'), {
+  compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+const poster = vm.runInContext(posterCode + '\nMediaPoster;', posterSandbox);
+const posterProps = { src: 'https://example.test/poster.jpg', alt: 'Novel', className: '' };
+poster(posterProps).props.onError();
+assert.equal(poster(posterProps).props['aria-label'], 'Novel poster unavailable');
+assert.equal(poster({ ...posterProps, src: 'https://example.test/replacement.jpg' }).type, 'img');
 const tilted = vm.runInContext('AnimeCard({anime: {title: "Tilt"}, onCardClick: open})', cards);
 let measurements = 0;
 const pointer = { clientX: 10, clientY: 20, currentTarget: { getBoundingClientRect() { measurements++; return { width: 100, height: 150, left: 0, top: 0 }; } } };

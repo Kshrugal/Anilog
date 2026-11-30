@@ -16,6 +16,11 @@ const compileService = text => ts.transpileModule(text, { compilerOptions: { tar
 const loadService = async name => import(`data:text/javascript;base64,${Buffer.from(compileService(await readFile(new URL(`../services/${name}.ts`, import.meta.url), 'utf8'))).toString('base64')}`);
 const { readVnJournal, validVnProgress, vnJournalFields, newVnRun, vnDateValid, vnJournalWithTotal } = await loadService('vn-journal');
 const { publicLibraryEntry } = await loadService('profile-identity');
+const { sharedTitleId, titleLinkPath } = await loadService('title-links');
+assert.equal(titleLinkPath('anilist:9253'), '/search?title=anilist%3A9253');
+assert.equal(titleLinkPath('v2002'), '/search?title=v2002');
+assert.equal(titleLinkPath('20'), '/search?title=20');
+for (const raw of ['v0', 'anilist:-1', 'v20/path', 'https://example.com', ' v99', 'v12345678901']) assert.equal(sharedTitleId(raw), '');
 const franchiseUrl = `data:text/javascript;base64,${Buffer.from(compileService(await readFile(new URL('../services/franchises.ts', import.meta.url), 'utf8'))).toString('base64')}`;
 const analyticsSource = compileService(await readFile(new URL('../services/analytics.ts', import.meta.url), 'utf8')).replace(/from ['"]\.\/franchises['"]/, `from '${franchiseUrl}'`);
 const { runtimeFor, exactTime, timeFor } = await import(`data:text/javascript;base64,${Buffer.from(analyticsSource).toString('base64')}`);
@@ -44,10 +49,11 @@ function harness({ failSave = false, missingId = false, mediaPromise, animeOverr
   const sandbox = {
     React: { createElement: (type, attributes, ...children) => ({ type, props: attributes || {}, children }) },
     motion: { div: 'div', button: 'button' },
-    CloseIcon: 'CloseIcon', StarIcon: 'StarIcon', HeartIcon: 'HeartIcon', ClockIcon: 'ClockIcon', MinusIcon: 'MinusIcon', PlusIcon: 'PlusIcon', ChevronDownIcon: 'ChevronDownIcon', runtimeFor, exactTime,
+    CloseIcon: 'CloseIcon', StarIcon: 'StarIcon', HeartIcon: 'HeartIcon', ClockIcon: 'ClockIcon', MinusIcon: 'MinusIcon', PlusIcon: 'PlusIcon', ChevronDownIcon: 'ChevronDownIcon', CopyIcon: 'CopyIcon', runtimeFor, exactTime,
     ThemeContext: {}, useContext: () => ({ theme: { progressbar: 'bg-blue-500', button: 'bg-blue-500' } }),
     useCallback: callback => callback,
-    mediaFollowingId: anime => anime.id || '', MediaFollowing: 'MediaFollowing',
+    mediaFollowingId: anime => anime.id || '', MediaFollowing: 'MediaFollowing', MediaPoster: 'MediaPoster',
+    titleLinkPath, useDialogFocus: () => ({ current: null }),
     readVnJournal, validVnProgress, vnJournalFields, VnJournal: 'VnJournal',
     vnSynopsis: text => text, VN_PLATFORMS: {}, VN_LANGUAGES: {},
     auth: { currentUser: account ? { uid: 'test-owner', isAnonymous: account === 'anonymous' } : null },

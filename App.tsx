@@ -13,6 +13,8 @@ import { createPortal } from "react-dom";
 import { useLocation, useNavigate } from "react-router-dom";
 import { getAniListMedia } from "./services/anilist";
 import { mediaDetailsCache } from "./services/media-cache";
+import { sharedTitleId } from './services/title-links';
+import { MediaPoster } from './features/MediaPoster';
 import { fetchVnDetails } from "./services/vndb";
 import { usePublicLibrary } from './features/usePublicLibrary';
 import { usePrivateAppearance } from './features/usePrivateAppearance';
@@ -71,7 +73,6 @@ import {
   FileText as DocumentTextIcon,
   Compass as CompassIcon,
   Bell as BellIcon,
-  BookOpen as BookOpenIcon,
   CalendarDays as ScheduleIcon,
   Layers3 as DecksIcon,
   Menu as MenuIcon,
@@ -676,7 +677,7 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
                   anime.attributes?.posterImage?.large || 
                   anime.attributes?.posterImage?.medium || 
                   anime.attributes?.posterImage?.original || 
-                  (catalogueMeta ? '' : `https://placehold.co/300x450?text=${encodeURIComponent(title)}`);
+                  '';
     const progress = anime.watchedEpisodes ?? 0;
     const total = anime.totalEpisodes || anime.episodeCount || anime.attributes?.episodeCount || 0;
     const score = anime.score || 0;
@@ -724,7 +725,7 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
                 {/* Hover Glow Background */}
                 <div className={`absolute inset-0 opacity-0 group-hover:opacity-10 transition-opacity bg-gradient-to-r ${theme.gradient}`}></div>
 
-                <img src={image || "https://placehold.co/100x150?text=?"} className="w-12 h-16 object-cover rounded-md shadow-md z-10" loading="lazy" alt={title} referrerPolicy="no-referrer" />
+                <MediaPoster src={image} className="z-10 h-16 w-12 shrink-0 rounded-md object-cover shadow-md" alt={title} />
                 <div className="flex-grow min-w-0 z-10">
                     <h4 className="flex items-center gap-2 font-bold text-white truncate group-hover:text-blue-400 transition-colors">{favorite && <HeartIcon className="h-3.5 w-3.5 shrink-0 fill-pink-500 text-pink-500" />}{title}</h4>
                     <div className="flex items-center gap-2 text-xs text-gray-400 mt-1">
@@ -778,7 +779,7 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
                 style={{ rotateX, rotateY, transformStyle: "preserve-3d" }}
                 className="relative aspect-[2/3] rounded-xl overflow-hidden mb-3 shadow-lg border border-white/5 bg-gray-900"
             >
-                {image ? <img src={image} className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110 motion-reduce:transform-none" loading="lazy" decoding="async" alt={title} referrerPolicy="no-referrer" /> : <div aria-hidden="true" className="grid h-full place-items-center bg-[#171b24] text-gray-500"><BookOpenIcon size={30} /></div>}
+                <MediaPoster src={image} className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110 motion-reduce:transform-none" alt={title} />
                 
                 <motion.div style={{ background: sheenGradient }} className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none z-20 mix-blend-overlay" />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent opacity-60 group-hover:opacity-80 transition-opacity z-10"></div>
@@ -1229,7 +1230,11 @@ export default function App() {
   const [username, setUsername] = useState("");
   const [loading, setLoading] = useState(Boolean(auth));
   const [viewTargetUser, setViewTargetUser] = useState(null);
-  const [guestMode, setGuestMode] = useState(() => !auth || sessionStorage.getItem('anilog_guest') === 'true');
+  const page = getPageFromPath(location.pathname);
+  const sharedTitle = page === 'search' ? sharedTitleId(new URLSearchParams(location.search).get('title')) : '';
+  const [guestPreference, setGuestMode] = useState(() => !auth || sessionStorage.getItem('anilog_guest') === 'true');
+  const [signInTitle, setSignInTitle] = useState('');
+  const guestMode = guestPreference || (!loading && Boolean(sharedTitle) && signInTitle !== sharedTitle && (!currentUser || currentUser.isAnonymous));
   const publicLibraryError = usePublicLibrary(db, appId, guestMode ? null : userId);
   const ownIdentity = useProfileIdentity(db, appId, guestMode ? null : userId);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -1238,7 +1243,6 @@ export default function App() {
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const closeNotifications = useCallback(() => setIsNotificationsOpen(false), []);
   const followInbox = useFollowInbox(db, appId, guestMode ? null : userId, isNotificationsOpen);
-  const page = getPageFromPath(location.pathname);
   const targetProfileUid = useMemo(() => {
     if (page !== 'user_profile') return null;
     try {
@@ -1281,14 +1285,16 @@ export default function App() {
   const enterGuestMode = useCallback(() => {
     sessionStorage.setItem('anilog_guest', 'true');
     setGuestMode(true);
-    navigate('/discover');
-  }, [navigate]);
+    setSignInTitle('');
+    if (!sharedTitle) navigate('/discover');
+  }, [navigate, sharedTitle]);
 
   const leaveGuestMode = useCallback(() => {
     sessionStorage.removeItem('anilog_guest');
     setGuestMode(false);
-    navigate('/');
-  }, [navigate]);
+    if (sharedTitle) setSignInTitle(sharedTitle);
+    else navigate('/');
+  }, [navigate, sharedTitle]);
   
   // Persistent State
   const [themeId, setThemeId] = useState(() => localStorage.getItem('anilog_theme') || 'neon');
@@ -1538,7 +1544,7 @@ export default function App() {
       <>
         <PreviewBanner />
         <Suspense fallback={<PageLoadingFallback />}>
-          <AuthPage db={db} setPage={setPage} showToast={showToast} onContinueGuest={enterGuestMode} />
+          <AuthPage db={db} setPage={nextPage => { setSignInTitle(''); if (!sharedTitle) setPage(nextPage); }} showToast={showToast} onContinueGuest={enterGuestMode} />
         </Suspense>
       </>
     );
@@ -1560,7 +1566,7 @@ export default function App() {
       case "home": return guestMode
         ? <DiscoveryPage db={db} userId={userId} username={username} readOnly />
         : <HomePage key={userId} db={db} userId={userId} username={username} showToast={showToast} />;
-      case "search": return <SearchPage db={db} userId={userId} username={username} onConfetti={triggerConfetti} showToast={showToast} readOnly={guestMode} />;
+      case "search": return <SearchPage db={db} userId={userId} username={username} onConfetti={triggerConfetti} onSignIn={auth ? leaveGuestMode : undefined} onDismissSharedTitle={guestMode ? enterGuestMode : undefined} readOnly={guestMode} />;
       case "discovery": return <DiscoveryPage db={db} userId={userId} username={username} readOnly={guestMode} />;
       case "stats": return guestMode
         ? <DiscoveryPage db={db} userId={userId} username={username} readOnly />
