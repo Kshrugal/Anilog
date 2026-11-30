@@ -1601,7 +1601,7 @@ export default function App() {
     <ErrorBoundary>
       <MotionConfig reducedMotion={reducedMotion ? 'always' : 'never'}>
       <ThemeContext.Provider value={{ theme, setThemeId, viewMode, setViewMode, showTrail, setShowTrail, setPage, sidebarCollapsed, setSidebarCollapsed, density, setDensity, showQuickTip, setShowQuickTip, showAmbient, setShowAmbient, backdrop, setBackdrop, reduceEffects, setReduceEffects, solidSurfaces, setSolidSurfaces }}>
-      <div className="min-h-screen bg-[#050505] text-gray-100 font-sans flex flex-col relative overflow-hidden selection:bg-white/20" style={{ '--scene-accent': theme.scrollbarThumb } as React.CSSProperties}>
+      <div className="min-h-screen bg-[#050505] text-gray-100 font-sans flex flex-col relative overflow-x-clip selection:bg-white/20" style={{ '--scene-accent': theme.scrollbarThumb } as React.CSSProperties}>
         <ToastContainer toasts={toasts.filter(toast => !toast.action || (!guestMode && toast.action.userId === userId))} removeToast={removeToast} />
         <CommandPalette isOpen={isCmdOpen} onClose={() => setIsCmdOpen(false)} setPage={setPage} setThemeId={setThemeId} userId={guestMode ? null : userId} />
         

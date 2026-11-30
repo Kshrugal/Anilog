@@ -109,18 +109,17 @@ const dashboardSource = await readFile(new URL('../features/Analytics.tsx', impo
 const tree = ts.createSourceFile('Analytics.tsx', dashboardSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const declarations = tree.statements.filter(ts.isImportDeclaration).length;
 const body = tree.statements.slice(declarations).map(n => n.getText(tree).replace(/^export /, '')).join('\n');
-function render(tab, format = 'all', data = entries, { editableGroups = true, preferences } = {}) {
+function render(tab, format = 'all', data = entries, { editableGroups = true, preferences, selectedInsight, spotlight } = {}) {
   let index = 0;
-  const state = { 1: tab, ...(format ? { 3: format } : {}) };
+  const state = { 1: tab, ...(format ? { 3: format } : {}), ...(selectedInsight ? { 9: selectedInsight } : {}), ...(spotlight ? { 11: spotlight } : {}) };
   const iconBindings = Object.fromEntries(dashboardSource.match(/import \{([^}]+)\} from 'lucide-react'/)[1].split(',').map(name => name.trim()).map(name => [name, icons[name]]));
   const binding = { React, ...helpers, ...iconBindings, useFranchiseCatalogue: () => ({ catalogue: {}, state: { loading: false, done: 0, total: data.length }, retry() {} }), useEffect() {}, useMemo: callback => callback(), useState: initial => [Object.hasOwn(state, index) ? state[index++] : (index++, typeof initial === 'function' ? initial() : initial), () => {}], localStorage: { getItem: key => key === 'anilog:stats-view:test' ? JSON.stringify(preferences) : '{}' } };
   const js = compile(body).replace(/export \{\};?/, '');
-  binding.RuntimeAudit = () => React.createElement('div', null, 'Runtime audit');
   const Dashboard = new Function(...Object.keys(binding), `${js}\nreturn AnalyticsDashboard;`)(...Object.values(binding));
   return renderToStaticMarkup(React.createElement(Dashboard, { entries: data, userId: 'test', editableGroups, onSelect() {} }));
 }
 test('all analytics tabs render real fixture and empty states without invalid numbers', () => {
-  for (const tab of ['overview', 'franchises', 'timeline', 'lab', 'runtimes']) for (const data of [entries, []]) {
+  for (const tab of ['overview', 'franchises', 'timeline', 'insights']) for (const data of [entries, []]) {
     const html = render(tab, 'all', data); assert.ok(!/NaN|Infinity/.test(html)); assert.match(html, /Counting &amp; estimates/);
   }
   assert.match(render('overview'), /stats-score-chart/);
@@ -128,18 +127,18 @@ test('all analytics tabs render real fixture and empty states without invalid nu
   assert.match(render('overview'), /stats-time-tile/);
   assert.match(render('overview'), /class="stats-media"/);
   assert.match(render('franchises'), /Edit group for Story/);
-  assert.match(render('lab'), /Daily minutes/);
+  assert.match(render('overview'), /Library highlights/);
+  assert.doesNotMatch(render('overview'), /Time Lab|Time by genre|Runtime audit/);
   assert.match(render('timeline'), /Completion year/);
   assert.match(render('timeline'), /datetime="2026-11-01"/i);
 });
 test('saved Stats preferences are opt-in and own-account only', () => {
-  const preferences = { remember: true, format: 'manga', daily: 75, dailyChapters: 30, repeats: true };
-  const owner = render('lab', null, entries, { preferences });
-  assert.match(owner, /value="30" selected="">30 chapters per day/);
-  assert.doesNotMatch(owner, /Daily minutes/);
+  const preferences = { remember: true, format: 'manga', repeats: true };
+  const owner = render('overview', null, entries, { preferences });
+  assert.match(owner, /value="manga" selected="">Manga/);
   assert.match(owner, /Rewatches included/);
-  const visitor = render('lab', null, entries, { preferences, editableGroups: false });
-  assert.match(visitor, /aria-label="Daily minutes"[^>]*value="45"/);
+  const visitor = render('overview', null, entries, { preferences, editableGroups: false });
+  assert.match(visitor, /value="all" selected="">All media/);
   assert.doesNotMatch(visitor, /Remember my Stats preferences|Rewatches included/);
   assert.doesNotMatch(render('franchises', 'all', entries, { editableGroups: false }), /Edit group for/);
 });
@@ -151,16 +150,16 @@ test('shared Stats dashboard shows manga progress throughout personal and public
     assert.match(overview, /Chapters read/);
     assert.match(overview, /Most time by universe/);
     assert.doesNotMatch(overview, /Most chapters by universe/);
-    assert.match(overview, /Genre chart measure/);
+    assert.match(overview, /Library highlights/);
     const manga = render('overview', 'manga', mangaEntries, options);
     assert.match(manga, /Reading by universe/);
-    assert.match(manga, /Chapters by genre/);
+    assert.match(manga, /Library insights/);
     assert.doesNotMatch(manga, /Known time|Completed anime<\/dt>/);
     const franchises = render('franchises', 'manga', mangaEntries, options);
     assert.match(franchises, /value="chapters" selected="">Chapters read/);
     assert.match(franchises, /200 chapters read/);
     assert.match(render('timeline', 'manga', mangaEntries, options), /<time dateTime="2026-11-01">|200 chapters read/i);
-    assert.match(render('lab', 'manga', mangaEntries, options), /Remaining known manga queue/);
+    assert.match(render('insights', 'manga', mangaEntries, options), /Unrated completions/);
   }
 });
 test('the overview time ranking shows hours, while the manga filter ranks chapters', () => {
@@ -171,12 +170,26 @@ test('the overview time ranking shows hours, while the manga filter ranks chapte
   ];
   const overview = render('overview', 'all', data);
   assert.equal((overview.match(/class="stats-time-grid"/g) || []).length, 1);
-  assert.match(overview, /class="stats-time-tile" aria-label="Naruto, 2h\. View franchise"/);
-  assert.doesNotMatch(overview, /chapters\. View franchise/);
+  assert.match(overview, /class="stats-time-tile" aria-label="Naruto, 2h\. Explore titles"/);
+  assert.doesNotMatch(overview, /chapters\. Explore titles/);
   const series = render('overview', 'all', data, { preferences: { remember: true, grouping: 'franchise' } });
   assert.match(series, /Most time by series/);
   assert.match(render('overview', 'all', data.slice(1)), /No known time for this selection/);
   const mangaOnly = render('overview', 'manga', data);
   assert.match(mangaOnly, /Reading by universe/);
-  assert.ok(mangaOnly.indexOf('950 chapters. View franchise') < mangaOnly.indexOf('200 chapters. View franchise'));
+  assert.ok(mangaOnly.indexOf('950 chapters. Explore titles') < mangaOnly.indexOf('200 chapters. Explore titles'));
+});
+
+test('insight shelves rank real saved progress and skip open-ended or unstarted titles', () => {
+  const data = [
+    { id: 'a', title: 'Near finish anime', status: 'watching', watchedEpisodes: 9, totalEpisodes: 10 },
+    { id: 'v12', title: 'Near finish VN', status: 'reading', watchedEpisodes: 95 },
+    { id: 'manga:17', title: 'Open manga', status: 'reading', watchedEpisodes: 80 },
+    { id: '18', title: 'Planned title', status: 'planned', watchedEpisodes: 8, totalEpisodes: 10 },
+  ];
+  const html = render('insights', 'all', data, { selectedInsight: 'finish' });
+  assert.match(html, /90% complete/);
+  assert.match(html, /95% complete/);
+  assert.ok(html.indexOf('Near finish VN') < html.indexOf('Near finish anime'));
+  assert.doesNotMatch(html, /Open manga|Planned title/);
 });

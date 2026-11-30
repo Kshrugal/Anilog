@@ -57,7 +57,8 @@ test('manga detail requests reuse the title lookup for publication data and crea
   assert.deepEqual(attributes.creators, [{ id: 13161, name: 'Masashi Kishimoto', role: 'Story & Art' }]);
   assert.equal(fetch.mock.calls.length, 1);
   const request = JSON.parse(fetch.mock.calls[0].arguments[1].body);
-  assert.match(request.query, /volumes\s+startDate/);
+  assert.match(request.query, /volumes\s+endDate/);
+  assert.match(request.query, /startDate \{ year month \}/);
   assert.match(request.query, /staff\(perPage: 12, sort: RELEVANCE\)/);
   assert.doesNotMatch(request.query, /streamingEpisodes|voiceActors/);
   assert.equal(api.mapAniListMedia({ ...manga, status: 'HIATUS' }).attributes.volumeCount, 0);

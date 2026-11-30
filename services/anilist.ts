@@ -136,7 +136,6 @@ export async function getAniListMedia(id: string | number) {
   const type = key.startsWith('manga:') ? 'MANGA' : 'ANIME';
   const detailFields = type === 'MANGA' ? `
       volumes
-      startDate { year month }
       endDate { year month }
       staff(perPage: 12, sort: RELEVANCE) { edges { role node { id name { full } } } }
     ` : `
@@ -151,6 +150,7 @@ export async function getAniListMedia(id: string | number) {
     Media(id: $id, type: $type, isAdult: false) {
       ${MEDIA_FIELDS}
       ${detailFields}
+      startDate { year month }
       externalLinks { id site url type icon color }
       relations { edges { relationType node { ${MEDIA_FIELDS} } } }
       characters(sort: [ROLE, FAVOURITES_DESC], perPage: 12) {

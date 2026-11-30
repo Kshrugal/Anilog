@@ -245,7 +245,7 @@ assert.equal(manga.writes[0].data.mediaType, 'manga');
 assert.equal(manga.writes[1].data.context, 'read chapters 12–16 of');
 assert.equal(manga.activity.length, 0);
 
-const factsOf = editor => Object.fromEntries(editor.nodes().find(node => node.props.className === 'media-manga-facts')
+const factsOf = editor => Object.fromEntries(editor.nodes().find(node => node.props.className === 'media-catalogue-facts')
   .children.flat().filter(Boolean).map(fact => fact.children.map(child => child.children[0])));
 const mangaCatalogue = harness({ readOnly: true, animeOverride: { title: 'Naruto', kitsuId: 'anilist:30011', mediaType: 'manga' }, mediaPromise: Promise.resolve({ attributes: {
   chapterCount: 700, volumeCount: 72, status: 'FINISHED', publicationStart: 'Sep 1999', publicationEnd: 'Nov 2014', averageRating: '80',
@@ -316,3 +316,15 @@ for (const [episodes, expected] of [[6, 'watched episode 6 of'], [4, undefined]]
   await editor.saveButton().props.onClick();
   assert.equal(editor.activity.find(entry => entry.type === 'progress')?.context, expected);
 }
+
+
+const animeFacts = harness({ readOnly: true, animeOverride: { id: 'anilist:123', title: 'TV title' }, mediaPromise: Promise.resolve({ attributes: {
+  episodeCount: 12, episodeLength: 24, status: 'FINISHED', publicationStart: 'Oct 2024', studios: [{ name: 'Example studio' }],
+} }) });
+await animeFacts.flush();
+assert.deepEqual(factsOf(animeFacts), { Episodes: '12', 'Per episode': '24m', Premiere: 'Oct 2024', Status: 'Finished airing', Studio: 'Example studio' });
+const vnFacts = harness({ readOnly: true, animeOverride: { id: 'v123', title: 'VN title' }, mediaPromise: Promise.resolve({ attributes: {
+  estimatedLengthMinutes: 1500, released: '2009-10-15', developers: ['Example developer'], averageRating: 89,
+} }) });
+await vnFacts.flush();
+assert.deepEqual(factsOf(vnFacts), { 'Estimated playtime': '25h', 'First release': '2009-10-15', Developer: 'Example developer', 'Community score': '8.9/10' });

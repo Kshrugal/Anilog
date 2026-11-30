@@ -64,7 +64,7 @@ export function mapVnRecord(raw: any) {
     id: raw.id as string, kitsuId: raw.id as string, title, canonicalTitle: title, alternateTitle: raw.alttitle || '', imageUrl, provider: 'vndb', mediaType: 'vn',
     totalEpisodes: 0, showType: 'Visual Novel', synopsis, posterImage: poster,
     rating, length: VN_LENGTHS[raw.length] || '', minutes, released, languages, platforms,
-    attributes: { canonicalTitle: title, posterImage: poster, showType: 'Visual Novel', episodeCount: 0, estimatedLengthMinutes: minutes, averageRating: rating, synopsis, released, languages, platforms },
+    attributes: { canonicalTitle: title, posterImage: poster, showType: 'Visual Novel', episodeCount: 0, estimatedLengthMinutes: minutes, averageRating: rating, lengthLabel: VN_LENGTHS[raw.length] || '', synopsis, released, languages, platforms },
   };
 }
 
@@ -95,7 +95,7 @@ export async function browseVns(term: string, options: Filters, page: number, si
 
 export async function fetchVnDetails(id: string) {
   if (!/^v\d+$/.test(id)) throw new Error('Invalid VNDB title ID.');
-  const data = await queryVn({ filters: ['id', '=', id], fields: `${FIELDS},description,${HEADER_FIELDS}`, results: 1 }, AbortSignal.timeout(15_000));
+  const data = await queryVn({ filters: ['id', '=', id], fields: `${FIELDS},description,developers.name,${HEADER_FIELDS}`, results: 1 }, AbortSignal.timeout(15_000));
   const record = data.results?.[0];
   const vn = mapVnRecord(record);
   if (!vn || vn.id !== id) throw new Error('Visual novel not found.');
@@ -104,5 +104,6 @@ export async function fetchVnDetails(id: string) {
     return Number.isInteger(width) && Number.isInteger(height) && width >= 640 && height > 0 && width / height >= 1.35
       && image.sexual === 0 && image.violence === 0 && Boolean(vnCover(image));
   });
-  return { ...vn, attributes: { ...vn.attributes, coverImage: screenshot ? { original: vnCover(screenshot) } : undefined } };
+  const developers = Array.isArray(record.developers) ? record.developers.map(item => item?.name).filter((name): name is string => typeof name === 'string' && !!name.trim()) : [];
+  return { ...vn, attributes: { ...vn.attributes, developers: [...new Set(developers)].slice(0, 2), coverImage: screenshot ? { original: vnCover(screenshot) } : undefined } };
 }
