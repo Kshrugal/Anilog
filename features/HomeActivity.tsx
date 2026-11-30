@@ -55,16 +55,15 @@ export function HomeActivity({ db, appId, userId, accentText, onOpen, onSelectTi
   }, [db, appId, userId, filter]);
 
   const portraits = useCommunityPortraits(db, appId, items.map(item => item.userId));
-  return <section aria-labelledby="home-activity-heading" className="min-w-0 rounded-3xl border border-white/10 bg-white/[0.035] px-5 py-4">
+  return <section aria-labelledby="home-activity-heading" className="anilog-surface min-w-0 rounded-3xl px-5 py-4">
     <div className="flex items-center justify-between gap-3">
       <h3 id="home-activity-heading" className="text-sm font-bold text-white">Recent activity</h3>
       <button type="button" onClick={onOpen} className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold transition-colors hover:bg-white/10 hover:text-white ${accentText}`}>
         View activity <ArrowRight size={14} aria-hidden="true" />
       </button>
     </div>
-    <div role="group" aria-label="Filter activity" className="mb-1 mt-2 flex flex-wrap gap-1.5">
+    <div role="group" aria-label="Filter activity" className="anilog-segments mb-1 mt-2">
       {activityFilters.map(option => <button key={option.id} type="button" aria-pressed={filter === option.id}
-        className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${filter === option.id ? 'border-white bg-white text-black' : 'border-white/10 bg-white/5 text-gray-300 hover:bg-white/10 hover:text-white'}`}
         onClick={() => {
           if (filter === option.id) return;
           setItems([]);

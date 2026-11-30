@@ -905,7 +905,7 @@ function CommandPalette({ isOpen, onClose, setPage, setThemeId, userId }) {
             <motion.div 
                 initial={{ opacity: 0, scale: 0.9, y: -20 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
-                className="w-full max-w-lg bg-[#0a0a0a]/90 backdrop-blur-xl border border-white/10 rounded-2xl shadow-2xl overflow-hidden"
+                className="anilog-glass w-full max-w-lg rounded-2xl overflow-hidden"
                 onClick={e => e.stopPropagation()}
             >
                 <div className="border-b border-white/10 p-4 flex items-center gap-3">
@@ -1141,8 +1141,8 @@ function NotificationCenter({ db, userId, onClose, setPage, openUserProfile, onO
 
   return createPortal(
     <div className="fixed inset-0 z-[120] bg-black/50" onClick={onClose}>
-      <motion.aside initial={{ opacity: 0, x: 30 }} animate={{ opacity: 1, x: 0 }} className="absolute right-3 top-20 flex max-h-[calc(100vh-6rem)] w-[min(420px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-xl border border-[#303640] bg-[#101318] shadow-2xl" onClick={event => event.stopPropagation()}>
-        <div className="flex items-center justify-between border-b border-white/5 p-4"><h2 className="text-lg font-bold text-white">Notifications</h2><button autoFocus aria-label="Close notifications" title="Close notifications" onClick={onClose} className="rounded-lg p-2 text-gray-400 hover:bg-white/5 hover:text-white"><CloseIcon size={17} /></button></div>
+      <motion.aside initial={{ opacity: 0, x: 30 }} animate={{ opacity: 1, x: 0 }} className="anilog-glass absolute right-3 top-20 flex max-h-[calc(100dvh-6rem)] w-[min(420px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl text-gray-100" onClick={event => event.stopPropagation()}>
+        <div className="flex items-center justify-between border-b border-white/5 p-4"><h2 className="text-lg font-bold text-white">Notifications</h2><button autoFocus aria-label="Close notifications" title="Close notifications" onClick={onClose} className="anilog-toolbar-icon"><CloseIcon size={17} /></button></div>
         <div className="overflow-y-auto p-2">
           {noticeError && <p role="alert" className="px-3 py-2 text-sm text-gray-400">Notifications could not be loaded.</p>}
           {reactionNotices.length > 0 && <section aria-label="Activity notifications" className="border-b border-white/10 pb-2">
@@ -1211,11 +1211,11 @@ function HeaderTools({ guestMode, setPage, onCommands, onNotifications, unreadNo
   return (
     <>
       <div className="hidden items-center space-x-2 sm:flex">
-        {tools.map(({ label, Icon, action, unread }) => <motion.button key={label} whileTap={{ scale: 0.9 }} onClick={action} title={label} aria-label={unread ? 'Notifications, unread' : label} className="relative p-2 rounded-full text-gray-400 hover:text-white hover:bg-white/5"><Icon className="w-5 h-5" />{unread && unreadDot}</motion.button>)}
+        {tools.map(({ label, Icon, action, unread }) => <motion.button key={label} whileTap={{ scale: 0.9 }} onClick={action} title={label} aria-label={unread ? 'Notifications, unread' : label} className="anilog-toolbar-icon relative"><Icon className="w-5 h-5" />{unread && unreadDot}</motion.button>)}
       </div>
       <div ref={menuRef} className="relative sm:hidden">
-        <motion.button ref={triggerRef} type="button" whileTap={{ scale: 0.9 }} onClick={() => setIsOpen(open => !open)} title="More tools" aria-label={unreadNotifications ? 'More tools, unread notifications' : 'More tools'} aria-expanded={isOpen} aria-controls="header-tools-menu" className="relative flex h-8 w-8 items-center justify-center rounded-full text-gray-400 hover:text-white hover:bg-white/5"><MenuIcon className="h-5 w-5" />{unreadNotifications && unreadDot}</motion.button>
-        {isOpen && <nav id="header-tools-menu" aria-label="More tools" className="absolute right-0 top-full z-50 mt-2 w-48 rounded-xl border border-white/10 bg-[#0a0a0a]/95 p-2 shadow-2xl backdrop-blur-2xl">
+        <motion.button ref={triggerRef} type="button" whileTap={{ scale: 0.9 }} onClick={() => setIsOpen(open => !open)} title="More tools" aria-label={unreadNotifications ? 'More tools, unread notifications' : 'More tools'} aria-expanded={isOpen} aria-controls="header-tools-menu" className="anilog-toolbar-icon relative"><MenuIcon className="h-5 w-5" />{unreadNotifications && unreadDot}</motion.button>
+        {isOpen && <nav id="header-tools-menu" aria-label="More tools" className="anilog-glass absolute right-0 top-full z-50 mt-2 w-48 rounded-2xl p-2">
           {tools.map(({ label, Icon, action, unread }) => <button key={label} type="button" aria-label={unread ? 'Notifications, unread' : undefined} onClick={() => { setIsOpen(false); triggerRef.current?.focus(); action(); }} className="relative flex w-full items-center gap-3 rounded-lg p-3 text-left text-sm text-gray-300 hover:bg-white/10 hover:text-white"><Icon className="h-5 w-5" />{label}{unread && unreadDot}</button>)}
         </nav>}
       </div>
@@ -1609,10 +1609,10 @@ export default function App() {
             </button>
             <div className="ml-auto flex shrink-0 items-center space-x-0.5 sm:space-x-2">
               <HeaderTools guestMode={guestMode} setPage={setPage} onCommands={() => setIsCmdOpen(true)} onNotifications={() => setIsNotificationsOpen(true)} unreadNotifications={followInbox.unread} />
-              {!guestMode && <motion.button whileTap={{ scale: 0.9 }} onClick={() => openUserProfile({ uid: userId, username })} title="Profile" aria-label="Profile" className={`p-2 rounded-full transition-all duration-300 ${page === "user_profile" && targetProfileUid === userId ? `bg-white/10 text-white ${theme.glow}` : "text-gray-400 hover:text-white hover:bg-white/5"}`}>
+              {!guestMode && <motion.button whileTap={{ scale: 0.9 }} onClick={() => openUserProfile({ uid: userId, username })} title="Profile" aria-label="Profile" className={`anilog-toolbar-icon ${page === "user_profile" && targetProfileUid === userId ? `bg-white/10 text-white ${theme.glow}` : ""}`}>
                 {ownIdentity.identity.avatar.url ? <IdentityImage image={ownIdentity.identity.avatar} className="h-6 w-6 rounded-full" /> : <ProfileIcon />}
               </motion.button>}
-              {guestMode && <motion.button whileTap={{ scale: 0.9 }} onClick={leaveGuestMode} title="Sign in" className="p-2 rounded-full text-gray-400 hover:text-red-400 hover:bg-white/5 transition-colors">
+              {guestMode && <motion.button whileTap={{ scale: 0.9 }} onClick={leaveGuestMode} title="Sign in" className="anilog-toolbar-icon">
                 <LogoutIcon />
               </motion.button>}
             </div>
@@ -1640,7 +1640,7 @@ export default function App() {
 
         {/* Floating Magnetic Navigation Dock */}
         <div className="fixed bottom-[max(1.5rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-40 max-w-[calc(100%-1rem)]">
-          <div className="relative flex items-center gap-2 px-3 py-2 bg-[#0a0a0a]/60 backdrop-blur-2xl rounded-2xl border border-white/10 shadow-2xl">
+          <div className="anilog-glass anilog-dock">
             {(guestMode ? ['search'] : ['home', 'search', 'social', 'stats']).map((navItem) => {
               const isActive = page === navItem;
               return (
@@ -1652,12 +1652,12 @@ export default function App() {
                       whileHover={{ scale: 1.1, y: -2 }}
                       whileTap={{ scale: 0.95 }} 
                       onClick={() => setPage(navItem)} 
-                      className={`relative shrink-0 p-3 rounded-xl transition-all duration-300 group overflow-hidden ${isActive ? "text-white" : "text-gray-500 hover:text-white"}`}
+                      className={`anilog-toolbar-icon relative shrink-0 transition-colors group overflow-hidden ${isActive ? "text-white" : ""}`}
                   >
                       {isActive && (
                           <motion.div 
                               layoutId="nav-glow"
-                              className={`absolute inset-0 rounded-xl bg-white/10 shadow-[0_0_20px_rgba(255,255,255,0.1)]`}
+                              className="anilog-dock-selection absolute inset-0 rounded-full"
                               transition={{ type: "spring", bounce: 0.2, duration: 0.6 }}
                           />
                       )}

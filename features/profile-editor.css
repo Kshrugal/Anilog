@@ -58,10 +58,9 @@
 .pie-picker > .pie-segments { margin-bottom:16px; }
 .pie-picker-toolbar { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:6px 10px; margin-bottom:12px; }
 .pie-source-tabs { display:flex; flex-wrap:wrap; align-items:center; gap:2px 17px; }
-.pie-source-tabs button { display:flex; align-items:center; gap:6px; font-size:12px; padding:7px 0; color:#73737e; }
+.pie-source-tabs button { display:flex; align-items:center; gap:6px; min-height:var(--control-height); font-size:12px; padding:7px 0; color:#a1a1aa; }
 .pie-source-tabs button[aria-pressed=true] { color:#e4e4e7; }
 .pie-source-tabs button[aria-pressed=true] svg { color:var(--editor-accent); }
-.pie-dialog select { max-width:100%; color:#d4d4d8; background:#111115; border:1px solid #ffffff15; border-radius:6px; padding:7px 9px; font-size:12px; }
 .pie-search { display:flex; align-items:center; gap:10px; min-width:0; border:1px solid #ffffff18; border-radius:6px; background:#ffffff04; padding:2px 4px 2px 12px; margin:0 0 18px; }
 .pie-search > svg { color:#666671; flex-shrink:0; }
 .pie-search input { width:100%; min-width:0; background:transparent; outline:0; padding:10px 0; color:#eee; font-size:13px; }

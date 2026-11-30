@@ -28,6 +28,25 @@ test('separate listing counts and reproducible legacy grouping, without non-Lati
   assert.ok(result.groups.find(g => g.name === '星')); assert.ok(result.groups.find(g => g.name === '夜'));
   assert.equal(result.statuses.paused, 1); assert.equal(result.statuses.watching, 1); assert.equal(result.statuses.planned, 1);
 });
+test('completed anime uses exact identities across catalogues and keeps individual seasons and specials', () => {
+  const completed = [
+    { kitsuId: 'anilist:20', title: 'Naruto', status: 'completed', repeatCount: 5 },
+    { kitsuId: '9', title: 'Naruto', status: 'COMPLETED' },
+    { kitsuId: 'kitsu:10', anilistId: 20, title: 'Naruto', status: 'completed' },
+    { kitsuId: 'anilist:1735', title: 'Naruto: Shippuden', status: 'completed' },
+    { kitsuId: 'anilist:12345', title: 'Naruto', status: 'completed' },
+    { kitsuId: 'manga:30011', title: 'Naruto', status: 'completed' },
+    { id: '55', title: 'Visual Novel', status: 'completed', attributes: { mediaType: 'vn' } },
+    { kitsuId: 'anilist:42', title: 'Still watching', status: 'watching', watchedEpisodes: 12, totalEpisodes: 12 },
+  ];
+  const catalogue = { 'anilist:20': { key: 'anilist:20', title: 'Naruto', type: 'ANIME', aliases: ['kitsu:9'] } };
+  const result = analyze(completed, {}, true, { catalogue });
+  assert.equal(result.completedAnime, 3);
+  assert.equal(result.completedAnimeListings, 5);
+  assert.equal(result.completedManga, 1);
+  assert.equal(result.completedVns, 1);
+  assert.equal(analyze(completed).completedAnime, 4, 'unverified titles remain separate');
+});
 test('numeric bounded progress, real VN logged hours only, explicit repeat assumption', () => {
   const result = analyze(entries);
   assert.equal(result.episodes, 29); assert.equal(result.minutes, 540);

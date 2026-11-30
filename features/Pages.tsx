@@ -67,6 +67,7 @@ import {
   Plus as PlusIcon,
   Minus as MinusIcon,
   ChevronDown as ChevronDownIcon,
+  SlidersHorizontal as FiltersIcon,
 } from 'lucide-react';
 import {
   APP_NAME, KITSU_API_URL,
@@ -172,7 +173,7 @@ export function AuthPage({ db, setPage, showToast, onContinueGuest }) {
   return (
     <div className="flex items-center justify-center min-h-screen relative overflow-hidden">
       <StarField active={true} />
-      <div className="relative w-full max-w-md p-8 space-y-8 bg-black/40 backdrop-blur-xl border border-white/10 rounded-3xl shadow-2xl z-10">
+      <div className="anilog-glass relative w-full max-w-md p-8 space-y-8 rounded-3xl z-10">
         <div className="text-center space-y-2">
           <h1 className="text-5xl font-black text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-purple-400 tracking-tighter">
             {APP_NAME}
@@ -395,7 +396,7 @@ export function HomePage({ db, userId, username, showToast }) {
           </h2>
           <p className="text-gray-500 text-sm">Welcome back, {username}.</p>
         </div>
-        <button type="button" onClick={() => setPage('search')} className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-white/15 bg-white/5 px-3 py-2.5 text-xs font-semibold text-gray-200 hover:bg-white/10"><PlusIcon size={15} />Add title</button>
+        <button type="button" onClick={() => setPage('search')} className="anilog-control shrink-0"><PlusIcon size={16} aria-hidden="true" />Add title</button>
       </div>
 
       <div className={`grid gap-4 ${heroAnime && !loading && !error ? 'lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]' : ''}`}>
@@ -405,9 +406,9 @@ export function HomePage({ db, userId, username, showToast }) {
 
       <div className="space-y-3">
         <div className="flex items-center justify-between gap-3">
-            <div className="flex min-w-0 overflow-x-auto no-scrollbar gap-2 p-2 -mx-2">
+            <div role="group" aria-label="Library status" className="home-status-strip no-scrollbar">
                 {statusTabs.map((status) => (
-                <motion.button whileTap={{ scale: 0.95 }} key={status} aria-pressed={statusFilter === status} aria-label={`${homeStatusLabel(status, mediaFilter)}: ${loading ? 'loading' : statusCounts[status]} titles`} onClick={() => { setStatusFilter(status); setSelectedIds([]); }} className={`px-6 py-2.5 capitalize font-bold rounded-full text-sm transition-all whitespace-nowrap ${statusFilter === status ? "bg-white text-black shadow-lg scale-105" : "bg-white/5 text-gray-400 hover:bg-white/10 hover:text-white border border-white/5"}`}>
+                <motion.button whileTap={{ scale: 0.95 }} key={status} aria-pressed={statusFilter === status} aria-label={`${homeStatusLabel(status, mediaFilter)}: ${loading ? 'loading' : statusCounts[status]} titles`} onClick={() => { setStatusFilter(status); setSelectedIds([]); }} className="anilog-segment home-status-filter">
                     {homeStatusLabel(status, mediaFilter)}<span className="home-status-count">{loading ? '--' : statusCounts[status]}</span>
                 </motion.button>
                 ))}
@@ -424,62 +425,61 @@ export function HomePage({ db, userId, username, showToast }) {
                     setShowDecider(true);
                 }}
                 aria-label="Decide what to watch"
-                className={`shrink-0 p-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white shadow-lg`}
+                className="anilog-control home-decide"
                 title="Decide what to watch"
             >
-                <DiceIcon />
+                <DiceIcon size={19} aria-hidden="true" />
             </motion.button>
         </div>
 
         {/* Media Filter Segmented Control */}
         <div className="home-library-toolbar">
-        <div className="flex gap-2 p-1 bg-white/5 border border-white/10 rounded-xl w-fit">
+        <div className="anilog-segments home-media-segments" role="group" aria-label="Library media type">
             {[
                 { id: 'all', label: 'All' },
                 { id: 'anime', label: 'Anime' },
                 { id: 'manga', label: 'Manga' },
-                    { id: 'vn', label: 'Visual Novels' }
+                { id: 'vn', label: 'Visual Novels' }
             ].map(tab => (
                 <button
                     key={tab.id}
                     aria-pressed={mediaFilter === tab.id}
                     onClick={() => { setMediaFilter(tab.id); setSelectedIds([]); }}
-                    className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all ${mediaFilter === tab.id ? 'bg-white text-black shadow' : 'text-gray-400 hover:text-white'}`}
                 >
                     {tab.label}
                 </button>
             ))}
         </div>
 
-            <div className="relative min-w-[160px] flex-grow group">
+            <div className="anilog-search-field home-library-search">
+                 <SearchIcon size={16} aria-hidden="true" />
                  <input 
                     type="text" 
                     aria-label="Search library"
                     value={localQuery} 
                     onChange={(e) => setLocalQuery(e.target.value)}
                     placeholder={`Search ${homeStatusLabel(statusFilter, mediaFilter).toLowerCase()}...`}
-                    className={`w-full pl-10 pr-10 py-3 bg-white/5 border border-white/10 rounded-xl text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500 transition-all backdrop-blur-sm focus:${theme.accentBorder.replace('border-', 'ring-')}`}
+                    className="anilog-control"
                  />
-                 <div className={`absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 group-focus-within:${theme.accentText}`}><SearchIcon /></div>
                  {localQuery && (
-                    <button aria-label="Clear search" title="Clear search" onClick={() => setLocalQuery('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white p-1">
-                        <CloseIcon />
+                    <button type="button" aria-label="Clear search" title="Clear search" onClick={() => setLocalQuery('')}>
+                        <CloseIcon size={16} aria-hidden="true" />
                     </button>
                  )}
             </div>
             
-            <div className="flex bg-white/5 border border-white/10 rounded-xl p-1 gap-1 backdrop-blur-sm">
+            <div className="anilog-segments home-view-segments" role="group" aria-label="Library layout and sort">
                 {[
                     { id: 'grid', label: 'Grid', Icon: ViewGridIcon },
                     { id: 'list', label: 'List', Icon: ViewListIcon },
                     { id: 'journal', label: 'Journal', Icon: CommentIcon }
                 ].map(({ id, label, Icon }) => (
                     <button key={id} onClick={() => setViewMode(id)} title={label} aria-label={label} aria-pressed={viewMode === id}
-                        className={`px-2 py-1 rounded-lg transition-colors ${viewMode === id ? "bg-white/10 text-white" : "text-gray-500 hover:text-white"}`}>
+                        className="home-view-icon">
                         <Icon className="h-4 w-4" />
                     </button>
                 ))}
-                <div className="w-px bg-white/10 mx-1"></div>
+                <span className="home-toolbar-divider" aria-hidden="true" />
                 {[
                     { id: 'updated', label: 'New' },
                     { id: 'score', label: 'Top' },
@@ -489,32 +489,33 @@ export function HomePage({ db, userId, username, showToast }) {
                         key={opt.id}
                         aria-pressed={sortBy === opt.id}
                         onClick={() => setSortBy(opt.id)}
-                        className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors ${sortBy === opt.id ? 'bg-white/10 text-white' : 'text-gray-500 hover:text-gray-300'}`}
                     >
                         {opt.label}
                     </button>
                 ))}
             </div>
-        <details className="max-w-full rounded-xl border border-white/10 bg-white/[0.03] open:w-full">
-          <summary className="cursor-pointer px-3 py-2 text-xs font-bold text-gray-400 hover:text-white">
-            Library Tools{collectionFilter !== 'all' || tagFilter !== 'all' || selectionMode ? ' · Active' : ''}
+        <details className="home-library-tools anilog-surface">
+          <summary className="anilog-control" title="Library Tools">
+            <FiltersIcon className="home-tools-icon" size={17} aria-hidden="true" />
+            <span className="home-tools-label">Library Tools</span>
+            {(collectionFilter !== 'all' || tagFilter !== 'all' || selectionMode) && <span className="home-tools-active" title="Library tools active" aria-label="active" />}
           </summary>
           <div className="space-y-3 border-t border-white/5 p-3">
         {savedViews.length > 0 && <div className="flex flex-wrap items-center gap-2"><span className="mr-1 text-[10px] font-black uppercase tracking-wider text-gray-600">Saved views</span>{savedViews.map(view => <span key={view.id} className="inline-flex overflow-hidden rounded-lg border border-white/10 bg-white/[0.03]"><button onClick={() => applySavedView(view)} className="px-3 py-2 text-xs font-bold capitalize text-gray-300 hover:bg-white/5 hover:text-white">{view.name}</button><button aria-label={`Remove saved view ${view.name}`} title={`Remove saved view ${view.name}`} onClick={() => setSavedViews(current => current.filter(item => item.id !== view.id))} className="border-l border-white/10 px-2 text-gray-600 hover:text-red-400"><CloseIcon size={13} /></button></span>)}</div>}
 
             <div className="flex flex-wrap items-center gap-2">
-        <div className="flex flex-wrap gap-2 rounded-xl border border-white/10 bg-white/5 p-1">
+        <div className="anilog-segments" role="group" aria-label="Library collections">
             {[{ id: 'all', label: 'Everything' }, { id: 'favorites', label: 'Favorites' }, { id: 'priority', label: 'Priority' }, { id: 'unrated', label: 'Unrated' }, { id: 'stale', label: 'Stale 14d' }].map(tab => (
-                <button key={tab.id} aria-pressed={collectionFilter === tab.id} onClick={() => setCollectionFilter(tab.id)} className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${collectionFilter === tab.id ? 'bg-pink-500/20 text-pink-300' : 'text-gray-500 hover:text-white'}`}>{tab.label}</button>
+                <button key={tab.id} aria-pressed={collectionFilter === tab.id} onClick={() => setCollectionFilter(tab.id)}>{tab.label}</button>
             ))}
         </div>
-        {availableTags.length > 0 && <select aria-label="Filter library by tag" value={tagFilter} onChange={event => setTagFilter(event.target.value)} className="rounded-xl border border-white/10 bg-[#0b0b0d] px-3 py-2 text-xs font-bold text-gray-300"><option value="all">All tags</option>{availableTags.map(tag => <option key={tag} value={tag}>#{tag}</option>)}</select>}
+        {availableTags.length > 0 && <select aria-label="Filter library by tag" value={tagFilter} onChange={event => setTagFilter(event.target.value)} className="anilog-control"><option value="all">All tags</option>{availableTags.map(tag => <option key={tag} value={tag}>#{tag}</option>)}</select>}
         <span className="ml-auto text-xs font-semibold text-gray-600">{filteredList.length} {filteredList.length === 1 ? 'title' : 'titles'}</span>
         {(mediaFilter !== 'all' || collectionFilter !== 'all' || tagFilter !== 'all' || localQuery) && (
           <button onClick={() => { setMediaFilter('all'); setCollectionFilter('all'); setTagFilter('all'); setLocalQuery(''); }} className="rounded-lg px-2 py-1 text-xs font-semibold text-gray-500 transition-colors hover:bg-white/5 hover:text-white">Clear filters</button>
         )}
-        <button onClick={saveCurrentView} className="rounded-lg border border-white/10 px-2.5 py-1.5 text-xs font-semibold text-gray-500 hover:bg-white/5 hover:text-white">Save view</button>
-        <button onClick={() => { setSelectionMode(value => !value); setSelectedIds([]); }} className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${selectionMode ? 'border-blue-500/40 bg-blue-500/10 text-blue-300' : 'border-white/10 text-gray-500 hover:bg-white/5 hover:text-white'}`}>{selectionMode ? 'Cancel select' : 'Select multiple'}</button>
+        <button onClick={saveCurrentView} className="anilog-control">Save view</button>
+        <button onClick={() => { setSelectionMode(value => !value); setSelectedIds([]); }} aria-pressed={selectionMode} className="anilog-control">{selectionMode ? 'Cancel select' : 'Select multiple'}</button>
         </div>
 
         {selectionMode && <div className="flex flex-wrap items-center gap-2 rounded-xl border border-blue-500/20 bg-blue-500/[0.06] p-3"><span className="mr-auto text-xs font-bold text-blue-200">{selectedIds.length} selected</span><button disabled={!selectedIds.length} onClick={() => runBulkUpdate({ status: 'watching' })} className="rounded-lg bg-white/5 px-3 py-2 text-xs font-bold text-gray-300 disabled:opacity-30">Watching</button><button disabled={!selectedIds.length} onClick={() => runBulkUpdate({ status: 'completed', completedAt: new Date().toISOString().slice(0, 10) })} className="rounded-lg bg-white/5 px-3 py-2 text-xs font-bold text-gray-300 disabled:opacity-30">Completed</button><button disabled={!selectedIds.length} onClick={() => runBulkUpdate({ status: 'planned' })} className="rounded-lg bg-white/5 px-3 py-2 text-xs font-bold text-gray-300 disabled:opacity-30">Planned</button><button disabled={!selectedIds.length} onClick={() => runBulkUpdate({ favorite: true })} className="rounded-lg bg-pink-500/15 px-3 py-2 text-xs font-bold text-pink-300 disabled:opacity-30">Favorite</button></div>}
@@ -615,7 +616,6 @@ export function SearchPage({ db, userId, username, onConfetti = undefined, onSig
     const linkedTitle = params.get('title');
     const [browseStarted, setBrowseStarted] = useState(linkedTitle === null);
     const input = useRef<HTMLInputElement>(null);
-    const { theme } = useContext(ThemeContext);
     const term = query.trim();
     const ready = term.length >= 2;
     const key = JSON.stringify([term, searchAttempt]);
@@ -679,16 +679,16 @@ export function SearchPage({ db, userId, username, onConfetti = undefined, onSig
     return <div className="min-w-0 space-y-5">
         <header className="space-y-4">
             <h1 className="text-3xl font-black tracking-tight text-white sm:text-4xl">Discover</h1>
-            <div className="relative">
-                <SearchIcon aria-hidden="true" className={`pointer-events-none absolute left-3 top-1/2 size-5 -translate-y-1/2 ${theme.accentText}`} />
+            <div className="anilog-search-field">
+                <SearchIcon size={17} aria-hidden="true" />
                 <input ref={input} type="search" aria-label="Search titles" maxLength={100} value={query} onChange={event => search(event.target.value)}
                     placeholder="Search anime, manga, and visual novels…"
-                    className="block min-h-12 w-full min-w-0 rounded-xl border border-white/15 bg-white/5 py-2 pl-11 pr-14 text-white placeholder:text-gray-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/70 [&::-webkit-search-cancel-button]:appearance-none" />
-                {query && <button type="button" aria-label="Clear search" onClick={() => { search(''); input.current?.focus(); }} className="absolute right-0.5 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-lg text-gray-400 hover:bg-white/10 hover:text-white"><CloseIcon size={17} aria-hidden="true" /></button>}
+                    className="anilog-control" />
+                {query && <button type="button" aria-label="Clear search" onClick={() => { search(''); input.current?.focus(); }}><CloseIcon size={17} aria-hidden="true" /></button>}
             </div>
         </header>
         {!ready && term && <p className="text-sm text-gray-400">Enter at least 2 characters.</p>}
-        {!term && !linkedTitle && recentSearches.length > 0 && <details className="rounded-xl border border-white/10 bg-white/[0.035] px-4">
+        {!term && !linkedTitle && recentSearches.length > 0 && <details className="anilog-surface rounded-xl px-4">
             <summary className="min-h-11 cursor-pointer content-center text-sm font-semibold text-gray-300">Recent searches</summary>
             <div className="flex flex-wrap items-center gap-2 pb-3">
                 {recentSearches.map(value => <button key={value} type="button" onClick={() => search(value)} className="min-h-11 max-w-full rounded-lg bg-white/5 px-3 text-sm text-gray-200 [overflow-wrap:anywhere] hover:bg-white/10">{value}</button>)}
@@ -702,10 +702,10 @@ export function SearchPage({ db, userId, username, onConfetti = undefined, onSig
             <DiscoveryPage db={db} userId={userId} readOnly={readOnly} onSelect={setSelected} />
         </div>}
         {ready && !current && <p role="status" className="py-10 text-sm text-gray-400">Searching anime, manga, and visual novels…</p>}
-        {current && <div role="group" aria-label="Filter search results" className="flex w-fit max-w-full flex-wrap gap-1 rounded-xl border border-white/10 bg-white/5 p-1">
+        {current && <div role="group" aria-label="Filter search results" className="anilog-segments">
             {searchTypes.map(([id, label]) => <button key={id} type="button" aria-pressed={filter === id}
-                onClick={() => setFilter(id)} className={`min-h-11 rounded-lg px-3 text-xs font-bold transition-colors sm:px-4 ${filter === id ? 'bg-white text-black' : 'text-gray-300 hover:bg-white/10 hover:text-white'}`}>
-                {label} <span className="ml-1 tabular-nums opacity-60">{counts[id]}</span>
+                onClick={() => setFilter(id)}>
+                {label} <span className="tabular-nums opacity-70">{counts[id]}</span>
             </button>)}
         </div>}
         {current?.failures.length > 0 && <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-rose-500/25 p-3 text-sm text-rose-200">
@@ -1039,10 +1039,10 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
             {view === 'feed' && (
                 <div className="space-y-4">
                     {activityId && <button type="button" onClick={() => setSearchParams({}, { replace: true })} className={`rounded-md px-2 py-1 text-sm font-semibold hover:underline ${theme.accentText}`}>Back to activity feed</button>}
-                    {!readOnly && !activityId && <div className="rounded-2xl border border-white/10 bg-white/5 p-5 backdrop-blur-md">
+                    {!readOnly && !activityId && <div className="anilog-surface rounded-2xl p-5">
                         <p className="mb-3 text-xs text-gray-400">Followers can see new tracking updates, posts, and reviews. Personal notes are private.</p>
                         <div className="mb-4 flex gap-2">{[{ id: 'post', label: 'Post' }, { id: 'review', label: 'Micro-review' }].map(option => <button key={option.id} onClick={() => setComposerType(option.id)} className={`rounded-xl px-4 py-2 text-xs font-black ${composerType === option.id ? 'bg-white text-black' : 'bg-white/5 text-gray-500'}`}>{option.label}</button>)}</div>
-                        {composerType === 'review' && <div className="mb-3 grid gap-3 sm:grid-cols-[1fr_auto]"><select value={reviewTitle} onChange={event => setReviewTitle(event.target.value)} className="min-w-0 rounded-xl border border-white/10 bg-[#0b0b0d] px-4 py-3 text-sm text-white"><option value="">Choose from your library…</option>{reviewLibrary.map(item => <option key={item.id} value={String(item.kitsuId || item.id)}>{item.mediaType === 'vn' ? 'VN · ' : item.mediaType === 'manga' ? 'Manga · ' : ''}{item.title}</option>)}</select><select value={reviewScore} onChange={event => setReviewScore(Number(event.target.value))} className="rounded-xl border border-white/10 bg-[#0b0b0d] px-4 py-3 text-sm text-white"><option value="0">No score</option>{reviewScores.map(value => <option key={value} value={value}>{value}/10</option>)}</select></div>}
+                        {composerType === 'review' && <div className="mb-3 grid gap-3 sm:grid-cols-[1fr_auto]"><select aria-label="Review title" value={reviewTitle} onChange={event => setReviewTitle(event.target.value)} className="anilog-control"><option value="">Choose from your library…</option>{reviewLibrary.map(item => <option key={item.id} value={String(item.kitsuId || item.id)}>{item.mediaType === 'vn' ? 'VN · ' : item.mediaType === 'manga' ? 'Manga · ' : ''}{item.title}</option>)}</select><select aria-label="Review score" value={reviewScore} onChange={event => setReviewScore(Number(event.target.value))} className="anilog-control"><option value="0">No score</option>{reviewScores.map(value => <option key={value} value={value}>{value}/10</option>)}</select></div>}
                         <textarea value={postText} onChange={event => setPostText(event.target.value)} maxLength={composerType === 'review' ? 1000 : 500} placeholder={composerType === 'review' ? 'Your spoiler-free quick take…' : 'Share what you are watching or thinking…'} className="h-24 w-full resize-none rounded-xl border border-white/10 bg-black/30 p-4 text-sm text-white placeholder-gray-600" />
                         <div className="mt-3 flex items-center gap-3"><label className="flex items-center gap-2 text-[10px] font-bold text-gray-500"><input type="checkbox" checked={spoiler} onChange={event => setSpoiler(event.target.checked)} className="accent-red-500" /> Contains spoilers</label><span className="ml-auto text-[10px] text-gray-600">{postText.length}/{composerType === 'review' ? 1000 : 500}</span><button onClick={publishPost} disabled={!postText.trim() || posting || (composerType === 'review' && !reviewTitle)} className={`rounded-xl px-5 py-2 text-xs font-black text-white disabled:opacity-40 ${theme.button}`}>{posting ? 'Publishing…' : 'Publish'}</button></div>
                     </div>}
@@ -1472,7 +1472,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 initial={{ opacity: 0, scale: 0.95, y: 20 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.95, y: 20 }}
-                className="bg-[#0b0d15]/95 backdrop-blur-2xl w-full max-w-5xl max-h-[90dvh] rounded-2xl overflow-hidden relative shadow-2xl flex flex-col md:flex-row border border-white/15"
+                className="anilog-glass w-full max-w-5xl max-h-[90dvh] rounded-2xl overflow-hidden relative flex flex-col md:flex-row"
                 role="dialog"
                 ref={dialogRef}
                 tabIndex={-1}
@@ -1613,13 +1613,13 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                 <div className="flex justify-between items-center">
                                     <label className="text-xs font-bold text-gray-500 uppercase tracking-widest">Status</label>
                                 </div>
-                                <div className="flex flex-wrap gap-2">
+                                <div className="anilog-segments" role="group" aria-label="Tracking status">
                                         {['watching', 'completed', 'planned', 'paused', 'dropped'].map(s => (
                                             <button 
                                                 key={s} 
                                                 aria-pressed={status === s}
                                                 onClick={() => { setStatus(s); if (s === 'completed' && (isVn || Number(totalEps) > 0)) setEpisodes(isVn ? 100 : Number(totalEps)); }}
-                                                className={`min-h-10 px-3 py-2 rounded-lg text-xs font-semibold capitalize transition-colors border ${status === s ? `bg-white text-black border-white shadow-lg` : 'bg-transparent text-gray-400 border-white/10 hover:border-white/30'}`}
+                                                className="capitalize"
                                             >
                                                 {s === 'watching' && reading ? 'reading' : s}
                                             </button>
@@ -1632,8 +1632,8 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                         <div className="flex flex-wrap items-center gap-2">
                                             <input id="manga-chapters" aria-label="Chapters read" type="number" inputMode="numeric" step="1" min={0} max={chapterLimit} value={episodes}
                                                 onChange={event => setEpisodes(Math.max(0, Math.min(chapterLimit, Math.floor(Number(event.target.value) || 0))))}
-                                                className="min-h-11 w-24 rounded-lg border border-white/10 bg-black/30 px-3 text-white" />
-                                            <button type="button" onClick={() => setEpisodes(value => Math.min(chapterLimit, value + 1))} disabled={episodes >= chapterLimit} className="min-h-11 rounded-lg border border-white/10 px-3 text-xs font-bold text-white hover:bg-white/10 disabled:opacity-40">+1 chapter</button>
+                                                className="anilog-control w-24" />
+                                            <button type="button" onClick={() => setEpisodes(value => Math.min(chapterLimit, value + 1))} disabled={episodes >= chapterLimit} className="anilog-control">+1 chapter</button>
                                         </div>
                                         <p className="text-xs text-gray-400">{totalEps ? `${totalEps} total chapters` : 'Total chapters unknown'}</p>
                                     </div> : !isVn && (
@@ -1652,8 +1652,8 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                                 aria-label="Episodes watched"
                                             />
                                             <div className="flex gap-2">
-                                                <button aria-label="Decrease episodes" title="Decrease episodes" onClick={() => setEpisodes(Math.max(0, episodes - 1))} className="flex-1 bg-white/5 hover:bg-white/10 rounded-lg py-2 text-white grid place-items-center"><MinusIcon size={15} /></button>
-                                                <button aria-label="Increase episodes" title="Increase episodes" onClick={() => setEpisodes(Math.min(Number(totalEps) > 0 ? Number(totalEps) : Infinity, episodes + 1))} className="flex-1 bg-white/5 hover:bg-white/10 rounded-lg py-2 text-white grid place-items-center"><PlusIcon size={15} /></button>
+                                                <button type="button" aria-label="Decrease episodes" title="Decrease episodes" onClick={() => setEpisodes(Math.max(0, episodes - 1))} className="anilog-control flex-1"><MinusIcon size={15} /></button>
+                                                <button type="button" aria-label="Increase episodes" title="Increase episodes" onClick={() => setEpisodes(Math.min(Number(totalEps) > 0 ? Number(totalEps) : Infinity, episodes + 1))} className="anilog-control flex-1"><PlusIcon size={15} /></button>
                                             </div>
                                         </div>
                                     )}
@@ -1679,9 +1679,9 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                             ))}
                                         </div>
                                         <div className="flex flex-wrap items-center gap-2 text-xs text-gray-300">
-                                            <button type="button" aria-label="Decrease score by half a point" disabled={score <= 0} onClick={() => setScore(value => Math.max(0, (Math.ceil(value * 2) - 1) / 2))} className="rounded-md bg-white/5 px-3 py-2 hover:bg-white/10 disabled:opacity-40">−0.5</button>
-                                            <button type="button" aria-label="Increase score by half a point" disabled={score >= 10} onClick={() => setScore(value => Math.min(10, (Math.floor(value * 2) + 1) / 2))} className="rounded-md bg-white/5 px-3 py-2 hover:bg-white/10 disabled:opacity-40">+0.5</button>
-                                            {score > 0 && <button type="button" onClick={() => setScore(0)} className="text-xs text-gray-400 hover:text-white">Clear rating</button>}
+                                            <button type="button" aria-label="Decrease score by half a point" disabled={score <= 0} onClick={() => setScore(value => Math.max(0, (Math.ceil(value * 2) - 1) / 2))} className="anilog-control">−0.5</button>
+                                            <button type="button" aria-label="Increase score by half a point" disabled={score >= 10} onClick={() => setScore(value => Math.min(10, (Math.floor(value * 2) + 1) / 2))} className="anilog-control">+0.5</button>
+                                            {score > 0 && <button type="button" onClick={() => setScore(0)} className="anilog-control">Clear rating</button>}
                                         </div>
                                     </div>
                                 </div>
@@ -1763,8 +1763,8 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
 function DiscoveryPage({ db, userId, readOnly, onSelect }) {
     const [type, setType] = useState('anime');
     return <section aria-label="Browse catalogue" className="min-w-0 space-y-5">
-        <div role="group" aria-label="Browse media type" className="flex w-fit max-w-full flex-wrap gap-1 rounded-xl border border-white/10 bg-white/5 p-1">
-            {searchTypes.slice(1).map(([value, label]) => <button key={value} type="button" aria-pressed={type === value} onClick={() => setType(value)} className={`min-h-11 rounded-lg px-4 text-xs font-bold transition-colors ${type === value ? 'bg-white text-black' : 'text-gray-300 hover:bg-white/10 hover:text-white'}`}>{label}</button>)}
+        <div role="group" aria-label="Browse media type" className="anilog-segments">
+            {searchTypes.slice(1).map(([value, label]) => <button key={value} type="button" aria-pressed={type === value} onClick={() => setType(value)}>{label}</button>)}
         </div>
         {type === 'anime' ? <AnimeDiscoveryPage db={db} userId={userId} readOnly={readOnly} onSelect={onSelect} />
             : type === 'manga' ? <MangaDiscovery onSelect={onSelect} /> : <VnCatalogue onSelect={onSelect} />}
@@ -1806,7 +1806,7 @@ function SeasonalCharts({ onSelect }) {
         <button type="button" aria-expanded={open} onClick={() => {
             setOpen(!open);
             if (!open && titles === null && !failed) void loadSeason();
-        }} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-semibold text-white hover:bg-white/10">
+        }} className="anilog-control">
             <CalendarIcon size={16} aria-hidden="true" />Seasonal charts
         </button>
         {open && <div className="mt-4">
@@ -2662,7 +2662,7 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
                     <div className="space-y-4 relative z-10">
                         <div className="grid gap-3 rounded-lg border border-white/10 bg-white/5 p-5 sm:grid-cols-[1fr_auto] sm:items-center">
                             <div><label htmlFor="library-visibility" className="text-sm font-bold text-white">Library visibility</label><p id="library-visibility-help" className="mt-1 text-xs text-gray-400">Who can see your tracked titles and stats. Personal notes and journal entries stay private.</p></div>
-                            <select id="library-visibility" aria-describedby="library-visibility-help" value={libraryVisibility} disabled={privacySaving} onChange={event => void handleLibraryVisibility(event.target.value as LibraryVisibility)} className="rounded-lg border border-white/15 bg-neutral-900 px-3 py-2 text-sm text-white disabled:opacity-50">
+                            <select id="library-visibility" aria-describedby="library-visibility-help" value={libraryVisibility} disabled={privacySaving} onChange={event => void handleLibraryVisibility(event.target.value as LibraryVisibility)} className="anilog-control">
                                 {Object.entries(libraryVisibilityLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                             </select>
                         </div>
@@ -2997,12 +2997,12 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
     {tab === "library" && !libraryPrivate && (
                 <div className="space-y-4">
                     <div className="flex flex-wrap items-center gap-3">
-                        <div aria-label="Media type" className="flex flex-wrap rounded-lg bg-white/5 p-1">{[{ id: 'all', label: 'All media' }, { id: 'anime', label: 'Anime' }, { id: 'manga', label: 'Manga' }, { id: 'vn', label: 'Visual novels' }].map(option => <button key={option.id} aria-pressed={mediaFilter === option.id} onClick={() => setMediaFilter(option.id)} className={`rounded px-3 py-2 text-xs font-bold ${mediaFilter === option.id ? 'bg-white text-black' : 'text-gray-400 hover:text-white'}`}>{option.label}</button>)}</div>
-                        <div className="relative min-w-0 flex-[1_1_12rem]"><SearchIcon size={14} className="pointer-events-none absolute left-3 top-3 text-gray-400" /><input aria-label="Search profile library" value={searchQuery} onChange={event => setSearchQuery(event.target.value)} placeholder="Search library..." className="w-full min-w-0 rounded-lg border border-white/10 bg-white/5 py-2 pl-9 pr-3 text-sm text-white" /></div>
-                        <select aria-label="Sort library" value={sort} onChange={event => setSort(event.target.value)} className="rounded-lg border border-white/10 bg-[#0f111a] p-2 text-sm text-white"><option value="updated">Recently updated</option><option value="title">Title</option><option value="score">Highest score</option></select>
-                        <div className="flex gap-1">{[{ id: 'grid', Icon: ViewGridIcon }, { id: 'list', Icon: ViewListIcon }].map(({ id, Icon }) => <button key={id} onClick={() => setViewMode(id)} aria-label={`${id} view`} title={`${id === 'grid' ? 'Grid' : 'List'} view`} aria-pressed={viewMode === id} className={`rounded-lg p-2 ${viewMode === id ? 'bg-white text-black' : 'bg-white/5 text-gray-400'}`}><Icon size={18} /></button>)}</div>
+                        <div role="group" aria-label="Media type" className="anilog-segments">{[{ id: 'all', label: 'All media' }, { id: 'anime', label: 'Anime' }, { id: 'manga', label: 'Manga' }, { id: 'vn', label: 'Visual novels' }].map(option => <button key={option.id} aria-pressed={mediaFilter === option.id} onClick={() => setMediaFilter(option.id)}>{option.label}</button>)}</div>
+                        <div className="anilog-search-field flex-[1_1_12rem]"><SearchIcon size={16} aria-hidden="true" /><input aria-label="Search profile library" value={searchQuery} onChange={event => setSearchQuery(event.target.value)} placeholder="Search library..." className="anilog-control" /></div>
+                        <select aria-label="Sort library" value={sort} onChange={event => setSort(event.target.value)} className="anilog-control"><option value="updated">Recently updated</option><option value="title">Title</option><option value="score">Highest score</option></select>
+                        <div className="anilog-segments" role="group" aria-label="Profile library layout">{[{ id: 'grid', Icon: ViewGridIcon }, { id: 'list', Icon: ViewListIcon }].map(({ id, Icon }) => <button key={id} onClick={() => setViewMode(id)} aria-label={`${id} view`} title={`${id === 'grid' ? 'Grid' : 'List'} view`} aria-pressed={viewMode === id}><Icon size={18} /></button>)}</div>
                     </div>
-                    <div className="flex flex-wrap gap-2 border-b border-white/5 pb-4">{PROFILE_STATUSES.map(value => <button key={value} onClick={() => setStatus(value)} aria-pressed={status === value} className={`rounded-lg px-3 py-2 text-xs font-bold capitalize ${status === value ? 'bg-[#3db4f2] text-black' : 'bg-white/5 text-gray-400 hover:text-white'}`}>{statusLabel(value)} <span className="ml-1 opacity-70">{counts[value]}</span></button>)}</div>
+                    <div className="flex flex-wrap gap-2 border-b border-white/5 pb-4">{PROFILE_STATUSES.map(value => <button key={value} onClick={() => setStatus(value)} aria-pressed={status === value} className="anilog-segment capitalize">{statusLabel(value)} <span className="ml-1 opacity-70">{counts[value]}</span></button>)}</div>
                     <p className="text-xs text-gray-500" aria-live="polite">{filtered.length} {filtered.length === 1 ? 'title' : 'titles'}</p>
                     <div className={viewMode === 'grid' ? 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 sm:gap-6' : 'space-y-2'}>
                         {loading && <p className="text-gray-500 col-span-full">Loading library...</p>}

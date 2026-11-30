@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { BookOpen, Check, ChevronDown, Loader2, Tv } from 'lucide-react';
+import { BookOpen, Check, Loader2, Tv } from 'lucide-react';
 import { profileMediaType, profileProgress } from '../services/profile';
 import { progressCommand } from '../services/home-library';
 import './home.css';
@@ -18,7 +18,7 @@ export function HomeResume({ entries, selected, onSelect, onOpen, onIncrement, p
     <img src={selected.imageUrl} className="absolute inset-0 w-full h-full object-cover opacity-60 transition-transform duration-[2s] group-hover:scale-105" alt="" referrerPolicy="no-referrer" />
     <div className="absolute inset-0 bg-gradient-to-t from-black via-black/40 to-transparent pointer-events-none" />
     <button type="button" className="home-resume-open" aria-label={`Open ${selected.title}`} title={`Open ${selected.title}`} onClick={() => onOpen(selected)} />
-    {entries.length > 1 && <label className="home-resume-switcher"><select aria-label="Resume title" value={String(selected.id)} onChange={event => onSelect(event.target.value)}>{entries.map((entry, index) => <option value={String(entry.id)} key={entry.id}>{index + 1}/{entries.length} · {entry.title}</option>)}</select><ChevronDown size={14} /></label>}
+    {entries.length > 1 && <label className="home-resume-switcher"><select className="anilog-control" aria-label="Resume title" value={String(selected.id)} onChange={event => onSelect(event.target.value)}>{entries.map((entry, index) => <option value={String(entry.id)} key={entry.id}>{index + 1}/{entries.length} · {entry.title}</option>)}</select></label>}
     <div className="home-resume-content">
       <p className={`text-xs font-bold uppercase mb-2 flex items-center gap-2 ${theme.accentText}`}>{reading ? <BookOpen size={14} /> : <Tv size={14} />}{reading ? 'Continue Reading' : 'Continue Watching'}</p>
       <h3 className={`text-2xl sm:text-3xl font-black text-white sm:line-clamp-1 ${bookmark ? 'mb-1 line-clamp-1' : 'mb-4 line-clamp-2'}`}>{selected.title}</h3>

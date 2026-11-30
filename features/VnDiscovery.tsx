@@ -55,17 +55,17 @@ export function VnDiscovery({ onSelect, renderTile, renderSkeleton }: {
   const filtered = Boolean(search || Object.entries(options).some(([name, value]) => value !== VN_FILTER_DEFAULTS[name]));
   return <section aria-label="Visual novel catalogue" className="min-w-0 space-y-5">
     <div className="relative z-40 space-y-3.5">
-      <div className="flex items-center gap-2.5">
-        <div className="group relative min-w-0 flex-1">
-          <Search size={17} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 z-10 -translate-y-1/2 text-gray-500 group-focus-within:text-white" />
-          <input aria-label="Search visual novels" type="search" placeholder="Search visual novels..." value={query} maxLength={100} onChange={event => setSearch(event.target.value)} className="h-11 w-full min-w-0 rounded-xl border border-white/10 bg-white/5 py-2 pl-10 pr-10 text-sm text-white backdrop-blur-sm transition-colors placeholder:text-gray-500 hover:border-white/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 [&::-webkit-search-cancel-button]:appearance-none" />
-          {query && <button type="button" aria-label="Clear title search" title="Clear title search" onClick={() => setSearch('')} className="absolute right-1.5 top-1/2 z-10 grid size-8 -translate-y-1/2 place-items-center rounded-lg text-gray-400 hover:bg-white/10 hover:text-white"><X size={15} /></button>}
+      <div className="flex items-center gap-2">
+        <div className="anilog-search-field flex-1">
+          <Search size={16} aria-hidden="true" />
+          <input aria-label="Search visual novels" type="search" placeholder="Search visual novels..." value={query} maxLength={100} onChange={event => setSearch(event.target.value)} className="anilog-control" />
+          {query && <button type="button" aria-label="Clear title search" title="Clear title search" onClick={() => setSearch('')}><X size={16} aria-hidden="true" /></button>}
         </div>
-        <button type="button" onClick={reset} disabled={!filtered} aria-label="Reset filters" title="Reset filters" className="grid size-11 shrink-0 place-items-center rounded-xl border border-white/10 bg-white/5 text-gray-200 transition-colors hover:bg-white/10 disabled:opacity-35"><RotateCcw size={17} /></button>
+        <button type="button" onClick={reset} disabled={!filtered} aria-label="Reset filters" title="Reset filters" className="anilog-control size-11 shrink-0 !p-0"><RotateCcw size={17} aria-hidden="true" /></button>
       </div>
-      <div className="-mx-1 flex min-w-0 gap-2 overflow-x-auto p-1 no-scrollbar" role="group" aria-label="Mood">
-        <button type="button" aria-pressed={!options.mood} className={moodClass(!options.mood)} onClick={() => update('mood', '')}>Any mood</button>
-        {Object.entries(VN_MOODS).map(([id, label]) => <button type="button" key={id} aria-pressed={options.mood === id} className={moodClass(options.mood === id)} onClick={() => update('mood', options.mood === id ? '' : id)}>{label}</button>)}
+      <div className="anilog-segments anilog-scroll-segments no-scrollbar" role="group" aria-label="Mood">
+        <button type="button" aria-pressed={!options.mood} onClick={() => update('mood', '')}>Any mood</button>
+        {Object.entries(VN_MOODS).map(([id, label]) => <button type="button" key={id} aria-pressed={options.mood === id} onClick={() => update('mood', options.mood === id ? '' : id)}>{label}</button>)}
       </div>
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
         <CatalogueFilter icon={Clock3} label="Length" options={durations} value={options.length} onChange={value => update('length', value)} />
@@ -87,5 +87,3 @@ export function VnDiscovery({ onSelect, renderTile, renderSkeleton }: {
     {current?.more && <div className="flex justify-center"><button type="button" disabled={loading || !!failure} className="min-h-10 rounded-lg border border-white/15 px-4 text-sm font-semibold text-gray-200 hover:bg-white/10 disabled:opacity-45" onClick={() => setPage(value => value + 1)}>{loading ? 'Loading…' : 'Load more'}</button></div>}
   </section>;
 }
-
-const moodClass = (active: boolean) => `min-h-9 shrink-0 whitespace-nowrap rounded-full border px-3 text-xs font-bold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 ${active ? 'border-white bg-white text-black' : 'border-white/10 bg-white/5 text-gray-400 hover:bg-white/10 hover:text-white'}`;

@@ -2,9 +2,13 @@ import { mediaKey, resolveMemberships, titleFallback, type Catalogue } from './f
 export type LibraryEntry = Record<string, any>;
 export const finite = (value: unknown) => Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0;
 export const entryId = (entry: LibraryEntry) => String(entry.kitsuId || entry.id || '');
-export const visualNovel = (entry: LibraryEntry) => entry.mediaType === 'vn' || entry.showType === 'Visual Novel' || entryId(entry).startsWith('v');
-export const mangaEntry = (entry: LibraryEntry) => ['manga', 'novel'].includes(entry.mediaType) || entry.type === 'MANGA' || entry.attributes?.type === 'MANGA' || entryId(entry).startsWith('manga:');
-export const statusOf = (entry: LibraryEntry) => ({ planning: 'planned', on_hold: 'paused', reading: 'watching' }[entry.status] || entry.status || 'planned');
+export const visualNovel = (entry: LibraryEntry) => (entry.mediaType || entry.attributes?.mediaType) === 'vn'
+  || (entry.showType || entry.attributes?.showType) === 'Visual Novel' || entry.provider === 'vndb' || /^v\d+$/i.test(entryId(entry));
+export const mangaEntry = (entry: LibraryEntry) => ['manga', 'novel'].includes(entry.mediaType || entry.attributes?.mediaType) || entry.type === 'MANGA' || entry.attributes?.type === 'MANGA' || entryId(entry).startsWith('manga:');
+export const statusOf = (entry: LibraryEntry) => {
+  const status = typeof entry.status === 'string' ? entry.status.trim().toLowerCase() : '';
+  return ({ planning: 'planned', on_hold: 'paused', reading: 'watching' })[status] || status || 'planned';
+};
 
 // Retained exactly to make the previous official counter reproducible.
 export function legacyGroup(title = '') {
@@ -54,6 +58,28 @@ export function exactTime(minutes: number) {
   return h ? `${h}h${m ? ` ${m}m` : ''}` : `${m}m`;
 }
 
+function countCompletedAnime(entries: LibraryEntry[], catalogue: Catalogue = {}) {
+  const aliases = new Map<string, string>();
+  for (const node of Object.values(catalogue)) {
+    if (node.type === 'MANGA') continue;
+    for (const alias of node.aliases || []) aliases.set(alias, node.key);
+  }
+  const unique = new Set<string>();
+  let unidentified = 0;
+  for (const entry of entries) {
+    const id = entryId(entry);
+    const aniListId = String(entry.anilistId || entry.attributes?.anilistId || '');
+    if (!id && !/^\d+$/.test(aniListId)) {
+      unidentified++;
+      continue;
+    }
+    const key = mediaKey(entry);
+    const saved = /^kitsu:/.test(key) && /^[1-9]\d*$/.test(aniListId) ? `anilist:${aniListId}` : key;
+    unique.add(aliases.get(key) || saved);
+  }
+  return unique.size + unidentified;
+}
+
 export function analyze(entries: LibraryEntry[], overrides: Record<string, string> = {}, repeats = false, options: { catalogue?: Catalogue; grouping?: 'franchise' | 'universe' } = {}) {
   const memberships = resolveMemberships(entries, options.catalogue);
   const groups = new Map<string, { id: string; name: string; entries: LibraryEntry[]; minutes: number; unknownTimeCount: number; completed: number; scores: number[]; franchises: string[] }>();
@@ -63,7 +89,7 @@ export function analyze(entries: LibraryEntry[], overrides: Record<string, strin
   const years: Record<string, { entries: LibraryEntry[]; minutes: number }> = {};
   const genres: Record<string, { count: number; minutes: number }> = {};
   let minutes = 0, episodes = 0, chaptersRead = 0, estimatedTitles = 0, missingVnTime = 0, missingAnimeTime = 0, runtimeKnown = 0, runtimeTotal = 0;
-  const completedAnime = entries.filter(e => !visualNovel(e) && !mangaEntry(e) && statusOf(e) === 'completed');
+  const completedAnimeListings = entries.filter(e => !visualNovel(e) && !mangaEntry(e) && statusOf(e) === 'completed');
   const scores: number[] = [];
   let undatedCompleted = 0;
   for (const entry of entries) {
@@ -104,7 +130,7 @@ export function analyze(entries: LibraryEntry[], overrides: Record<string, strin
   scores.sort((a, b) => a - b);
   const mean = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : 0;
   const median = scores.length ? (scores[Math.floor((scores.length - 1) / 2)] + scores[Math.ceil((scores.length - 1) / 2)]) / 2 : 0;
-  return { minutes, episodes, chaptersRead, estimatedTitles, missingVnTime, missingAnimeTime, runtimeKnown, runtimeTotal, times, statuses, buckets, years, genres, undatedCompleted, mean, median, rated: scores.length, completedAnime: completedAnime.length, completedVns: entries.filter(e => visualNovel(e) && statusOf(e) === 'completed').length, completedManga: entries.filter(e => mangaEntry(e) && statusOf(e) === 'completed').length, legacyCompletedGroups: new Set(completedAnime.map(e => legacyGroup(e.title))).size, groups: [...groups.values()], memberships };
+  return { minutes, episodes, chaptersRead, estimatedTitles, missingVnTime, missingAnimeTime, runtimeKnown, runtimeTotal, times, statuses, buckets, years, genres, undatedCompleted, mean, median, rated: scores.length, completedAnime: countCompletedAnime(completedAnimeListings, options.catalogue), completedAnimeListings: completedAnimeListings.length, completedVns: entries.filter(e => visualNovel(e) && statusOf(e) === 'completed').length, completedManga: entries.filter(e => mangaEntry(e) && statusOf(e) === 'completed').length, legacyCompletedGroups: new Set(completedAnimeListings.map(e => legacyGroup(e.title))).size, groups: [...groups.values()], memberships };
 }
 
 export function remainingAnime(entries: LibraryEntry[], catalogue: Catalogue = {}) {

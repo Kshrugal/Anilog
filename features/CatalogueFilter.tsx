@@ -52,12 +52,12 @@ export function CatalogueFilter({ label, icon: Icon, value, options, onChange }:
     if (!event.currentTarget.contains(event.relatedTarget)) setMenu(null);
   }}>
     <span id={`${id}-label`} className="text-xs font-semibold text-gray-400">{label}</span>
-    <button type="button" ref={trigger} className="catalogue-filter-trigger" aria-labelledby={`${id}-label ${id}-value`} aria-haspopup="listbox"
+    <button type="button" ref={trigger} className="anilog-control catalogue-filter-trigger" aria-labelledby={`${id}-label ${id}-value`} aria-haspopup="listbox"
       aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => { if (open) setMenu(null); else openMenu(); }}
       onKeyDown={event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); openMenu(); } }}>
       <Icon size={16} aria-hidden="true" /><span id={`${id}-value`} className="min-w-0 line-clamp-2 break-words leading-tight">{options[selected]?.label}</span><ChevronDown size={15} aria-hidden="true" className={open ? 'rotate-180' : ''} />
     </button>
-    {menu && <div id={id} ref={list} role="listbox" aria-labelledby={`${id}-label`} className="catalogue-filter-menu" data-side={menu.above ? 'top' : 'bottom'} style={{ maxHeight: menu.maxHeight }}>
+    {menu && <div id={id} ref={list} role="listbox" aria-labelledby={`${id}-label`} className="anilog-glass catalogue-filter-menu" data-side={menu.above ? 'top' : 'bottom'} style={{ maxHeight: menu.maxHeight }}>
       {options.map((option, index) => <button type="button" key={option.value} role="option" aria-selected={value === option.value}
         tabIndex={-1} onKeyDown={event => navigate(event, index)} onClick={() => { close(); onChange(option.value); }}
         className="catalogue-filter-option">

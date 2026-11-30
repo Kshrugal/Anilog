@@ -107,7 +107,7 @@ export function VnJournal({ journal, progress, onChange, onSave, busy = false }:
       <div className="space-y-4 border-t border-white/10 pt-3">
     <div className="flex flex-wrap items-center gap-3 text-xs text-gray-400"><span>{totals.completedRoutes} routes finished</span><span>{totals.unlockedEndings} endings unlocked</span><span className="ml-auto flex items-center gap-1.5"><Lock size={12} />Only you</span></div>
     <div className="flex flex-wrap items-end gap-2">
-      <label className={`${label} basis-44 flex-1`}>Playthrough<select className={field} value={run.id} onChange={event => { onChange({ ...journal, activeId: event.target.value }); setRemoveRunId(''); }}>{journal.runs.map(item => <option key={item.id} value={item.id}>{item.name || 'Playthrough'}</option>)}</select></label>
+      <label className={`${label} basis-44 flex-1`}>Playthrough<select className="anilog-control w-full" value={run.id} onChange={event => { onChange({ ...journal, activeId: event.target.value }); setRemoveRunId(''); }}>{journal.runs.map(item => <option key={item.id} value={item.id}>{item.name || 'Playthrough'}</option>)}</select></label>
       <button type="button" onClick={addRun} disabled={journal.runs.length >= VN_RUN_LIMIT} className={button}><Plus size={15} />New replay</button>
       {journal.runs.length > 1 && <button type="button" onClick={() => setRemoveRunId(removeRunId === run.id ? '' : run.id)} title="Remove playthrough" aria-label="Remove playthrough" aria-expanded={removeRunId === run.id} className={iconButton}><Trash2 size={15} /></button>}
     </div>
@@ -162,7 +162,7 @@ function VnPlaythrough({ run, change, allSessions }: { run: VnRun; change: (run:
     <div className="grid gap-3 sm:grid-cols-2">
       <label className={label}>Playthrough name<input maxLength={80} className={field} value={run.name} onChange={event => change({ ...run, name: event.target.value })} /></label>
       <label className={label}>Platform or edition<input placeholder="Steam, Switch, original release…" maxLength={40} className={field} value={run.platform} onChange={event => change({ ...run, platform: event.target.value })} /></label>
-      <label className={label}>Milestone<select className={field} value={run.milestone} onChange={event => change({ ...run, milestone: event.target.value as VnRun['milestone'] })}>{Object.entries(VN_MILESTONES).map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select></label>
+      <label className={label}>Milestone<select className="anilog-control w-full" value={run.milestone} onChange={event => change({ ...run, milestone: event.target.value as VnRun['milestone'] })}>{Object.entries(VN_MILESTONES).map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select></label>
       <label className={label}>Pick up at<input placeholder="Chapter, save slot, or scene…" maxLength={500} className={field} value={run.bookmark} onChange={event => change({ ...run, bookmark: event.target.value })} /></label>
     </div>
     <details className="border-t border-white/10 pt-3">
@@ -170,7 +170,7 @@ function VnPlaythrough({ run, change, allSessions }: { run: VnRun; change: (run:
       <div className="mt-3 space-y-2">
         {run.routes.map(route => <div key={route.id} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-2">
           <input aria-label="Route name" maxLength={80} className={field} value={route.name} onChange={event => change({ ...run, routes: run.routes.map(item => item.id === route.id ? { ...item, name: event.target.value } : item) })} />
-          <select aria-label={`Status for ${route.name}`} className={field} value={route.state} onChange={event => change({ ...run, routes: run.routes.map(item => item.id === route.id ? { ...item, state: event.target.value as typeof route.state } : item) })}>{Object.entries(VN_ROUTE_STATES).map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select>
+          <select aria-label={`Status for ${route.name}`} className="anilog-control w-full" value={route.state} onChange={event => change({ ...run, routes: run.routes.map(item => item.id === route.id ? { ...item, state: event.target.value as typeof route.state } : item) })}>{Object.entries(VN_ROUTE_STATES).map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select>
           <button type="button" className={iconButton} title="Remove route" aria-label={`Remove ${route.name}`} aria-expanded={removeRouteId === route.id} onClick={() => setRemoveRouteId(removeRouteId === route.id ? '' : route.id)}><Trash2 size={15} /></button>
           {removeRouteId === route.id && <div className="col-span-3 flex flex-wrap items-center gap-2 text-xs text-gray-300">Keep its sessions and remove the route?<button type="button" className={button} onClick={() => { change({ ...run, routes: run.routes.filter(item => item.id !== route.id), sessions: run.sessions.map(row => row.routeId === route.id ? { ...row, routeId: '' } : row) }); if (routeId === route.id) setRouteId(''); setRemoveRouteId(''); }}>Remove route</button><button type="button" className={button} onClick={() => setRemoveRouteId('')}>Cancel</button></div>}
         </div>)}
@@ -194,7 +194,7 @@ function VnPlaythrough({ run, change, allSessions }: { run: VnRun; change: (run:
         <label className={label}>Date<input className={field} type="date" max={today()} value={date} onChange={event => setDate(event.target.value)} /></label>
         <label className={label}>Minutes<input className={field} type="number" min="1" max="1440" value={minutes} onChange={event => setMinutes(event.target.value)} /></label>
         {!editingId && <div className="flex flex-wrap gap-1 sm:col-span-2">{[15, 30, 60].map(value => <button key={value} type="button" className={button} aria-pressed={minutes === String(value)} onClick={() => setMinutes(String(value))}>{value} min</button>)}</div>}
-        {run.routes.length > 0 && <label className={label}>Route<select className={field} value={routeId} onChange={event => setRouteId(event.target.value)}><option value="">No route</option>{run.routes.map(route => <option key={route.id} value={route.id}>{route.name}</option>)}</select></label>}
+        {run.routes.length > 0 && <label className={label}>Route<select className="anilog-control w-full" value={routeId} onChange={event => setRouteId(event.target.value)}><option value="">No route</option>{run.routes.map(route => <option key={route.id} value={route.id}>{route.name}</option>)}</select></label>}
         <div className="flex flex-wrap items-end gap-2"><button type="button" className={`${button} bg-white/5`} disabled={!canSaveSession} onClick={saveSession}>{editingId ? <Pencil size={14} /> : <Plus size={14} />}{editingId ? 'Update session' : 'Add session'}</button>{editingId && <button type="button" className={button} onClick={resetSession}>Cancel</button>}</div>
       </div>
       {deleted && <button type="button" className={button} disabled={!canAddSession} onClick={() => { change({ ...run, sessions: [...run.sessions, deleted] }); setDeleted(null); }}>Undo session removal</button>}

@@ -83,7 +83,7 @@ function render(name, state, context = {}) {
     AnimeCardSkeleton: stub('Skeleton'), AnimeCarouselSkeleton: stub('Loading'),
     AnimeCarousel: ({ title, animeList }) => React.createElement('section', { 'data-carousel': title }, animeList.map(item => item.title).join(',')),
     GenreRadarChart: stub('GenreRadarChart'),
-    ...Object.fromEntries(['PlayIcon', 'SearchIcon', 'CloseIcon', 'DiceIcon', 'PlusIcon', 'ViewGridIcon', 'ViewListIcon', 'CommentIcon'].map(key => [key, () => React.createElement('i')])),
+    ...Object.fromEntries(['PlayIcon', 'SearchIcon', 'CloseIcon', 'DiceIcon', 'PlusIcon', 'ViewGridIcon', 'ViewListIcon', 'CommentIcon', 'FiltersIcon'].map(key => [key, () => React.createElement('i')])),
   };
   bindings.HomeResume = new Function('React', 'motion', 'profileMediaType', 'profileProgress', 'progressCommand', 'BookOpen', 'Check', 'ChevronDown', 'Loader2', 'Tv', `${ts.transpileModule(resumeBody, { compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText};return HomeResume;`)(React, bindings.motion, profile.profileMediaType, profile.profileProgress, home.progressCommand, 'i', 'i', 'i', 'i', 'i');
   const activityState = initial => {
@@ -123,7 +123,7 @@ test('Home keeps the resume hero first and shows recent activity above the libra
   assert.match(html, /Contains spoilers/);
   assert.doesNotMatch(html, /Hidden ending/);
   assert.ok(!html.includes('Up next'));
-  assert.match(html, /<details[^>]*><summary[^>]*>Library Tools/);
+  assert.match(html, /<details[^>]*><summary[^>]*>.*?<span class="home-tools-label">Library Tools<\/span>.*?<\/summary>/);
   assert.match(html, /Paused<span/);
 });
 

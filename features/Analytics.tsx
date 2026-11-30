@@ -6,7 +6,7 @@ import { RuntimeAudit } from './RuntimeAudit';
 
 const hours = (minutes: number) => `${(minutes / 60).toLocaleString(undefined, { maximumFractionDigits: 1 })}h`;
 const button = 'px-3 py-2 rounded-lg text-sm transition-colors disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300';
-const input = 'bg-black/30 border border-white/15 rounded-lg px-3 py-2 text-sm min-w-0 text-white';
+const input = 'anilog-control';
 const cover = (entry: LibraryEntry) => entry.imageUrl || entry.attributes?.posterImage?.small;
 const views = [
   ['overview', 'Overview', BarChart3], ['franchises', 'Franchises', Layers3],
@@ -109,11 +109,11 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
     })}
   </div>;
   return <div className="anilog-stats space-y-5 pb-12">
-    <header className="flex flex-wrap justify-between gap-4 items-center">
+    <header className="flex flex-wrap justify-between gap-3 items-end">
       <div className="min-w-0"><h1 className="text-3xl font-bold [overflow-wrap:anywhere]">{title}</h1><p className="text-gray-400 text-sm mt-1">{countLabel(filtered.length, 'title')} · {stats.rated.toLocaleString()} rated</p></div>
-      <label className="stats-media"><span className="sr-only">Stats media</span><Layers3 size={16} aria-hidden="true" /><select aria-label="Stats media" value={format} onChange={e => changeFormat(e.target.value)}><option value="all">All media</option><option value="anime">Anime</option><option value="manga">Manga</option><option value="vn">Visual novels</option></select><ChevronDown size={15} aria-hidden="true" /></label>
+      <label className="stats-media"><span className="sr-only">Stats media</span><select className={input} aria-label="Stats media" value={format} onChange={e => changeFormat(e.target.value)}><option value="all">All media</option><option value="anime">Anime</option><option value="manga">Manga</option><option value="vn">Visual novels</option></select></label>
     </header>
-    <nav aria-label="Analytics views" className="stats-nav">
+    <nav aria-label="Analytics views" className="anilog-segments stats-nav">
       {views.map(([id, label, Icon]) => <button key={id} aria-pressed={tab === id} onClick={() => { if (tab !== id) setShowMissingRuntimes(false); setTab(id); }}><Icon size={16} aria-hidden="true" />{label}</button>)}
     </nav>
     <details className="stats-disclosure">
@@ -138,9 +138,9 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
     {tab === 'runtimes' && <RuntimeAudit entries={filtered} times={stats.times} onSelect={onSelect} initialFilter={showMissingRuntimes ? 'missing' : 'all'} />}
     {(tab === 'overview' || tab === 'franchises') && <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 items-center">
       <div className="flex flex-wrap items-center gap-2"><span className="text-xs text-gray-400">Group by</span>
-        <div className="stats-nav stats-nav-small" role="group" aria-label="Group franchises by">{(['universe', 'franchise'] as const).map(value => <button key={value} aria-pressed={grouping === value} onClick={() => setGrouping(value)}>{value === 'universe' ? 'Universe' : 'Series'}</button>)}</div>
+        <div className="anilog-segments stats-nav-small" role="group" aria-label="Group franchises by">{(['universe', 'franchise'] as const).map(value => <button key={value} aria-pressed={grouping === value} onClick={() => setGrouping(value)}>{value === 'universe' ? 'Universe' : 'Series'}</button>)}</div>
       </div>
-      <div className="flex items-center gap-1 text-xs text-gray-400"><span role="status">{catalogueState.loading ? `Checking catalogue relationships · ${catalogueState.done}/${catalogueState.total}` : `${catalogueState.done}/${catalogueState.total} catalogue identities checked`}</span><button title="Check catalogue relationships" aria-label="Check catalogue relationships" disabled={catalogueState.loading || !catalogueState.total} onClick={retryCatalogue} className="grid size-10 place-items-center rounded-lg hover:bg-white/5 hover:text-white disabled:opacity-40"><RotateCcw size={14} aria-hidden="true" /></button></div>
+      <div className="flex items-center gap-2 text-xs text-gray-400"><span role="status">{catalogueState.loading ? `Checking catalogue relationships · ${catalogueState.done}/${catalogueState.total}` : `${catalogueState.done}/${catalogueState.total} catalogue identities checked`}</span><button type="button" title="Check catalogue relationships" aria-label="Check catalogue relationships" disabled={catalogueState.loading || !catalogueState.total} onClick={retryCatalogue} className="anilog-control size-11 shrink-0 !p-0"><RotateCcw size={15} aria-hidden="true" /></button></div>
       {catalogueState.error && <p role="alert" className="basis-full text-xs text-amber-300">{catalogueState.error} Reviewed identities and cached relationships remain available.</p>}
     </div>}
     {tab === 'overview' && <div className="space-y-5">
@@ -188,7 +188,7 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
     </div>}
     {tab === 'franchises' && <section className="stats-panel space-y-3">
       <div className="stats-panel-heading"><h2>Franchise rankings</h2><span>{grouping === 'universe' ? countLabel(groups.length, 'universe') : `${groups.length.toLocaleString()} series`}</span></div>
-      <div className="stats-controls"><label><Search size={16} className="text-gray-400 shrink-0" /><input aria-label="Search franchises" placeholder="Search franchises or titles" className={`${input} w-full`} value={query} onChange={e => setQuery(e.target.value)} /></label><select aria-label="Rank franchises by" value={metric} onChange={e => setMetric(e.target.value)} className={input}><option value="time">Time invested</option><option value="titles">Title count</option><option value="score">Mean score</option></select></div>
+      <div className="stats-controls"><label className="anilog-search-field"><Search size={16} aria-hidden="true" /><input aria-label="Search franchises" placeholder="Search franchises or titles" className={input} value={query} onChange={e => setQuery(e.target.value)} /></label><select aria-label="Rank franchises by" value={metric} onChange={e => setMetric(e.target.value)} className={input}><option value="time">Time invested</option><option value="titles">Title count</option><option value="score">Mean score</option></select></div>
       {storageError && <p role="alert" className="text-amber-300 text-sm">{storageError}</p>}
       {groups.map(g => <details key={g.id} className="stats-franchise">
         <summary className="stats-franchise-heading">
@@ -269,10 +269,11 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
     </section>}
     {!filtered.length && <p className="py-4 text-sm text-gray-400">No listings for this media filter yet.</p>}
     <details className="stats-disclosure text-xs text-gray-300"><summary>Counting & estimates</summary><div className="space-y-3 px-4 pb-4 leading-relaxed max-w-3xl">
-      <p>Completed anime counts each saved listing separately, including seasons, films and specials. Visual novels are counted separately. Franchise grouping never changes these counts.</p>
+      <p>Completed anime counts each distinct anime marked Completed. Verified AniList and Kitsu records for the same release count once. Separately catalogued seasons, films, and specials each count as a title. Manga and visual novels have their own counters. Library mix and Timeline show saved entries.</p>
+      {stats.completedAnimeListings !== stats.completedAnime && <p>{stats.completedAnimeListings.toLocaleString()} completed anime entries correspond to {countLabel(stats.completedAnime, 'distinct anime title')} after matching catalogue IDs.</p>}
       <p>Grouping uses AniList source, adaptation, sequel and spin-off relationships, official VNDB relations, exact provider mappings, and reviewed franchise aliases. Universe view includes larger umbrellas such as TYPE-MOON; Series view separates Fate, Tsukihime and its other branches. Anime and visual novels can belong to the same group. External catalogue entries are relationship context only and never add untracked titles or time.</p>
       <p>Original creators and VN developers provide supporting evidence. A shared director, animation studio, composer, character cameo or generic OTHER relationship never automatically merges franchises. Unconfirmed title fallbacks remain explicitly identified under Grouping evidence; catalogue coverage is not a guarantee of perfect taxonomy. {editableGroups ? 'Custom grouping overrides stay in this browser and do not alter the saved library.' : 'This public view does not apply a visitor’s personal grouping overrides.'}</p>
-      <p>The previous official title-stripping counter would report {stats.legacyCompletedGroups} groups rather than {stats.completedAnime} completed anime listings. That legacy number is retained only for comparison, not used by the new franchise engine.</p>
+      <p>The old title-based counter would group your completed anime into {stats.legacyCompletedGroups} series. This figure is shown for comparison.</p>
       <p>Anime time uses each listing’s catalogue runtime and episode count, with saved duration metadata only when the catalogue is missing a runtime. Completed finished listings count their full episode total; in-progress listings count recorded episodes only. Airing shows never add future unaired episodes. Series use the catalogue’s general per-episode duration, so unusual-length episodes, skipped credits, and unlogged rewatches can differ from actual viewing time. There is no universal 24-minute assumption. {repeats ? 'Logged repeat counts add full known finished anime episode totals.' : 'Rewatches are excluded unless enabled above.'} The Runtime audit shows the calculation and source for each listing.</p>
       <p>Visual-novel time uses logged playtime only, never reading percentage or guessed length. {stats.missingVnTime} non-planned novels have no logged hours. Ratings exclude zero, invalid and out-of-range values; decimal scores stay exact. Histogram bins are (0,1], (1,2], and so on.</p>
     </div></details>
@@ -302,7 +303,7 @@ function FranchiseEditor({ children, returnFocus, onDismiss }: { children: React
       target?.focus({ preventScroll: true });
     };
   }, [returnFocus]);
-  return <dialog ref={dialogRef} aria-label="Edit franchise group" className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md overflow-y-auto rounded-lg border border-white/15 bg-[#101014] p-0 text-white backdrop:bg-black/80" onCancel={event => { event.preventDefault(); onDismiss(); }} onClick={event => {
+  return <dialog ref={dialogRef} aria-label="Edit franchise group" className="anilog-glass m-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md overflow-y-auto rounded-xl p-0 text-white backdrop:bg-black/80" onCancel={event => { event.preventDefault(); onDismiss(); }} onClick={event => {
     if (event.target !== event.currentTarget) return;
     const bounds = event.currentTarget.getBoundingClientRect();
     if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) onDismiss();
