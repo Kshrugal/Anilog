@@ -1,5 +1,5 @@
-import { mangaEntry, statusOf, visualNovel, type LibraryEntry } from './analytics';
-import { mediaKey } from './franchises';
+import { entryId, finite, mangaEntry, statusOf, visualNovel, type LibraryEntry } from './analytics';
+import { mediaKey, relationKind, resolveMemberships, type Catalogue } from './franchises';
 import type { ProfileIdentity } from './profile-identity';
 
 export const tasteMedia = [
@@ -68,6 +68,15 @@ function started(entry: LibraryEntry) {
   return ['watching', 'paused', 'completed', 'dropped'].includes(statusOf(entry)) || Number(entry.watchedEpisodes) > 0;
 }
 
+function scoreSummary(entries: LibraryEntry[]) {
+  const ratings = entries.map(tasteScore).filter(Boolean);
+  return { rated: ratings.length, mean: ratings.length ? ratings.reduce((sum, score) => sum + score, 0) / ratings.length : null };
+}
+
+export function tasteRatingAverages(entries: LibraryEntry[]) {
+  return new Map(tasteMedia.map(({ id }) => [id, scoreSummary(entries.filter(entry => mediaType(entry) === id)).mean]));
+}
+
 export function analyzeTaste(entries: LibraryEntry[], format: string, showcases?: ProfileIdentity['showcases']) {
   const favoriteKeys = new Set([
     ...(showcases?.anime || []).map(item => item.id),
@@ -77,11 +86,9 @@ export function analyzeTaste(entries: LibraryEntry[], format: string, showcases?
   const favorites = new Set(entries.filter(entry => entry.favorite === true || keys.get(entry)?.some(key => favoriteKeys.has(key))));
   const partitions = tasteMedia.map(({ id, label }) => {
     const saved = entries.filter(entry => mediaType(entry) === id);
-    const ratings = saved.map(tasteScore).filter(Boolean);
     const active = saved.filter(started);
-    return { id, label, saved, started: active.length, rated: ratings.length,
-      dropped: active.filter(entry => statusOf(entry) === 'dropped').length,
-      mean: ratings.length ? ratings.reduce((sum, score) => sum + score, 0) / ratings.length : null };
+    return { id, label, saved, started: active.length, ...scoreSummary(saved),
+      dropped: active.filter(entry => statusOf(entry) === 'dropped').length };
   });
   const selected = partitions.filter(part => format === 'all' || part.id === format);
   const labels = new Map(entries.map(entry => [entry, genreLabels(entry)]));
@@ -127,6 +134,123 @@ export function analyzeTaste(entries: LibraryEntry[], format: string, showcases?
 }
 
 export type TasteGenre = ReturnType<typeof analyzeTaste>['genres'][number];
+
+const reviewedAdaptations = [
+  { source: 'v2002', adaptation: 'anilist:9253', reference: 'https://steinsgate.jp/' },
+  { source: 'v4', adaptation: 'anilist:2167', reference: 'https://www.tbs.co.jp/tbs-ch/item/a0461/' },
+];
+
+export function tasteFranchises(entries: LibraryEntry[], catalogue: Catalogue) {
+  const memberships = resolveMemberships(entries, catalogue);
+  const groups = new Map<string, { key: string; name: string; representative: string; count: number }>();
+  for (const entry of entries) {
+    if (!started(entry) && !tasteScore(entry)) continue;
+    const membership = memberships[entryId(entry)];
+    if (!membership) continue;
+    const key = membership.franchiseKey;
+    const group = groups.get(key) || { key, name: membership.franchise, representative: entryId(entry), count: 0 };
+    group.count += 1;
+    groups.set(key, group);
+  }
+  const options = [...groups.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  return { memberships, options };
+}
+
+function median(values: number[]) {
+  const sorted = values.sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+export function tasteStories(entries: LibraryEntry[], format: string, catalogue: Catalogue,
+  memberships: ReturnType<typeof tasteFranchises>['memberships'], characterMatches: Record<string, string[]> = {}) {
+  const aliases = new Map<string, string>();
+  for (const node of Object.values(catalogue)) {
+    for (const alias of node.aliases || []) aliases.set(alias, node.key);
+  }
+  const canonical = (key: string) => aliases.get(key) || key;
+  const library = new Map<string, LibraryEntry>();
+  for (const entry of entries) {
+    if (!started(entry)) continue;
+    const key = canonical(tasteKeys(entry).at(-1) || mediaKey(entry));
+    const previous = library.get(key);
+    if (!previous || (tasteScore(entry) > 0 && !tasteScore(previous))) library.set(key, entry);
+  }
+  const labelled = [...library].map(([key, entry]) => ({
+    key, entry, medium: mediaType(entry), score: tasteScore(entry),
+    group: memberships[entryId(entry)]?.franchiseKey || key,
+  }));
+  const scoped = labelled.filter(item => format === 'all' || item.medium === format);
+  const byMedium = new Map<Medium, Map<string, number[]>>();
+  for (const item of scoped) {
+    if (!item.score) continue;
+    const groups = byMedium.get(item.medium) || new Map<string, number[]>();
+    const ratings = groups.get(item.group) || [];
+    ratings.push(item.score);
+    groups.set(item.group, ratings);
+    byMedium.set(item.medium, groups);
+  }
+  const groupMedians = new Map([...byMedium].map(([medium, groups]) =>
+    [medium, [...groups].map(([key, ratings]) => ({ key, score: median(ratings) }))]));
+  const baselines = new Map<string, { score: number; franchises: number } | null>();
+  function baseline(item: typeof scoped[number]) {
+    const key = `${item.medium}:${item.group}`;
+    if (!baselines.has(key)) {
+      const scores = (groupMedians.get(item.medium) || []).filter(group => group.key !== item.group).map(group => group.score);
+      baselines.set(key, scores.length >= 3 ? { score: median(scores), franchises: scores.length } : null);
+    }
+    return baselines.get(key) ?? null;
+  }
+
+  const appearances = new Map<string, string[]>();
+  for (const [character, titles] of Object.entries(characterMatches)) {
+    for (const title of new Set(titles.map(canonical))) {
+      const matches = appearances.get(title) || [];
+      matches.push(character);
+      appearances.set(title, matches);
+    }
+  }
+  const characters = scoped.flatMap(item => {
+    const matches = appearances.get(item.key);
+    if (!matches) return [];
+    const typical = baseline(item);
+    const dropped = statusOf(item.entry) === 'dropped';
+    const gap = typical && item.score ? typical.score - item.score : 0;
+    return [{ ...item, matches, typical, dropped, gap }];
+  }).sort((a, b) => Number(b.dropped) - Number(a.dropped) || b.gap - a.gap || b.matches.length - a.matches.length || a.key.localeCompare(b.key));
+  const revisits = scoped.flatMap(item => {
+    const repeats = Math.floor(finite(item.entry.repeatCount));
+    if (!repeats) return [];
+    const typical = baseline(item);
+    return [{ ...item, repeats, typical, belowTypical: Boolean(item.score && typical && item.score <= typical.score - .5) }];
+  }).sort((a, b) => b.repeats - a.repeats || Number(b.belowTypical) - Number(a.belowTypical) || a.key.localeCompare(b.key));
+
+  const rated = new Map(labelled.filter(item => item.score).map(item => [item.key, item]));
+  const candidates = [...reviewedAdaptations];
+  for (const node of Object.values(catalogue)) {
+    if (!rated.has(canonical(node.key))) continue;
+    for (const relation of node.relations || []) {
+      if (relation.official === false) continue;
+      const kind = relationKind(relation);
+      const reference = '';
+      if (kind === 'SOURCE') candidates.push({ source: relation.key, adaptation: node.key, reference });
+      if (kind === 'ADAPTATION') candidates.push({ source: node.key, adaptation: relation.key, reference });
+    }
+  }
+  const seen = new Set<string>();
+  const adaptations = candidates.flatMap(candidate => {
+    const source = rated.get(canonical(candidate.source));
+    const adaptation = rated.get(canonical(candidate.adaptation));
+    if (!source || !adaptation || source.medium === adaptation.medium) return [];
+    if (format !== 'all' && source.medium !== format && adaptation.medium !== format) return [];
+    const key = [source.key, adaptation.key].sort().join('|');
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return [{ key, source, adaptation, reference: candidate.reference, difference: adaptation.score - source.score }];
+  }).sort((a, b) => Math.abs(b.difference) - Math.abs(a.difference) || a.key.localeCompare(b.key));
+
+  return { characters, adaptations, revisits };
+}
 
 export function plannedTastePicks(model: ReturnType<typeof analyzeTaste>, characterMatches: Record<string, string[]> = {}) {
   const genres = new Map(model.genres.map(genre => [genre.key, genre]));

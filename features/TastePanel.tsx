@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, ArrowUpRight, Bookmark, ChevronRight, Compass, Sparkles } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, ChevronRight, Compass } from 'lucide-react';
 import { entryId, type LibraryEntry } from '../services/analytics';
+import type { Catalogue } from '../services/franchises';
 import { createMediaCache } from '../services/media-cache';
 import { loadCharacterTitleLinks } from '../services/profile-artwork';
 import type { ProfileIdentity } from '../services/profile-identity';
-import { analyzeTaste, plannedTastePicks, tasteMedia, tasteScore, tasteThreshold, type TasteGenre, type TasteMetric } from '../services/taste';
+import { analyzeTaste, plannedTastePicks, tasteFranchises, tasteMedia, tasteRatingAverages, tasteStories, tasteThreshold, type TasteGenre, type TasteMetric } from '../services/taste';
+import { TasteArt, TasteStories } from './TasteStories';
 
 const characterCache = createMediaCache<Record<string, string[]>>({ ttlMs: 15 * 60_000, maxEntries: 20 });
 const emptyCharacters: ProfileIdentity['showcases']['characters'] = [];
@@ -27,11 +29,6 @@ function difference(value: number, metric: TasteMetric) {
   const amount = metric === 'score' ? Math.round(Math.abs(value) * 10) / 10 : Math.round(Math.abs(value) * 100);
   if (!amount) return 'Even';
   return `${value > 0 ? '+' : '−'}${metric === 'score' ? amount.toFixed(1) : `${amount} pp`}`;
-}
-
-function TasteArt({ entry }: { entry: LibraryEntry }) {
-  const image = entry.imageUrl || entry.attributes?.posterImage?.small;
-  return <span className="stats-taste-art" aria-hidden="true">{image ? <img src={image} alt="" loading="lazy" /> : <Bookmark size={16} />}</span>;
 }
 
 function GenreEvidence({ comparison, metric, onSelect }: {
@@ -58,24 +55,33 @@ function GenreEvidence({ comparison, metric, onSelect }: {
   </>;
 }
 
-export function TastePanel({ entries, format, showcases, onFormat, onSelect }: {
+export function TastePanel({ entries, format, catalogue, checkingCatalogue, showcases, onFormat, onSelect }: {
   entries: LibraryEntry[];
   format: string;
+  catalogue: Catalogue;
+  checkingCatalogue: boolean;
   showcases?: ProfileIdentity['showcases'];
   onFormat: (format: string) => void;
   onSelect: (entry: LibraryEntry) => void;
 }) {
-  const model = useMemo(() => analyzeTaste(entries, format, showcases), [entries, format, showcases]);
+  const [excluded, setExcluded] = useState('');
+  const { memberships, options } = useMemo(() => tasteFranchises(entries, catalogue), [entries, catalogue]);
+  const exclusion = excluded ? options.find(option => option.key === memberships[excluded]?.franchiseKey) : undefined;
+  const scoped = useMemo(() => exclusion ? entries.filter(entry => memberships[entryId(entry)]?.franchiseKey !== exclusion.key) : entries,
+    [entries, exclusion, memberships]);
+  const model = useMemo(() => analyzeTaste(scoped, format, showcases), [scoped, format, showcases]);
+  const originalAverages = useMemo(() => tasteRatingAverages(entries), [entries]);
   const characters = showcases?.characters ?? emptyCharacters;
   const characterKey = characters.map(item => item.id).sort().join('|');
+  const hasEntries = entries.length > 0;
   const hasPlans = model.plans.length > 0;
-  const [lookups, setLookups] = useState<{ key: string; matches: Record<string, string[]> } | null>(null);
+  const [lookups, setLookups] = useState<{ key: string; matches: Record<string, string[]>; incomplete: boolean } | null>(null);
   const [metric, setMetric] = useState<TasteMetric>('score');
   const [choice, setChoice] = useState<string | null>(null);
   const [genreLimit, setGenreLimit] = useState(8);
   const [pickLimit, setPickLimit] = useState(3);
   useEffect(() => {
-    if (!characterKey || !hasPlans) return;
+    if (!characterKey || !hasEntries) return;
     let active = true;
     const ids = characterKey.split('|');
     const requests = (['anilist', 'vndb'] as const).flatMap(source => {
@@ -85,12 +91,15 @@ export function TastePanel({ entries, format, showcases, onFormat, onSelect }: {
     void Promise.allSettled(requests).then(results => {
       if (!active) return;
       const matches = Object.assign({}, ...results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []));
-      setLookups({ key: characterKey, matches });
+      setLookups({ key: characterKey, matches, incomplete: results.some(result => result.status === 'rejected') });
     });
     return () => { active = false; };
-  }, [characterKey, hasPlans]);
+  }, [characterKey, hasEntries]);
 
-  const characterMatches = lookups?.key === characterKey ? lookups.matches : undefined;
+  const currentLookups = lookups?.key === characterKey ? lookups : undefined;
+  const characterMatches = currentLookups?.matches;
+  const findings = useMemo(() => tasteStories(scoped, format, catalogue, memberships, characterMatches),
+    [scoped, format, catalogue, memberships, characterMatches]);
   const picks = useMemo(() => plannedTastePicks(model, characterMatches), [model, characterMatches]);
   const favoriteCharacterNames = new Map(characters.map(character => [character.id, character.title]));
   const ranked = (kind: TasteMetric) => model.genres.filter(genre => genre[kind])
@@ -116,19 +125,36 @@ export function TastePanel({ entries, format, showcases, onFormat, onSelect }: {
   }
 
   return <div className="space-y-4 anilog-panel-enter">
+    {(options.length > 1 || exclusion) && <div className="stats-taste-scope">
+      <label className="stats-taste-story-select">
+        <span>Exclude a franchise</span>
+        <select className="anilog-control" value={exclusion?.representative || ''} onChange={event => setExcluded(event.target.value)}>
+          <option value="">All franchises included</option>
+          {options.map(option => <option key={option.key} value={option.representative}>{option.name} · {option.count} {option.count === 1 ? 'title' : 'titles'}</option>)}
+        </select>
+      </label>
+      <span role="status">{exclusion ? `Taste recalculated without ${exclusion.name}.` : ''}</span>
+    </div>}
     <section className="stats-panel">
       <div className="stats-panel-heading"><h2>Across media</h2><span>Average of saved ratings</span></div>
       <div className="stats-taste-media mt-3" role="group" aria-label="Filter taste by media">
-        {model.media.map(item => <button type="button" key={item.id} className="stats-taste-medium" aria-pressed={format === item.id} onClick={() => onFormat(format === item.id ? 'all' : item.id)}>
-          <span className="font-semibold">{item.label}</span>
-          <strong>{item.mean == null ? '—' : `${item.mean.toFixed(2)}/10`}</strong>
-          <span className="stats-progress" aria-hidden="true"><span style={{ width: `${(item.mean ?? 0) * 10}%` }} /></span>
-          <span className="text-xs text-gray-300">{item.rated} rated · {item.started} started · {item.dropped} dropped</span>
-        </button>)}
+        {model.media.map(item => {
+          const original = originalAverages.get(item.id)?.toFixed(2);
+          const mean = item.mean?.toFixed(2);
+          return <button type="button" key={item.id} className="stats-taste-medium" aria-pressed={format === item.id} onClick={() => onFormat(format === item.id ? 'all' : item.id)}>
+            <span className="font-semibold">{item.label}</span>
+            <strong>{mean == null ? '—' : `${mean}/10`}</strong>
+            <span className="stats-progress" aria-hidden="true"><span style={{ width: `${(item.mean ?? 0) * 10}%` }} /></span>
+            <span className="text-xs text-gray-300">{item.rated} rated · {item.started} started · {item.dropped} dropped</span>
+            {exclusion && original && original !== mean && <span className="text-xs text-gray-300">Was {original}/10 with {exclusion.name}</span>}
+          </button>;
+        })}
       </div>
     </section>
-    <section className="stats-panel stats-taste-lead">
-      <div className="stats-panel-heading"><h2 className="flex items-center gap-2"><Sparkles size={17} aria-hidden="true" /> What stands out</h2><span>{formatLabels[format] || 'All media'}</span></div>
+    <TasteStories findings={findings} favorites={characters} checkingCharacters={Boolean(characterKey && hasEntries && !characterMatches)}
+      incompleteCharacters={Boolean(currentLookups?.incomplete)} checkingCatalogue={checkingCatalogue} onSelect={onSelect} />
+    <details className="stats-panel stats-taste-genre-panel">
+      <summary>Genre breakdown <span>{formatLabels[format] || 'All media'}</span></summary>
       {insights.length > 0 && <div className="stats-taste-stories">
         {insights.map(({ id, label, genre, result }) => <button type="button" key={label} className="stats-taste-story" aria-pressed={id === metric && active?.key === genre.key} onClick={() => chooseMetric(id, genre.key)}>
           <span>{label}</span>
@@ -173,7 +199,7 @@ export function TastePanel({ entries, format, showcases, onFormat, onSelect }: {
         <summary>How comparisons work</summary>
         <p className="px-3 pb-3 text-sm text-gray-300">Each genre is compared with other tagged titles in the same medium. All media weights those comparisons by the number of titles in each medium. Drops count only completed or dropped titles. Favorites use titles you started, rated, or pinned.</p>
       </details>
-    </section>
+    </details>
     {(hasPlans || picks.length > 0) && <section className="stats-panel">
       <div className="stats-panel-heading"><h2 className="flex items-center gap-2"><Compass size={18} aria-hidden="true" /> What to start next</h2><span>From the planned list</span></div>
       {picks.length ? <div className="stats-taste-picks">

@@ -240,7 +240,7 @@ export function AnalyticsDashboard({ entries, userId, onSelect, showcases, title
       </div>
       {selectedInsight.entries.length > insightLimit && <button type="button" className="anilog-control" onClick={() => setInsightLimit(limit => limit + 12)}>Show more titles</button>}
     </section>}
-    {tab === 'taste' && <TastePanel entries={entries} format={format} showcases={showcases} onFormat={changeFormat} onSelect={onSelect} />}
+    {tab === 'taste' && <TastePanel entries={entries} format={format} catalogue={catalogue} checkingCatalogue={catalogueState.loading} showcases={showcases} onFormat={changeFormat} onSelect={onSelect} />}
     {tab === 'franchises' && <section className="stats-panel space-y-3">
       <div className="stats-panel-heading"><h2>Franchise rankings</h2><span>{grouping === 'universe' ? countLabel(groups.length, 'universe') : `${groups.length.toLocaleString()} series`}</span></div>
       <div className="stats-controls"><label className="anilog-search-field"><Search size={16} aria-hidden="true" /><input aria-label="Search franchises" placeholder="Search franchises or titles" className={input} value={query} onChange={e => { setQuery(e.target.value); setGroupLimit(20); }} /></label><select aria-label="Rank franchises by" value={metric} onChange={e => { setMetric(e.target.value); setGroupLimit(20); }} className={input}><option value="time">Time invested</option>{(format === 'all' || mangaMode) && <option value="chapters">Chapters read</option>}<option value="titles">Title count</option><option value="score">Mean score</option></select></div>

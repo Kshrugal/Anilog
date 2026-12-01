@@ -13,7 +13,7 @@ const analyticsUrl = `data:text/javascript;base64,${Buffer.from(compile(source).
 const helpers = await import(analyticsUrl);
 const tasteSource = compile(await readFile(new URL('../services/taste.ts', import.meta.url), 'utf8'))
   .replace("'./franchises'", `'${franchiseUrl}'`).replace("'./analytics'", `'${analyticsUrl}'`);
-const { analyzeTaste, plannedTastePicks } = await import(`data:text/javascript;base64,${Buffer.from(tasteSource).toString('base64')}`);
+const { analyzeTaste, plannedTastePicks, tasteFranchises, tasteStories } = await import(`data:text/javascript;base64,${Buffer.from(tasteSource).toString('base64')}`);
 
 const { analyze, timeFor, suggestedGroup, remainingAnime, remainingManga } = helpers;
 const entries = [
@@ -256,6 +256,52 @@ test('planned picks find meaningful matches, exclude started titles and stay wit
   assert.deepEqual(picks[2].characters, ['anilist:80']);
   assert.deepEqual(plannedTastePicks(analyzeTaste(data, 'manga'), appearances), []);
 });
+test('matched adaptations require a direct credited pair and count a duplicate provider entry once', () => {
+  const anime = tasteEntry('anilist:20', 7.5, [], { title: 'Naruto' });
+  const manga = tasteEntry('manga:30011', 9, [], { title: 'Naruto' });
+  const data = [
+    anime, manga, { ...anime, id: 'kitsu:20', anilistId: 20 },
+    tasteEntry('anilist:1735', 8, [], { title: 'Naruto Shippuden' }),
+    tasteEntry('v2002', 9.5, [], { title: 'STEINS;GATE' }),
+    tasteEntry('anilist:9253', 8, [], { title: 'STEINS;GATE' }),
+    tasteEntry('manga:9', 6, []),
+  ];
+  const catalogue = {
+    'anilist:20': { key: 'anilist:20', title: 'Naruto', relations: [{ key: 'anilist:30011', type: 'SOURCE' }, { key: 'anilist:9', type: 'SOURCE', official: false }] },
+    'anilist:30011': { key: 'anilist:30011', title: 'Naruto', relations: [{ key: 'anilist:20', type: 'ADAPTATION' }, { key: 'anilist:1735', type: 'SEQUEL' }] },
+  };
+  const { memberships } = tasteFranchises(data, catalogue);
+  const all = tasteStories(data, 'all', catalogue, memberships);
+  assert.deepEqual(all.adaptations.map(pair => [pair.source.entry.id, pair.adaptation.entry.id, pair.difference]), [
+    ['manga:30011', 'anilist:20', -1.5], ['v2002', 'anilist:9253', -1.5],
+  ]);
+  const vn = tasteStories(data, 'vn', catalogue, memberships);
+  assert.deepEqual(vn.adaptations.map(pair => pair.source.entry.id), ['v2002']);
+});
+
+test('character and revisit comparisons recalculate with one vote per other franchise', () => {
+  const data = [
+    tasteEntry('anilist:20', 6.5, [], { title: 'Naruto', repeatCount: 3 }),
+    tasteEntry('anilist:1735', 7, [], { title: 'Naruto Shippuden' }),
+    tasteEntry('fav-drop', 0, [], { status: 'dropped' }),
+    tasteEntry('other-a', 5, [], { title: 'A' }),
+    tasteEntry('other-a-2', 5, [], { title: 'A Season 2' }),
+    tasteEntry('other-b', 9, [], { title: 'B' }),
+    tasteEntry('other-c', 8.5, [], { title: 'C' }),
+    tasteEntry('other-d', 8, [], { title: 'D' }),
+  ];
+  const matches = { 'anilist:17': ['anilist:20'], 'anilist:9': ['local:fav-drop'] };
+  const { memberships, options } = tasteFranchises(data, {});
+  assert.equal(options.find(group => group.name === 'Naruto').count, 2);
+  const all = tasteStories(data, 'all', {}, memberships, matches);
+  assert.equal(all.characters[0].dropped, true);
+  assert.deepEqual(all.characters[1].typical, { score: 8.25, franchises: 4 });
+  assert.equal(all.revisits[0].belowTypical, true);
+  const without = tasteStories(data.filter(entry => memberships[entry.id].franchiseKey !== 'family:naruto'), 'all', {}, memberships, matches);
+  assert.deepEqual(without.characters.map(result => result.entry.id), ['fav-drop']);
+  assert.deepEqual(without.revisits, []);
+});
+
 test('franchise and timeline layout rules stay independent of catalogue filters', async () => {
   const styles = await readFile(new URL('../styles/shell.css', import.meta.url), 'utf8');
   assert.match(styles, /\.stats-franchise-heading \{ display:grid; grid-template-columns:/);
