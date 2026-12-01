@@ -15,9 +15,6 @@ import { PublicProfileHeader } from './PublicProfile';
 import { scoreSummary } from '../services/tracking';
 import { ProfileImageEditor } from './ProfileImageEditor';
 import { IdentityShowcase, ShowcaseEditor } from './ProfileShowcases';
-import { CharacterReasonPicker } from './CharacterReasons';
-import { useCharacterReasons } from './useCharacterReasons';
-import type { CharacterReasons } from '../services/character-reasons';
 import './profile-editor.css';
 
 const moduleNames = { bio: 'About', progress: 'In progress', anime: 'Anime favorites', vn: 'Visual novel favorites', characters: 'Character favorites', activity: 'Activity' };
@@ -33,8 +30,6 @@ export function ProfileIdentityEditor({ db, appId, uid, name, initial, revision,
   const [kind, setKind] = useState<'avatar' | 'banner'>('avatar');
   const [section, setSection] = useState<typeof tabs[number][0]>('appearance');
   const [showcaseKind, setShowcaseKind] = useState<'anime' | 'vn' | 'characters'>('anime');
-  const characterNotes = useCharacterReasons(showcaseKind === 'characters' && section === 'favorites' ? { db, appId, uid } : undefined);
-  const [reasonChanges, setReasonChanges] = useState<CharacterReasons>({});
   const [mobile, setMobile] = useState(false);
   const [preview, setPreview] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -91,14 +86,7 @@ export function ProfileIdentityEditor({ db, appId, uid, name, initial, revision,
   async function save() {
     if (busy.current) return;
     busy.current = true; setSaving(true); setError(''); setDiscard(false);
-    try {
-      const kept = new Set(draft.showcases.characters.map(item => item.id));
-      const reasons: CharacterReasons = Object.fromEntries(Object.entries(reasonChanges).filter(([id]) => kept.has(id)));
-      for (const item of initial.showcases.characters) if (!kept.has(item.id)) reasons[item.id] = [];
-      savedResult.current = await saveProfileIdentity(db, appId, uid, draft, files, revision, reasons);
-      dirty.current = false;
-      dismiss();
-    }
+    try { savedResult.current = await saveProfileIdentity(db, appId, uid, draft, files, revision); dirty.current = false; dismiss(); }
     catch (e) { setError(e instanceof Error ? e.message : 'Profile could not be saved.'); }
     finally { busy.current = false; setSaving(false); }
   }
@@ -137,13 +125,7 @@ export function ProfileIdentityEditor({ db, appId, uid, name, initial, revision,
             <div className="pie-accent-section"><div className="pie-section-heading"><h3>Profile accent</h3></div><div className="pie-swatches">{Object.entries(ACCENTS).map(([id, color]) => <button type="button" key={id} title={id} aria-label={`${id} accent`} aria-pressed={draft.accent === id} onClick={() => change({ accent: id as any })} style={{ background: color }}>{draft.accent === id && <Check size={15} />}</button>)}</div></div>
           </section>}
           {section === 'about' && <div className="pie-edit-grid"><section className="pie-main-section"><div className="pie-section-heading"><div><p className="pie-kicker">Identity</p><h3>About you</h3></div><span className="pie-muted">{draft.bio.length}/2000</span></div><label className="pie-sr-only" htmlFor="profile-bio">Bio</label><textarea id="profile-bio" maxLength={2000} value={draft.bio} onChange={e => change({ bio: e.target.value })} placeholder="A little about you..." /><div className="pie-format-toolbar">{[['Bold', '**', 'Text'], ['Italic', '*', 'Text'], ['Spoiler', '||', 'Spoiler']].map(([label, marker, placeholder]) => <button type="button" key={label} onClick={() => { const input = document.getElementById('profile-bio') as HTMLTextAreaElement; const start = input.selectionStart, end = input.selectionEnd; const selected = draft.bio.slice(start, end) || placeholder; const next = draft.bio.slice(0, start) + marker + selected + marker + draft.bio.slice(end); if (next.length <= 2000) { change({ bio: next }); requestAnimationFrame(() => { input.focus(); input.setSelectionRange(start + marker.length, start + marker.length + selected.length); }); } }}><span className={label === 'Bold' ? 'font-bold' : label === 'Italic' ? 'italic' : ''}>{label}</span></button>)}</div></section><aside className="pie-side-section"><div className="pie-section-heading"><h3>About</h3><Eye size={15} /></div>{draft.bio ? <ProfileBio text={draft.bio} /> : <p className="pie-muted">No bio yet.</p>}</aside></div>}
-          {section === 'favorites' && <div className="pie-favorites-section"><div className="pie-section-heading"><div><p className="pie-kicker">Showcase</p><h3>Favorites</h3></div><div className="pie-segments" role="group" aria-label="Media showcase layout">{(['combined', 'separate'] as const).map(mode => <button type="button" key={mode} aria-pressed={(draft.mediaLayout || 'separate') === mode} onClick={() => change({ mediaLayout: mode })}>{mode === 'combined' ? 'Favorite media' : 'Separate lists'}</button>)}</div></div><div className="pie-category-tabs" role="group" aria-label="Showcase category">{([['anime', 'Anime', Tv], ['vn', 'Visual novels', BookOpen], ['characters', 'Characters', Users]] as const).map(([id, label, Icon]) => <button type="button" key={id} aria-pressed={showcaseKind === id} onClick={() => setShowcaseKind(id)}><Icon size={15} />{label}<span>{draft.showcases[id].length}/8</span></button>)}</div><ShowcaseEditor key={showcaseKind} kind={showcaseKind} entries={entries} items={draft.showcases[showcaseKind]} onChange={items => change({ showcases: { ...draft.showcases, [showcaseKind]: items } })}
-          renderDetails={showcaseKind === 'characters' ? item => characterNotes.loading ? <p className="pie-muted">Loading private reasons…</p> :
-            characterNotes.error ? <p role="alert" className="pie-muted">{characterNotes.error}</p> :
-            <CharacterReasonPicker name={item.title} selected={reasonChanges[item.id] ?? characterNotes.values[item.id] ?? []} disabled={saving} onChange={reasons => {
-              setReasonChanges(current => ({ ...current, [item.id]: reasons }));
-              change({});
-            }} /> : undefined} /><div className="pie-shelf-preview" style={{ '--profile-accent': ACCENTS[draft.accent] } as React.CSSProperties}><IdentityShowcase identity={draft} kind={draft.mediaLayout === 'combined' ? (draft.modules.find(module => module === 'anime' || module === 'vn') || 'anime') as 'anime' | 'vn' : showcaseKind} />{draft.mediaLayout === 'combined' && showcaseKind === 'characters' && <IdentityShowcase identity={draft} kind="characters" />}</div></div>}
+          {section === 'favorites' && <div className="pie-favorites-section"><div className="pie-section-heading"><div><p className="pie-kicker">Showcase</p><h3>Favorites</h3></div><div className="pie-segments" role="group" aria-label="Media showcase layout">{(['combined', 'separate'] as const).map(mode => <button type="button" key={mode} aria-pressed={(draft.mediaLayout || 'separate') === mode} onClick={() => change({ mediaLayout: mode })}>{mode === 'combined' ? 'Favorite media' : 'Separate lists'}</button>)}</div></div><div className="pie-category-tabs" role="group" aria-label="Showcase category">{([['anime', 'Anime', Tv], ['vn', 'Visual novels', BookOpen], ['characters', 'Characters', Users]] as const).map(([id, label, Icon]) => <button type="button" key={id} aria-pressed={showcaseKind === id} onClick={() => setShowcaseKind(id)}><Icon size={15} />{label}<span>{draft.showcases[id].length}/8</span></button>)}</div><ShowcaseEditor key={showcaseKind} kind={showcaseKind} entries={entries} items={draft.showcases[showcaseKind]} onChange={items => change({ showcases: { ...draft.showcases, [showcaseKind]: items } })} /><div className="pie-shelf-preview" style={{ '--profile-accent': ACCENTS[draft.accent] } as React.CSSProperties}><IdentityShowcase identity={draft} kind={draft.mediaLayout === 'combined' ? (draft.modules.find(module => module === 'anime' || module === 'vn') || 'anime') as 'anime' | 'vn' : showcaseKind} />{draft.mediaLayout === 'combined' && showcaseKind === 'characters' && <IdentityShowcase identity={draft} kind="characters" />}</div></div>}
           {section === 'layout' && <section className="pie-layout-section"><div className="pie-section-heading"><div><p className="pie-kicker">Overview</p><h3>Profile sections</h3></div><button type="button" className="pie-text-action" onClick={() => { setPreview(true); }}>Preview<Eye size={14} /></button></div>{orderedModules.map((module, index) => <div className="pie-module-row" key={module}><span className="pie-module-number">{draft.modules.includes(module) ? String(index + 1).padStart(2, '0') : '--'}</span><label className="pie-module-label"><input type="checkbox" checked={draft.modules.includes(module)} onChange={e => change({ modules: toggleProfileModule(draft, module, e.target.checked) })} /><span>{draft.mediaLayout === 'combined' && ['anime', 'vn'].includes(module) ? 'Favorite media' : moduleNames[module]}</span></label><div className="pie-order-buttons">{[-1, 1].map(delta => <button type="button" className="pie-icon" key={delta} title={`Move ${moduleNames[module]} ${delta < 0 ? 'up' : 'down'}`} aria-label={`Move ${module} ${delta < 0 ? 'up' : 'down'}`} disabled={!draft.modules.includes(module) || index + delta < 0 || index + delta >= enabledRows.length} onClick={() => { change({ modules: moveProfileModule(draft, module, delta) }); }}>{delta < 0 ? <ArrowUp size={15} /> : <ArrowDown size={15} />}</button>)}</div></div>)}</section>}
         </fieldset>}
       </div>

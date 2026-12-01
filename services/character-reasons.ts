@@ -1,4 +1,4 @@
-import { deleteField, doc, type Firestore } from 'firebase/firestore';
+import { doc, type Firestore } from 'firebase/firestore';
 
 export const characterReasons = [
   ['dialogue', 'Dialogue'],
@@ -25,9 +25,4 @@ export function readCharacterReasons(value: unknown): CharacterReasons {
 
 export function characterReasonsRef(db: Firestore, appId: string, uid: string) {
   return doc(db, `artifacts/${appId}/privateUsers/${uid}/journal/character-taste`);
-}
-
-export function characterReasonsPatch(values: CharacterReasons) {
-  return Object.fromEntries(Object.entries(readCharacterReasons(values)).map(([id, reasons]) =>
-    [id, reasons.length ? reasons : deleteField()]));
 }

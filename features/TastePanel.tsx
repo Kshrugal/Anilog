@@ -3,14 +3,14 @@ import { ArrowRight, ArrowUpRight, ChevronRight, Compass } from 'lucide-react';
 import { entryId, type LibraryEntry } from '../services/analytics';
 import type { Catalogue } from '../services/franchises';
 import { createMediaCache } from '../services/media-cache';
-import { loadCharacterTitleLinks } from '../services/profile-artwork';
+import { loadCharacterTitleLinks, type CharacterTitleLinks } from '../services/profile-artwork';
 import type { ProfileIdentity } from '../services/profile-identity';
 import { analyzeTaste, plannedTastePicks, tasteFranchises, tasteMedia, tasteRatingAverages, tasteStories, tasteThreshold, type TasteGenre, type TasteMetric } from '../services/taste';
 import { TasteArt, TasteStories } from './TasteStories';
-import { CharacterTaste } from './CharacterTaste';
-import type { ReasonAccount } from './useCharacterReasons';
+import { TasteAiReview } from './TasteAiReview';
+import { buildTasteEvidence } from '../services/taste-ai-evidence';
 
-const characterCache = createMediaCache<Record<string, string[]>>({ ttlMs: 15 * 60_000, maxEntries: 20 });
+const characterCache = createMediaCache<CharacterTitleLinks>({ ttlMs: 15 * 60_000, maxEntries: 20 });
 const emptyCharacters: ProfileIdentity['showcases']['characters'] = [];
 const metrics = [
   { id: 'score', label: 'Scores', cohort: 'rated', heading: 'Average rating' },
@@ -57,13 +57,13 @@ function GenreEvidence({ comparison, metric, onSelect }: {
   </>;
 }
 
-export function TastePanel({ entries, format, catalogue, checkingCatalogue, showcases, reasonAccount, onFormat, onSelect }: {
+export function TastePanel({ entries, format, catalogue, checkingCatalogue, showcases, analysisUserId, onFormat, onSelect }: {
   entries: LibraryEntry[];
   format: string;
   catalogue: Catalogue;
   checkingCatalogue: boolean;
   showcases?: ProfileIdentity['showcases'];
-  reasonAccount?: ReasonAccount;
+  analysisUserId?: string;
   onFormat: (format: string) => void;
   onSelect: (entry: LibraryEntry) => void;
 }) {
@@ -78,7 +78,7 @@ export function TastePanel({ entries, format, catalogue, checkingCatalogue, show
   const characterKey = characters.map(item => item.id).sort().join('|');
   const hasEntries = entries.length > 0;
   const hasPlans = model.plans.length > 0;
-  const [lookups, setLookups] = useState<{ key: string; matches: Record<string, string[]>; incomplete: boolean } | null>(null);
+  const [lookups, setLookups] = useState<{ key: string; matches: CharacterTitleLinks; incomplete: boolean } | null>(null);
   const [metric, setMetric] = useState<TasteMetric>('score');
   const [choice, setChoice] = useState<string | null>(null);
   const [genreLimit, setGenreLimit] = useState(8);
@@ -100,9 +100,13 @@ export function TastePanel({ entries, format, catalogue, checkingCatalogue, show
   }, [characterKey, hasEntries]);
 
   const currentLookups = lookups?.key === characterKey ? lookups : undefined;
-  const characterMatches = currentLookups?.matches;
+  const links = currentLookups?.matches;
+  const characterMatches = useMemo(() => links && Object.fromEntries(Object.entries(links).map(([id, appearances]) =>
+    [id, appearances.map(appearance => appearance.titleId)])), [links]);
   const findings = useMemo(() => tasteStories(scoped, format, catalogue, memberships, characterMatches),
     [scoped, format, catalogue, memberships, characterMatches]);
+  const evidence = useMemo(() => analysisUserId ? buildTasteEvidence(scoped, format, model, findings, characters, catalogue, links) : [],
+    [analysisUserId, scoped, format, model, findings, characters, catalogue, links]);
   const picks = useMemo(() => plannedTastePicks(model, characterMatches), [model, characterMatches]);
   const favoriteCharacterNames = new Map(characters.map(character => [character.id, character.title]));
   const ranked = (kind: TasteMetric) => model.genres.filter(genre => genre[kind])
@@ -138,6 +142,7 @@ export function TastePanel({ entries, format, catalogue, checkingCatalogue, show
       </label>
       <span role="status">{exclusion ? `Taste recalculated without ${exclusion.name}.` : ''}</span>
     </div>}
+    {analysisUserId && <TasteAiReview key={`${format}:${exclusion?.key || ''}`} uid={analysisUserId} format={format} evidence={evidence} onSelect={onSelect} />}
     <section className="stats-panel">
       <div className="stats-panel-heading"><h2>Across media</h2><span>Average of saved ratings</span></div>
       <div className="stats-taste-media mt-3" role="group" aria-label="Filter taste by media">
@@ -155,9 +160,7 @@ export function TastePanel({ entries, format, catalogue, checkingCatalogue, show
       </div>
     </section>
     <TasteStories findings={findings} favorites={characters} checkingCharacters={Boolean(characterKey && hasEntries && !characterMatches)}
-      incompleteCharacters={Boolean(currentLookups?.incomplete)} checkingCatalogue={checkingCatalogue} onSelect={onSelect}
-      characterNotes={reasonAccount && characters.length > 0
-        ? <CharacterTaste account={reasonAccount} favorites={characters} appearances={findings.characters} onSelect={onSelect} /> : undefined} />
+      incompleteCharacters={Boolean(currentLookups?.incomplete)} checkingCatalogue={checkingCatalogue} onSelect={onSelect} />
     <details className="stats-panel stats-taste-genre-panel">
       <summary>Genre breakdown <span>{formatLabels[format] || 'All media'}</span></summary>
       {insights.length > 0 && <div className="stats-taste-stories">

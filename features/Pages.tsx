@@ -2212,7 +2212,7 @@ export function StatsPage({ db, userId, username, showcases = undefined }) {
   }, [db, userId]);
   if (loading) return <div className="py-20 text-center text-gray-400" role="status">Loading your stats…</div>;
   if (error) return <div role="alert" className="py-20 text-center text-rose-300">{error}</div>;
-  return <><AnalyticsDashboard key={userId} entries={myList} userId={userId} showcases={showcases} reasonAccount={{ db, appId, uid: userId }} onSelect={setSelectedAnimeData} />{selectedAnimeData && <AnimeDetailsModal key={selectedAnimeData.kitsuId || selectedAnimeData.id} anime={selectedAnimeData} onClose={() => setSelectedAnimeData(null)} db={db} userId={userId} ownerId={userId} username={username} />}</>;
+  return <><AnalyticsDashboard key={userId} entries={myList} userId={userId} showcases={showcases} onSelect={setSelectedAnimeData} />{selectedAnimeData && <AnimeDetailsModal key={selectedAnimeData.kitsuId || selectedAnimeData.id} anime={selectedAnimeData} onClose={() => setSelectedAnimeData(null)} db={db} userId={userId} ownerId={userId} username={username} />}</>;
 }
 
 
@@ -2648,7 +2648,7 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
       </nav>
       {activeTab !== 'settings' && accountDataError && <p role="alert" className="text-sm text-rose-300">{accountDataError}</p>}
       {activeTab !== 'settings' && accountLoading && <p role="status" className="text-sm text-gray-400">Loading account data…</p>}
-      {activeTab === 'statistics' && !accountLoading && !accountDataError && <AnalyticsDashboard key={userId} entries={myList} userId={userId} showcases={showcases} reasonAccount={{ db, appId, uid: userId }} onSelect={setProfileSelection} />}
+      {activeTab === 'statistics' && !accountLoading && !accountDataError && <AnalyticsDashboard key={userId} entries={myList} userId={userId} showcases={showcases} onSelect={setProfileSelection} />}
       {profileSelection && <AnimeDetailsModal key={profileSelection.kitsuId || profileSelection.id} anime={profileSelection} onClose={() => setProfileSelection(null)} db={db} userId={userId} ownerId={userId} username={username} />}
       {activeTab === 'overview' && !accountLoading && !accountDataError && <section className="border-b border-white/10 pb-6"><div className="flex items-center justify-between gap-4 mb-4"><h3 className="text-lg font-semibold">Library activity</h3><button onClick={() => openTab('statistics')} className="text-sm text-cyan-200 hover:text-white">View statistics</button></div><div className="grid grid-cols-2 sm:grid-cols-5 gap-3">{Object.entries(analyze(myList, {}, false, { catalogue }).statuses).map(([status, count]) => <div key={status} className="border-l-2 border-cyan-300/40 pl-3"><p className="text-2xl font-semibold">{count}</p><p className="text-xs text-gray-400 capitalize">{status === 'watching' ? 'Watching / reading' : status}</p></div>)}</div><div className="mt-5 flex flex-wrap gap-3">{myList.filter(entry => entry.status === 'watching').map(entry => <button key={entry.kitsuId || entry.id} onClick={() => setProfileSelection(entry)} className="flex items-center gap-3 text-left min-w-0 max-w-full"><img src={entry.imageUrl} alt="" className="w-10 h-14 object-cover rounded" /><span className="text-sm break-words">{entry.title}</span></button>)}</div></section>}
       
@@ -3020,7 +3020,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
                     </div>
                 </div>
             )}
-    {tab === 'stats' && !libraryPrivate && !loadError && (loading ? <p role="status" className="py-12 text-gray-400">Loading statistics…</p> : <AnalyticsDashboard key={targetUid} entries={list} userId={targetUid} title={visitor ? `${targetUsername}'s Statistics` : 'Your Stats'} editableGroups={!visitor} reasonAccount={visitor ? undefined : { db, appId, uid: currentUserId }} showcases={visitor ? {
+    {tab === 'stats' && !libraryPrivate && !loadError && (loading ? <p role="status" className="py-12 text-gray-400">Loading statistics…</p> : <AnalyticsDashboard key={targetUid} entries={list} userId={targetUid} title={visitor ? `${targetUsername}'s Statistics` : 'Your Stats'} editableGroups={!visitor} showcases={visitor ? {
       anime: identity.modules.includes('anime') ? identity.showcases.anime : [],
       vn: identity.modules.includes('vn') ? identity.showcases.vn : [],
       characters: identity.modules.includes('characters') ? identity.showcases.characters : [],

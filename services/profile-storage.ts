@@ -1,7 +1,6 @@
 import { getStorage, ref, uploadBytes, getDownloadURL, deleteObject, listAll, getMetadata } from 'firebase/storage';
 import { doc, runTransaction, getDocFromServer } from 'firebase/firestore';
 import { normalizeIdentity, type ProfileIdentity } from './profile-identity';
-import { characterReasonsPatch, characterReasonsRef, type CharacterReasons } from './character-reasons';
 
 export async function prepareProfileImage(file: File): Promise<Blob> {
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 8 * 1024 * 1024 || !file.size) throw new Error('Choose a JPEG, PNG, or WebP image under 8 MB.');
@@ -19,7 +18,7 @@ export async function prepareProfileImage(file: File): Promise<Blob> {
     return blob;
   } finally { bitmap.close(); }
 }
-export async function saveProfileIdentity(db: any, appId: string, uid: string, draft: ProfileIdentity, files: Partial<Record<'avatar' | 'banner', Blob>>, expectedRevision: number, reasons?: CharacterReasons) {
+export async function saveProfileIdentity(db: any, appId: string, uid: string, draft: ProfileIdentity, files: Partial<Record<'avatar' | 'banner', Blob>>, expectedRevision: number) {
   const storage = getStorage(db.app);
   const identityRef = doc(db, `artifacts/${appId}/public/data/profileIdentity/${uid}`);
   const uploaded: string[] = [];
@@ -40,9 +39,6 @@ export async function saveProfileIdentity(db: any, appId: string, uid: string, d
       transaction.set(identityRef, { ...identity, revision: expectedRevision + 1 });
       for (const kind of ['anime', 'vn', 'characters'] as const) {
         transaction.set(doc(identityRef, 'showcases', kind), { items: showcases[kind], revision: expectedRevision + 1 });
-      }
-      if (reasons && Object.keys(reasons).length) {
-        transaction.set(characterReasonsRef(db, appId, uid), characterReasonsPatch(reasons), { merge: true });
       }
       return [current.data()?.avatar?.path, current.data()?.banner?.path].filter((path): path is string => typeof path === 'string' && path.startsWith(`profile-images/${uid}/`) && path !== value.avatar.path && path !== value.banner.path);
     });

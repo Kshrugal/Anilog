@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { ArrowUpRight, Bookmark, Film, Heart, RotateCcw } from 'lucide-react';
 import { entryId, statusOf, type LibraryEntry } from '../services/analytics';
 import type { ShowcaseItem } from '../services/profile-identity';
@@ -55,18 +55,17 @@ function mediumMatch(adaptations: Findings['adaptations'], pair: Findings['adapt
   return `Across ${groups.size} matched franchises, ${mediaLabels[left].toLowerCase()} led in ${leftWins}, ${mediaLabels[right].toLowerCase()} in ${rightWins}, and ${groups.size - leftWins - rightWins} tied or were mixed.`;
 }
 
-export function TasteStories({ findings, favorites, checkingCharacters, incompleteCharacters, checkingCatalogue, characterNotes, onSelect }: {
+export function TasteStories({ findings, favorites, checkingCharacters, incompleteCharacters, checkingCatalogue, onSelect }: {
   findings: Findings;
   favorites: ShowcaseItem[];
   checkingCharacters: boolean;
   incompleteCharacters: boolean;
   checkingCatalogue: boolean;
-  characterNotes?: ReactNode;
   onSelect: (entry: LibraryEntry) => void;
 }) {
   const [view, setView] = useState<Story | null>(null);
   const [choice, setChoice] = useState<string | null>(null);
-  const activeView = view || (characterNotes ? 'characters' : stories.find(story => findings[story.id].length)?.id) || 'characters';
+  const activeView = view || stories.find(story => findings[story.id].length)?.id || 'characters';
   const rows = findings[activeView];
   const activeKey = (rows.find(row => row.key === choice) || rows[0])?.key;
   const selectedCharacter = findings.characters.find(row => row.key === activeKey);
@@ -109,7 +108,6 @@ export function TasteStories({ findings, favorites, checkingCharacters, incomple
         : favorites.length ? 'There are no verified appearances in the titles in this view yet.'
         : 'Character favorites from the profile appear here.'}
     </p>)}
-    {activeView === 'characters' && characterNotes}
     {activeView === 'adaptations' && (selectedAdaptation ? <div className="stats-taste-story-body stats-taste-story-pair">
       <div className="stats-taste-story-copy" aria-live="polite">
         <h3>{selectedAdaptation.difference === 0 ? 'The two versions tied'

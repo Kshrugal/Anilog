@@ -3,7 +3,6 @@ import { BarChart3, CalendarDays, ChevronDown, Compass, Pencil, RotateCcw, Searc
 import { analyze, entryId, exactTime, finite, statusOf, visualNovel, mangaEntry, type LibraryEntry } from '../services/analytics';
 import { useFranchiseCatalogue } from './useFranchiseCatalogue';
 import { TastePanel } from './TastePanel';
-import type { ReasonAccount } from './useCharacterReasons';
 import type { ProfileIdentity } from '../services/profile-identity';
 
 const hours = (minutes: number) => `${(minutes / 60).toLocaleString(undefined, { maximumFractionDigits: 1 })}h`;
@@ -18,7 +17,7 @@ const formats = ['all', 'anime', 'manga', 'vn'];
 const completionDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 const countLabel = (count: number, unit: string) => `${count.toLocaleString()} ${unit}${count === 1 ? '' : 's'}`;
 
-export function AnalyticsDashboard({ entries, userId, onSelect, showcases, reasonAccount, title = 'Your Stats', editableGroups = true }: { entries: LibraryEntry[]; userId: string; onSelect: (entry: LibraryEntry) => void; title?: string; editableGroups?: boolean; showcases?: ProfileIdentity['showcases']; reasonAccount?: ReasonAccount }) {
+export function AnalyticsDashboard({ entries, userId, onSelect, showcases, title = 'Your Stats', editableGroups = true }: { entries: LibraryEntry[]; userId: string; onSelect: (entry: LibraryEntry) => void; title?: string; editableGroups?: boolean; showcases?: ProfileIdentity['showcases'] }) {
   const preferencesKey = `anilog:stats-view:${userId}`;
   const [savedPreferences] = useState(() => {
     if (!editableGroups) return null;
@@ -241,7 +240,7 @@ export function AnalyticsDashboard({ entries, userId, onSelect, showcases, reaso
       </div>
       {selectedInsight.entries.length > insightLimit && <button type="button" className="anilog-control" onClick={() => setInsightLimit(limit => limit + 12)}>Show more titles</button>}
     </section>}
-    {tab === 'taste' && <TastePanel entries={entries} format={format} catalogue={catalogue} checkingCatalogue={catalogueState.loading} showcases={showcases} reasonAccount={reasonAccount} onFormat={changeFormat} onSelect={onSelect} />}
+    {tab === 'taste' && <TastePanel entries={entries} format={format} catalogue={catalogue} checkingCatalogue={catalogueState.loading} showcases={showcases} analysisUserId={editableGroups ? userId : undefined} onFormat={changeFormat} onSelect={onSelect} />}
     {tab === 'franchises' && <section className="stats-panel space-y-3">
       <div className="stats-panel-heading"><h2>Franchise rankings</h2><span>{grouping === 'universe' ? countLabel(groups.length, 'universe') : `${groups.length.toLocaleString()} series`}</span></div>
       <div className="stats-controls"><label className="anilog-search-field"><Search size={16} aria-hidden="true" /><input aria-label="Search franchises" placeholder="Search franchises or titles" className={input} value={query} onChange={e => { setQuery(e.target.value); setGroupLimit(20); }} /></label><select aria-label="Rank franchises by" value={metric} onChange={e => { setMetric(e.target.value); setGroupLimit(20); }} className={input}><option value="time">Time invested</option>{(format === 'all' || mangaMode) && <option value="chapters">Chapters read</option>}<option value="titles">Title count</option><option value="score">Mean score</option></select></div>
