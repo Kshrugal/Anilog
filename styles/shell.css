@@ -520,3 +520,24 @@ select.anilog-control option { color:#f4f4f5; background:#191d26; }
 .stats-taste-genre-panel > summary { cursor:pointer; color:#fff; font-size:15px; font-weight:700; }
 .stats-taste-genre-panel > summary > span { float:right; margin-left:8px; color:#c5cad3; font-size:12px; font-weight:500; }
 @media(max-width:600px) { .stats-taste-story-body { grid-template-columns:minmax(0,1fr); } }
+
+.character-reason-picker { min-width:0; padding:0; }
+.character-reason-picker legend { margin-bottom:8px; color:#f5f6f9; font-size:13px; font-weight:650; }
+.character-reason-options,.stats-character-edit-list { display:flex; flex-wrap:wrap; gap:6px; }
+.character-reason-options button { min-height:34px; padding:5px 10px; border:1px solid var(--glass-edge,#ffffff28); border-radius:99px; background:#ffffff08; color:#e1e5ed; font-size:12px; text-align:left; }
+.character-reason-options button:is(:hover,:focus-visible,[aria-pressed=true]) { border-color:var(--stats-accent,var(--profile-accent,#fda4af)); background:#ffffff13; color:#fff; }
+.character-reason-options button:disabled { opacity:.55; }
+.character-reason-options button span { margin-left:4px; color:var(--stats-accent); font-variant-numeric:tabular-nums; }
+.stats-character-taste { margin-top:16px; padding-top:14px; border-top:1px solid var(--stats-border); }
+.stats-character-taste h3 { font-size:16px; font-weight:700; }
+.stats-character-taste p { margin:8px 0; color:#d4d8e1; font-size:13px; }
+.stats-character-evidence { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr)); gap:8px; margin:10px 0; }
+.stats-character-evidence > div { display:grid; grid-template-columns:32px minmax(0,1fr); align-items:start; gap:8px; padding:8px; border:1px solid var(--stats-border); border-radius:9px; background:#ffffff05; overflow-wrap:anywhere; }
+.stats-character-evidence img { width:32px; height:43px; border-radius:5px; object-fit:cover; }
+.stats-character-evidence strong { display:block; margin-bottom:3px; font-size:13px; }
+.stats-character-evidence button { display:flex; flex-wrap:wrap; align-items:center; gap:3px 5px; min-height:27px; color:#e1e5ed; font-size:12px; text-align:left; }
+.stats-character-evidence button span { color:#bcc4d0; font-size:11px; }
+.stats-character-evidence button:is(:hover,:focus-visible) { color:var(--stats-accent); }
+.stats-character-edit,.stats-character-edit-list { margin-top:10px; }
+.stats-character-edit .character-reason-picker { margin-bottom:10px; }
+.stats-character-edit-list button { min-height:34px; font-size:12px; }

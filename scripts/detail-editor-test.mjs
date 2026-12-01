@@ -80,7 +80,8 @@ function harness({ failSave = false, missingId = false, mediaPromise, animeOverr
     collection: (_db, path) => ({ path }),
     doc: (parent, path, id) => parent.path ? { path: parent.path, id: path || 'activity-id' } : { path, id },
     recentActivityId: id => id,
-    progressActivityData: (_uid, _name, _title, _id, _poster, mediaType, progress, previous) => ({ type: 'progress', context: progressActivityContext(mediaType, progress, previous) }),
+    progressActivityData: (_uid, _name, _title, _id, _poster, mediaType, progress, previous, completed) =>
+      completed && mediaType === 'anime' ? { type: 'status_change', context: 'completed' } : { type: 'progress', context: progressActivityContext(mediaType, progress, previous) },
     getDocFromServer: () => pendingRead.promise,
     setDoc: async (ref, data) => { if (failSave) throw new Error('Offline'); writes.push({ ref, data }); },
     runTransaction: async (_db, update) => {
@@ -317,6 +318,16 @@ for (const [episodes, expected] of [[6, 'watched episode 6 of'], [4, undefined]]
   assert.equal(editor.activity.find(entry => entry.type === 'progress')?.context, expected);
 }
 
+const finishAnime = harness({ animeOverride: { kitsuId: 'anilist:1', title: 'Saved title', totalEpisodes: 12 } });
+finishAnime.pendingRead.resolve({ exists: () => true, data: () => ({ status: 'watching', watchedEpisodes: 11 }) });
+await finishAnime.flush();
+finishAnime.nodes().find(node => node.props['aria-label'] === 'Increase episodes').props.onClick();
+finishAnime.render();
+await finishAnime.saveButton().props.onClick();
+assert.equal(finishAnime.writes[0].data.status, 'completed');
+assert.equal(finishAnime.writes[0].data.watchedEpisodes, 12);
+assert.deepEqual(finishAnime.writes[1].data, { type: 'status_change', context: 'completed' });
+assert.deepEqual(finishAnime.activity, []);
 
 const animeFacts = harness({ readOnly: true, animeOverride: { id: 'anilist:123', title: 'TV title' }, mediaPromise: Promise.resolve({ attributes: {
   episodeCount: 12, episodeLength: 24, status: 'FINISHED', publicationStart: 'Oct 2024', studios: [{ name: 'Example studio' }],

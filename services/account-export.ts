@@ -1,6 +1,7 @@
 import { getAuth } from 'firebase/auth';
 import { collection, doc, getDocFromServer, getDocsFromServer, query, where, type Firestore } from 'firebase/firestore';
 import { normalizeIdentity } from './profile-identity';
+import { characterReasonsRef, readCharacterReasons } from './character-reasons';
 
 export async function loadAccountExport(db: Firestore, appId: string, uid: string) {
   const auth = getAuth(db.app);
@@ -14,12 +15,13 @@ export async function loadAccountExport(db: Firestore, appId: string, uid: strin
   const root = `artifacts/${appId}/public/data`;
   const identityRef = doc(db, `${root}/profileIdentity/${uid}`);
   const own = (name: string) => query(collection(db, `${root}/${name}`), where('userId', '==', uid));
-  const [library, activity, decks, identity, showcases] = await Promise.all([
+  const [library, activity, decks, identity, showcases, reasons] = await Promise.all([
     getDocsFromServer(collection(db, `${root}/users/${uid}/animeList`)),
     getDocsFromServer(own('activity')),
     getDocsFromServer(own('grids')),
     getDocFromServer(identityRef),
     getDocsFromServer(collection(identityRef, 'showcases')),
+    getDocFromServer(characterReasonsRef(db, appId, uid)),
   ]);
   verifySession();
   const profile = identity.data();
@@ -31,5 +33,6 @@ export async function loadAccountExport(db: Firestore, appId: string, uid: strin
     activity: activity.docs.filter(item => item.data().userId === uid).map(item => ({ ...item.data(), id: item.id })),
     decks: decks.docs.filter(item => item.data().userId === uid && item.data().type === 'deck').map(item => ({ ...item.data(), id: item.id })),
     profile: profile ? normalizeIdentity({ ...profile, showcases: Object.fromEntries(showcases.docs.map(item => [item.id, item.data().items])) }) : null,
+    characterReasons: readCharacterReasons(reasons.data()),
   };
 }

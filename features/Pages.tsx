@@ -1385,8 +1385,12 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
         try {
             const docRef = doc(db, `artifacts/${appId}/public/data/users/${userId}/animeList`, String(kitsuId));
             const today = new Date().toISOString().slice(0, 10);
-            const resolvedStartedAt = startedAt || (status === 'watching' || status === 'completed' ? today : '');
-            const resolvedCompletedAt = completedAt || (status === 'completed' ? today : '');
+            const previousProgress = Math.max(0, Math.floor(Number(existingData?.watchedEpisodes) || 0));
+            const loggedFinalEpisode = mediaType === 'anime' && status === 'watching' && Number(totalEps) > previousProgress && episodes >= Number(totalEps);
+            const nextStatus = loggedFinalEpisode ? 'completed' : status;
+            const animeCompletion = mediaType === 'anime' && nextStatus === 'completed' && existingData?.status !== 'completed';
+            const resolvedStartedAt = startedAt || (nextStatus === 'watching' || nextStatus === 'completed' ? today : '');
+            const resolvedCompletedAt = completedAt || (nextStatus === 'completed' ? today : '');
             const journalFields = isVn ? vnJournalFields(journalToSave) : {};
             const sessionProgress = session?.progress;
             const progress = session ? sessionProgress ?? (Number(existingData?.watchedEpisodes) || 0) : episodes;
@@ -1395,7 +1399,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 title,
                 imageUrl: poster,
                 totalEpisodes: totalEps,
-                status,
+                status: nextStatus,
                 watchedEpisodes: Math.max(0, Math.min(isVn ? 100 : Number(totalEps) > 0 ? Number(totalEps) : Infinity, Math.floor(Number(progress) || 0))),
                 score: Number(score),
                 notes,
@@ -1422,25 +1426,25 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 ...(sessionProgress === undefined ? {} : { watchedEpisodes: sessionProgress }),
                 updatedAt: data.updatedAt,
             };
-            const previousProgress = Math.max(0, Math.floor(Number(existingData?.watchedEpisodes) || 0));
             const advancingTogether = sessionProgress > previousProgress || (isManga && data.watchedEpisodes > previousProgress);
-            const activities = advancingTogether ? collection(db, `artifacts/${appId}/public/data/activity`) : null;
+            const activities = advancingTogether || animeCompletion ? collection(db, `artifacts/${appId}/public/data/activity`) : null;
             const activityRef = activities ? doc(activities, recentActivityId(doc(activities).id)) : null;
             
-            if (reading) {
+            if (reading || animeCompletion) {
                 const saved = await runTransaction(db, async tx => {
                     const latest = await tx.get(docRef);
                     const current = latest.exists() ? latest.data() : null;
                     const updated = value => value?.toMillis?.() ?? value;
-                    if (Boolean(current) !== Boolean(existingData) || (current?.vnJournal?.revision || 0) !== journalToSave.revision ||
+                    if (Boolean(current) !== Boolean(existingData) || (reading && (current?.vnJournal?.revision || 0) !== journalToSave.revision) ||
+                        (animeCompletion && current?.status !== existingData?.status) ||
                         !Object.is(current?.watchedEpisodes, existingData?.watchedEpisodes) ||
                         updated(current?.updatedAt) !== updated(existingData?.updatedAt)) return false;
                     tx.set(docRef, session && existingData ? sessionFields : data, { merge: true });
-                    if (activityRef) tx.set(activityRef, progressActivityData(userId, username, title, kitsuId, poster, mediaType, data.watchedEpisodes, previousProgress));
+                    if (activityRef) tx.set(activityRef, progressActivityData(userId, username, title, kitsuId, poster, mediaType, data.watchedEpisodes, previousProgress, animeCompletion));
                     return true;
                 });
                 if (!saved) {
-                    setLogError("This reading log changed in another tab or device. Reopen it to load the latest version.");
+                    setLogError("This log changed in another tab or device. Reopen it to load the latest version.");
                     return false;
                 }
             } else await setDoc(docRef, data, { merge: true });
@@ -1449,7 +1453,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 const activityContext = `added to ${reading && status === 'watching' ? 'reading' : status}`;
                 await logActivity({ userId, username, type: 'add', animeTitle: title, animeKitsuId: kitsuId, animeImageUrl: poster, context: activityContext });
             } else if (existingData && !session) {
-                if (existingData.status !== status) {
+                if (existingData.status !== nextStatus && !animeCompletion) {
                      const activityContext = `moved to ${reading && status === 'watching' ? 'reading' : status}`;
                      await logActivity({ userId, username, type: 'status_change', animeTitle: title, animeKitsuId: kitsuId, animeImageUrl: poster, context: activityContext });
                 }
@@ -1465,7 +1469,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 }
             }
 
-            if ((!session || !existingData) && status === 'completed' && (!existingData || existingData.status !== 'completed')) {
+            if ((!session || !existingData) && nextStatus === 'completed' && (!existingData || existingData.status !== 'completed')) {
                 if (onComplete) onComplete();
             }
 
@@ -2208,7 +2212,7 @@ export function StatsPage({ db, userId, username, showcases = undefined }) {
   }, [db, userId]);
   if (loading) return <div className="py-20 text-center text-gray-400" role="status">Loading your stats…</div>;
   if (error) return <div role="alert" className="py-20 text-center text-rose-300">{error}</div>;
-  return <><AnalyticsDashboard key={userId} entries={myList} userId={userId} showcases={showcases} onSelect={setSelectedAnimeData} />{selectedAnimeData && <AnimeDetailsModal key={selectedAnimeData.kitsuId || selectedAnimeData.id} anime={selectedAnimeData} onClose={() => setSelectedAnimeData(null)} db={db} userId={userId} ownerId={userId} username={username} />}</>;
+  return <><AnalyticsDashboard key={userId} entries={myList} userId={userId} showcases={showcases} reasonAccount={{ db, appId, uid: userId }} onSelect={setSelectedAnimeData} />{selectedAnimeData && <AnimeDetailsModal key={selectedAnimeData.kitsuId || selectedAnimeData.id} anime={selectedAnimeData} onClose={() => setSelectedAnimeData(null)} db={db} userId={userId} ownerId={userId} username={username} />}</>;
 }
 
 
@@ -2573,8 +2577,8 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
     exportPending.current = true;
     setExporting(true);
     try {
-      const { library, activity, decks, profile } = await loadAccountExport(db, appId, userId);
-      exportUserData(library, username, activity, { decks, profile, preferences: { libraryVisibility, libraryPublic: libraryVisibility === 'public', theme: theme.id, viewMode, density, backdrop, showAmbient, showTrail, reduceEffects, solidSurfaces } });
+      const { library, activity, decks, profile, characterReasons } = await loadAccountExport(db, appId, userId);
+      exportUserData(library, username, activity, { decks, profile, characterReasons, preferences: { libraryVisibility, libraryPublic: libraryVisibility === 'public', theme: theme.id, viewMode, density, backdrop, showAmbient, showTrail, reduceEffects, solidSurfaces } });
       showToast('Account export prepared.');
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Could not export your data.', 'error');
@@ -2644,7 +2648,7 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
       </nav>
       {activeTab !== 'settings' && accountDataError && <p role="alert" className="text-sm text-rose-300">{accountDataError}</p>}
       {activeTab !== 'settings' && accountLoading && <p role="status" className="text-sm text-gray-400">Loading account data…</p>}
-      {activeTab === 'statistics' && !accountLoading && !accountDataError && <AnalyticsDashboard key={userId} entries={myList} userId={userId} showcases={showcases} onSelect={setProfileSelection} />}
+      {activeTab === 'statistics' && !accountLoading && !accountDataError && <AnalyticsDashboard key={userId} entries={myList} userId={userId} showcases={showcases} reasonAccount={{ db, appId, uid: userId }} onSelect={setProfileSelection} />}
       {profileSelection && <AnimeDetailsModal key={profileSelection.kitsuId || profileSelection.id} anime={profileSelection} onClose={() => setProfileSelection(null)} db={db} userId={userId} ownerId={userId} username={username} />}
       {activeTab === 'overview' && !accountLoading && !accountDataError && <section className="border-b border-white/10 pb-6"><div className="flex items-center justify-between gap-4 mb-4"><h3 className="text-lg font-semibold">Library activity</h3><button onClick={() => openTab('statistics')} className="text-sm text-cyan-200 hover:text-white">View statistics</button></div><div className="grid grid-cols-2 sm:grid-cols-5 gap-3">{Object.entries(analyze(myList, {}, false, { catalogue }).statuses).map(([status, count]) => <div key={status} className="border-l-2 border-cyan-300/40 pl-3"><p className="text-2xl font-semibold">{count}</p><p className="text-xs text-gray-400 capitalize">{status === 'watching' ? 'Watching / reading' : status}</p></div>)}</div><div className="mt-5 flex flex-wrap gap-3">{myList.filter(entry => entry.status === 'watching').map(entry => <button key={entry.kitsuId || entry.id} onClick={() => setProfileSelection(entry)} className="flex items-center gap-3 text-left min-w-0 max-w-full"><img src={entry.imageUrl} alt="" className="w-10 h-14 object-cover rounded" /><span className="text-sm break-words">{entry.title}</span></button>)}</div></section>}
       
@@ -3016,7 +3020,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
                     </div>
                 </div>
             )}
-    {tab === 'stats' && !libraryPrivate && !loadError && (loading ? <p role="status" className="py-12 text-gray-400">Loading statistics…</p> : <AnalyticsDashboard key={targetUid} entries={list} userId={targetUid} title={visitor ? `${targetUsername}'s Statistics` : 'Your Stats'} editableGroups={!visitor} showcases={visitor ? {
+    {tab === 'stats' && !libraryPrivate && !loadError && (loading ? <p role="status" className="py-12 text-gray-400">Loading statistics…</p> : <AnalyticsDashboard key={targetUid} entries={list} userId={targetUid} title={visitor ? `${targetUsername}'s Statistics` : 'Your Stats'} editableGroups={!visitor} reasonAccount={visitor ? undefined : { db, appId, uid: currentUserId }} showcases={visitor ? {
       anime: identity.modules.includes('anime') ? identity.showcases.anime : [],
       vn: identity.modules.includes('vn') ? identity.showcases.vn : [],
       characters: identity.modules.includes('characters') ? identity.showcases.characters : [],

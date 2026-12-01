@@ -173,3 +173,8 @@
 @media(prefers-reduced-motion:reduce) { .pie-overlay,.pie-dialog * { transition:none; } .pie-artwork:hover:not(:disabled) img { transform:none; } }
 :root[data-anilog-reduce-motion] :is(.pie-overlay,.pie-dialog *) { transition:none; }
 :root[data-anilog-reduce-motion] .pie-artwork:hover:not(:disabled) img { transform:none; }
+
+.pie-character-reasons { margin:5px 0 8px; padding:0 8px; }
+.pie-character-reasons summary { cursor:pointer; color:#e1e5ed; font-size:12px; }
+.pie-character-reasons summary span { float:right; color:#b9c0cd; font-size:11px; }
+.pie-character-reasons .character-reason-picker,.pie-character-reasons p { margin:8px 0 0; }

@@ -7,6 +7,8 @@ import { loadCharacterTitleLinks } from '../services/profile-artwork';
 import type { ProfileIdentity } from '../services/profile-identity';
 import { analyzeTaste, plannedTastePicks, tasteFranchises, tasteMedia, tasteRatingAverages, tasteStories, tasteThreshold, type TasteGenre, type TasteMetric } from '../services/taste';
 import { TasteArt, TasteStories } from './TasteStories';
+import { CharacterTaste } from './CharacterTaste';
+import type { ReasonAccount } from './useCharacterReasons';
 
 const characterCache = createMediaCache<Record<string, string[]>>({ ttlMs: 15 * 60_000, maxEntries: 20 });
 const emptyCharacters: ProfileIdentity['showcases']['characters'] = [];
@@ -55,12 +57,13 @@ function GenreEvidence({ comparison, metric, onSelect }: {
   </>;
 }
 
-export function TastePanel({ entries, format, catalogue, checkingCatalogue, showcases, onFormat, onSelect }: {
+export function TastePanel({ entries, format, catalogue, checkingCatalogue, showcases, reasonAccount, onFormat, onSelect }: {
   entries: LibraryEntry[];
   format: string;
   catalogue: Catalogue;
   checkingCatalogue: boolean;
   showcases?: ProfileIdentity['showcases'];
+  reasonAccount?: ReasonAccount;
   onFormat: (format: string) => void;
   onSelect: (entry: LibraryEntry) => void;
 }) {
@@ -152,7 +155,9 @@ export function TastePanel({ entries, format, catalogue, checkingCatalogue, show
       </div>
     </section>
     <TasteStories findings={findings} favorites={characters} checkingCharacters={Boolean(characterKey && hasEntries && !characterMatches)}
-      incompleteCharacters={Boolean(currentLookups?.incomplete)} checkingCatalogue={checkingCatalogue} onSelect={onSelect} />
+      incompleteCharacters={Boolean(currentLookups?.incomplete)} checkingCatalogue={checkingCatalogue} onSelect={onSelect}
+      characterNotes={reasonAccount && characters.length > 0
+        ? <CharacterTaste account={reasonAccount} favorites={characters} appearances={findings.characters} onSelect={onSelect} /> : undefined} />
     <details className="stats-panel stats-taste-genre-panel">
       <summary>Genre breakdown <span>{formatLabels[format] || 'All media'}</span></summary>
       {insights.length > 0 && <div className="stats-taste-stories">

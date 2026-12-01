@@ -3,15 +3,16 @@ import { FOLLOWER_ACTIVITY_AUDIENCE, recentActivityId } from './community-activi
 import { profileMediaType } from './profile';
 import { nextProgress, progressActivityContext } from './tracking';
 
-export function progressActivityData(userId: string, username: string, title: string, mediaId: string, imageUrl: string, mediaType: ReturnType<typeof profileMediaType>, progress: number, previous?: number) {
+export function progressActivityData(userId: string, username: string, title: string, mediaId: string, imageUrl: string, mediaType: ReturnType<typeof profileMediaType>, progress: number, previous?: number, completed = false) {
+  const animeCompleted = completed && mediaType === 'anime';
   return {
     userId,
     username: username || 'AniLog member',
-    type: 'progress',
+    type: animeCompleted ? 'status_change' : 'progress',
     animeTitle: title || 'Title',
     animeKitsuId: String(mediaId),
     animeImageUrl: typeof imageUrl === 'string' ? imageUrl : '',
-    context: progressActivityContext(mediaType, progress, previous),
+    context: animeCompleted ? 'completed' : progressActivityContext(mediaType, progress, previous),
     sharedBy: userId,
     audience: FOLLOWER_ACTIVITY_AUDIENCE,
     timestamp: serverTimestamp(),
@@ -40,7 +41,7 @@ export async function saveQuickProgress(db: Firestore, appId: string, userId: st
 
     const title = typeof current.title === 'string' && current.title ? current.title : 'Title';
     transaction.update(entryRef, { ...next.changes, updatedAt, quickProgressActivityId: activityRef.id });
-    transaction.set(activityRef, progressActivityData(userId, username, title, mediaId, current.imageUrl, mediaType, next.progress));
+    transaction.set(activityRef, progressActivityData(userId, username, title, mediaId, current.imageUrl, mediaType, next.progress, undefined, next.completed));
 
     const changedFields = Object.keys(next.changes).filter(field => field !== 'updatedAt');
     // Restore the original values, including fields absent on legacy entries.
