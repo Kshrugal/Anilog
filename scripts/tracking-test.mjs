@@ -147,8 +147,6 @@ test('an activity write rejection rolls back both quick progress and undo', asyn
   await assert.rejects(result.undo(), /rejected/);
   assert.equal(fixture.entry().watchedEpisodes, 4);
   assert.equal(fixture.activities().length, 1);
-  assert.equal(fixture.activities()[0].type, 'status_change');
-  assert.equal(fixture.activities()[0].context, 'completed');
   fixture.denyActivity = false;
   assert.equal(await result.undo(), true);
   assert.equal(fixture.entry().status, 'watching');

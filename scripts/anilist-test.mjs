@@ -40,30 +40,6 @@ test('manga catalogue entries have separate IDs and open-ended ongoing progress'
   assert.deepEqual(JSON.parse(fetch.mock.calls[1].arguments[1].body).variables, { id: 30013, type: 'MANGA' });
 });
 
-test('manga detail requests reuse the title lookup for publication data and creator credits', async t => {
-  const manga = {
-    id: 30011, type: 'MANGA', status: 'FINISHED', chapters: 700, volumes: 72,
-    title: { english: 'Naruto' }, startDate: { year: 1999, month: 9 }, endDate: { year: 2014 },
-    staff: { edges: [
-      { role: 'Story & Art', node: { id: 13161, name: { full: 'Masashi Kishimoto' } } },
-      { role: 'Translator', node: { id: 2, name: { full: 'Translator' } } },
-    ] },
-  };
-  const fetch = mockPayload(t, { data: { Media: manga } });
-  const { attributes } = await api.getAniListMedia('manga:30011');
-  assert.deepEqual([attributes.chapterCount, attributes.volumeCount], [700, 72]);
-  assert.match(attributes.publicationStart, /1999/);
-  assert.equal(attributes.publicationEnd, '2014');
-  assert.deepEqual(attributes.creators, [{ id: 13161, name: 'Masashi Kishimoto', role: 'Story & Art' }]);
-  assert.equal(fetch.mock.calls.length, 1);
-  const request = JSON.parse(fetch.mock.calls[0].arguments[1].body);
-  assert.match(request.query, /volumes\s+endDate/);
-  assert.match(request.query, /startDate \{ year month \}/);
-  assert.match(request.query, /staff\(perPage: 12, sort: RELEVANCE\)/);
-  assert.doesNotMatch(request.query, /streamingEpisodes|voiceActors/);
-  assert.equal(api.mapAniListMedia({ ...manga, status: 'HIATUS' }).attributes.volumeCount, 0);
-});
-
 function mockTimeout(t) {
   let fire;
   let cleared = false;

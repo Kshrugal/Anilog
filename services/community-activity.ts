@@ -29,21 +29,15 @@ function compareActivity(a, b) {
     b.id.localeCompare(a.id);
 }
 
-export function chapterProgress(context: string) {
-  const chapter = /^read (?:chapter ([1-9]\d*)|chapters ([1-9]\d*)[–-]([1-9]\d*)) of$/.exec(context);
-  if (chapter) {
-    const start = Number(chapter[1] || chapter[2]), value = Number(chapter[3] || chapter[1]);
-    if (Number.isSafeInteger(value) && start <= value) return { kind: 'chapter', value, start };
-  }
-  return null;
-}
-
 function progressUpdate(item) {
   if (item.type !== 'progress' || item.noteContent || item.spoiler) return null;
   const episode = Number(/^watched (?:episode|ep) ([1-9]\d*)(?: of)?$/.exec(item.context)?.[1]);
   if (Number.isSafeInteger(episode)) return { kind: 'episode', value: episode, start: episode };
-  const chapter = chapterProgress(item.context);
-  if (chapter) return chapter;
+  const chapter = /^read (?:chapter ([1-9]\d*)|chapters ([1-9]\d*)[–-]([1-9]\d*)) of$/.exec(item.context);
+  if (chapter) {
+    const start = Number(chapter[1] || chapter[2]), value = Number(chapter[3] || chapter[1]);
+    if (Number.isSafeInteger(value) && start <= value) return { kind: 'chapter', value, start };
+  }
   const percent = Number(/^read (\d{1,3}(?:\.\d+)?)% of$/.exec(item.context)?.[1]);
   return percent > 0 && percent <= 100 ? { kind: 'reading', value: percent, start: percent } : null;
 }

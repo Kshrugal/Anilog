@@ -125,9 +125,3 @@ test('public statistics uses target library, disables grouping writes, and respe
   assert.doesNotMatch(renderProfile({ tab: 'stats', libraryPrivate: true }), /data-public-statistics/);
   assert.doesNotMatch(renderProfile({ tab: 'stats', loadError: 'Permission denied' }), /data-public-statistics/);
 });
-test('visible public library progress summarizes manga chapters', () => {
-  const list = [{ id: 'manga:30011', kitsuId: 'manga:30011', title: 'Manga fixture', mediaType: 'manga', status: 'reading', watchedEpisodes: 42 }];
-  const summary = /42 <span[^>]*>chapters read/;
-  assert.match(renderProfile({ list }), summary);
-  assert.doesNotMatch(renderProfile({ list, libraryPrivate: true }), summary);
-});

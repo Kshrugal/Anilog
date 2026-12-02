@@ -40,11 +40,6 @@ try {
     await denied(setDoc(doc(context.firestore(), identityPath), identity));
   }
   await allowed(getDoc(doc(owner.firestore(), `${userPath}/animeList/anilist:20`)));
-  const reasonsPath = 'artifacts/demo-anilog/privateUsers/owner/journal/character-taste';
-  await allowed(setDoc(doc(owner.firestore(), reasonsPath), { 'anilist:17': ['growth'] }, { merge: true }));
-  await allowed(getDoc(doc(owner.firestore(), reasonsPath)));
-  await denied(getDoc(doc(stranger.firestore(), reasonsPath)));
-  await denied(setDoc(doc(stranger.firestore(), reasonsPath), { 'anilist:17': ['dialogue'] }, { merge: true }));
   const legacy = env.authenticatedContext('legacy').firestore();
   await allowed(updateDoc(doc(legacy, `${root}/users/legacy`), { libraryPublic: true }));
   await denied(updateDoc(doc(legacy, `${root}/users/legacy`), { top10: ['changed'] }));

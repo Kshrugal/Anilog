@@ -35,20 +35,19 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function harness({ failSave = false, missingId = false, mediaPromise, animeOverride, account, latest, readOnly = false, reducedMotion = true } = {}) {
+function harness({ failSave = false, missingId = false, mediaPromise, animeOverride, account, latest, reducedMotion = true } = {}) {
   const pendingRead = deferred();
   const states = [];
   const dependencies = [];
   const effects = [];
   const writes = [];
   const activity = [];
-  const detailRequests = [];
   let closes = 0;
   let cursor = 0;
   let tree;
   const props = {
     anime: animeOverride || { ...(missingId ? {} : { id: 'v123' }), title: 'A visual novel', mediaType: 'vn', genres: [] },
-    db: {}, userId: readOnly ? null : 'test-owner', ownerId: readOnly ? null : 'test-owner', username: 'Tester', readOnly, hideFollowing: account === 'visitor-preview', onClose() { closes++; },
+    db: {}, userId: 'test-owner', ownerId: 'test-owner', username: 'Tester', hideFollowing: account === 'visitor-preview', onClose() { closes++; },
   };
   const sandbox = {
     React: { createElement: (type, attributes, ...children) => ({ type, props: attributes || {}, children }) },
@@ -62,7 +61,7 @@ function harness({ failSave = false, missingId = false, mediaPromise, animeOverr
     vnSynopsis: text => text, VN_PLATFORMS: {}, VN_LANGUAGES: {},
     auth: { currentUser: account ? { uid: 'test-owner', isAnonymous: account === 'anonymous' } : null },
     useRef: initial => { const index = cursor++; if (!(index in states)) states[index] = { current: initial }; return states[index]; },
-    fetchMediaDetails: id => { detailRequests.push(id); return mediaPromise || Promise.resolve({ attributes: {} }); },
+    fetchMediaDetails: () => mediaPromise || Promise.resolve({ attributes: {} }),
     useState(initial) {
       const index = cursor++;
       if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial;
@@ -80,8 +79,7 @@ function harness({ failSave = false, missingId = false, mediaPromise, animeOverr
     collection: (_db, path) => ({ path }),
     doc: (parent, path, id) => parent.path ? { path: parent.path, id: path || 'activity-id' } : { path, id },
     recentActivityId: id => id,
-    progressActivityData: (_uid, _name, _title, _id, _poster, mediaType, progress, previous, completed) =>
-      completed && mediaType === 'anime' ? { type: 'status_change', context: 'completed' } : { type: 'progress', context: progressActivityContext(mediaType, progress, previous) },
+    progressActivityData: (_uid, _name, _title, _id, _poster, mediaType, progress, previous) => ({ type: 'progress', context: progressActivityContext(mediaType, progress, previous) }),
     getDocFromServer: () => pendingRead.promise,
     setDoc: async (ref, data) => { if (failSave) throw new Error('Offline'); writes.push({ ref, data }); },
     runTransaction: async (_db, update) => {
@@ -109,7 +107,7 @@ function harness({ failSave = false, missingId = false, mediaPromise, animeOverr
   const rateButton = rating => nodes().find(node => node.props['aria-label'] === `Rate ${rating} out of 10`);
   const flush = async () => { await new Promise(resolve => setImmediate(resolve)); render(); };
   render();
-  return { pendingRead, writes, activity, detailRequests, render, nodes, saveButton, rateButton, flush, get closes() { return closes; } };
+  return { pendingRead, writes, activity, render, nodes, saveButton, rateButton, flush, get closes() { return closes; } };
 }
 
 assert.equal(harness({ account: 'member' }).nodes().find(node => node.type === 'MediaFollowing')?.props.mediaId, 'v123');
@@ -245,23 +243,6 @@ assert.equal(manga.writes[0].data.totalEpisodes, 0);
 assert.equal(manga.writes[0].data.mediaType, 'manga');
 assert.equal(manga.writes[1].data.context, 'read chapters 12–16 of');
 assert.equal(manga.activity.length, 0);
-
-const factsOf = editor => Object.fromEntries(editor.nodes().find(node => node.props.className === 'media-catalogue-facts')
-  .children.flat().filter(Boolean).map(fact => fact.children.map(child => child.children[0])));
-const mangaCatalogue = harness({ readOnly: true, animeOverride: { title: 'Naruto', kitsuId: 'anilist:30011', mediaType: 'manga' }, mediaPromise: Promise.resolve({ attributes: {
-  chapterCount: 700, volumeCount: 72, status: 'FINISHED', publicationStart: 'Sep 1999', publicationEnd: 'Nov 2014', averageRating: '80',
-  creators: [{ id: 1, name: 'Masashi Kishimoto', role: 'Story & Art' }],
-} }) });
-await mangaCatalogue.flush();
-assert.deepEqual(mangaCatalogue.detailRequests, ['manga:30011']);
-assert.deepEqual(factsOf(mangaCatalogue), { Chapters: '700', Volumes: '72', Status: 'Finished', Publication: 'Sep 1999 – Nov 2014', 'Community score': '80%' });
-assert.ok(mangaCatalogue.nodes().some(node => node.type === 'strong' && node.children.includes('Masashi Kishimoto')));
-assert.ok(mangaCatalogue.nodes().some(node => node.type === 'a' && node.props.href === 'https://anilist.co/manga/30011'));
-const ongoingCatalogue = harness({ readOnly: true, animeOverride: { title: 'One Piece', kitsuId: 'manga:30013', mediaType: 'manga', totalEpisodes: 155 }, mediaPromise: Promise.resolve({ attributes: {
-  status: 'RELEASING', chapterCount: 1000, volumeCount: 200, publicationStart: 'Jul 1997',
-} }) });
-await ongoingCatalogue.flush();
-assert.deepEqual(factsOf(ongoingCatalogue), { Chapters: 'Total pending', Status: 'Publishing', Publication: 'Jul 1997' });
 const projection = publicLibraryEntry(storedVn);
 assert.equal(projection.vnPlaytimeHours, 14);
 assert.ok(!('vnJournal' in projection) && !('vnRoute' in projection) && !('vnEndingsCompleted' in projection) && !('platform' in projection));
@@ -317,25 +298,3 @@ for (const [episodes, expected] of [[6, 'watched episode 6 of'], [4, undefined]]
   await editor.saveButton().props.onClick();
   assert.equal(editor.activity.find(entry => entry.type === 'progress')?.context, expected);
 }
-
-const finishAnime = harness({ animeOverride: { kitsuId: 'anilist:1', title: 'Saved title', totalEpisodes: 12 } });
-finishAnime.pendingRead.resolve({ exists: () => true, data: () => ({ status: 'watching', watchedEpisodes: 11 }) });
-await finishAnime.flush();
-finishAnime.nodes().find(node => node.props['aria-label'] === 'Increase episodes').props.onClick();
-finishAnime.render();
-await finishAnime.saveButton().props.onClick();
-assert.equal(finishAnime.writes[0].data.status, 'completed');
-assert.equal(finishAnime.writes[0].data.watchedEpisodes, 12);
-assert.deepEqual(finishAnime.writes[1].data, { type: 'status_change', context: 'completed' });
-assert.deepEqual(finishAnime.activity, []);
-
-const animeFacts = harness({ readOnly: true, animeOverride: { id: 'anilist:123', title: 'TV title' }, mediaPromise: Promise.resolve({ attributes: {
-  episodeCount: 12, episodeLength: 24, status: 'FINISHED', publicationStart: 'Oct 2024', studios: [{ name: 'Example studio' }],
-} }) });
-await animeFacts.flush();
-assert.deepEqual(factsOf(animeFacts), { Episodes: '12', 'Per episode': '24m', Premiere: 'Oct 2024', Status: 'Finished airing', Studio: 'Example studio' });
-const vnFacts = harness({ readOnly: true, animeOverride: { id: 'v123', title: 'VN title' }, mediaPromise: Promise.resolve({ attributes: {
-  estimatedLengthMinutes: 1500, released: '2009-10-15', developers: ['Example developer'], averageRating: 89,
-} }) });
-await vnFacts.flush();
-assert.deepEqual(factsOf(vnFacts), { 'Estimated playtime': '25h', 'First release': '2009-10-15', Developer: 'Example developer', 'Community score': '8.9/10' });

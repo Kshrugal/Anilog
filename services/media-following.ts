@@ -1,5 +1,5 @@
 import { collection, doc, getDocFromServer, getDocsFromServer, limit, query, where, type Firestore, type QuerySnapshot } from 'firebase/firestore';
-import { chapterProgress, followedIds } from './community-activity';
+import { followedIds } from './community-activity';
 import { profileMediaType, profileMediaId, profileStatus } from './profile';
 
 export function mediaFollowingId(media: unknown) {
@@ -13,13 +13,8 @@ export function activityTitle(item: {
   animeImageUrl?: string;
   mediaType?: string;
   provider?: string;
-  type?: string;
-  context?: string;
 }) {
-  const rawId = String(item.animeKitsuId ?? '');
-  const manga = ['manga', 'novel'].includes(item.mediaType) || (item.type === 'progress' && chapterProgress(item.context));
-  const id = manga ? rawId.replace(/^(?:anilist:)?(\d+)$/, 'manga:$1') : rawId;
-  const kitsuId = mediaFollowingId({ kitsuId: id, mediaType: item.mediaType, provider: item.provider });
+  const kitsuId = mediaFollowingId({ kitsuId: item.animeKitsuId, mediaType: item.mediaType, provider: item.provider });
   if (!kitsuId) return null;
   return { kitsuId, title: item.animeTitle, imageUrl: item.animeImageUrl };
 }

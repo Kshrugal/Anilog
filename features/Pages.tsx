@@ -1154,7 +1154,6 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
     const systemReducedMotion = useReducedMotion();
     const reducedMotion = reduceEffects || systemReducedMotion;
     const [closing, setClosing] = useState(false);
-    const [openedAt] = useState(Date.now);
     const savingRef = useRef(false);
     const [status, setStatus] = useState("watching");
     const [episodes, setEpisodes] = useState(0);
@@ -1217,60 +1216,24 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
     const mediaType = profileMediaType(anime);
     const isVn = mediaType === 'vn', isManga = mediaType === 'manga';
     const reading = mediaType !== 'anime';
-    const mangaId = isManga ? /^(?:manga:|anilist:)?([1-9]\d*)$/.exec(String(kitsuId))?.[1] : undefined;
-    const mangaStatus = { FINISHED: 'Finished', RELEASING: 'Publishing', NOT_YET_RELEASED: 'Upcoming', HIATUS: 'On hiatus', CANCELLED: 'Cancelled' }[details.status];
-    const mangaOpen = isManga && ['RELEASING', 'HIATUS', 'NOT_YET_RELEASED'].includes(details.status);
     const totalEps = isManga
-        ? (mangaOpen ? 0 : Number(hydratedMedia?.attributes?.chapterCount ?? anime.chapterCount ?? anime.attributes?.chapterCount ?? anime.totalEpisodes) || 0)
+        ? Number(hydratedMedia?.attributes?.chapterCount ?? anime.chapterCount ?? anime.attributes?.chapterCount ?? anime.totalEpisodes) || 0
         : Number(hydratedMedia?.attributes?.episodeCount) > 0 ? Number(hydratedMedia.attributes.episodeCount) : anime.totalEpisodes || anime.episodeCount || anime.attributes?.episodeCount || 0;
-    const mangaChapterLabel = totalEps > 0 ? Number(totalEps).toLocaleString()
-        : mangaOpen ? 'Total pending' : kitsuId && !mangaStatus && !hydratedMedia && !detailsError ? 'Checking…' : 'Not listed';
-    const mangaFacts = isManga ? [
-        ['Chapters', mangaChapterLabel],
-        ['Volumes', !mangaOpen && details.volumeCount > 0 ? Number(details.volumeCount).toLocaleString() : ''],
-        ['Status', mangaStatus],
-        ['Publication', [...new Set([details.publicationStart, details.publicationEnd].filter(Boolean))].join(' – ')],
-        ['Community score', details.averageRating > 0 ? `${details.averageRating}%` : ''],
-    ] : [];
-    const kindLabel = isVn ? 'Visual novel' : isManga ? (details.showType === 'ONE_SHOT' ? 'Manga · one-shot' : 'Manga') : String(details.showType || anime.showType || 'Anime').replaceAll('_', ' ');
     const chapterLimit = Number(totalEps) || Number.MAX_SAFE_INTEGER;
     const streamingLinks = isManga ? [] : [...(details.streamingEpisodes || []), ...(details.externalLinks || []).filter(link => link.type === 'STREAMING')];
     const synopsisText = details.synopsis || anime.synopsis || anime.attributes?.synopsis;
     const synopsis = isVn ? vnSynopsis(synopsisText) : synopsisText;
     const isAniList = anime.provider === 'anilist' || anime.attributes?.provider === 'anilist' || /^(?:anilist|manga):/.test(String(kitsuId));
     const isKitsu = !reading && !isAniList;
-    const publicId = mangaId ? `manga:${mangaId}` : isAniList && /^\d+$/.test(String(kitsuId)) ? `anilist:${kitsuId}` : isVn && /^\d+$/.test(String(kitsuId)) ? `v${kitsuId}` : kitsuId;
     const resolvedRuntime = runtimeFor({ ...anime, totalEpisodes: totalEps, durationMinutes: Number(details.episodeLength || anime.durationMinutes || 0), showType: details.showType || anime.showType });
-    const animeStatus = { FINISHED: 'Finished airing', RELEASING: 'Airing', NOT_YET_RELEASED: 'Upcoming', HIATUS: 'On hiatus', CANCELLED: 'Cancelled', finished: 'Finished airing', current: 'Airing', upcoming: 'Upcoming', unreleased: 'Unreleased' }[details.status];
-    const nextEpisode = Number(details.nextAiringEpisode?.airingAt) * 1000;
-    const animeFacts = [
-        ['Episodes', !resolvedRuntime.film && resolvedRuntime.total > 0 ? resolvedRuntime.total.toLocaleString() : ''],
-        [resolvedRuntime.film ? 'Film runtime' : 'Per episode', resolvedRuntime.duration > 0 ? exactTime(resolvedRuntime.duration) : ''],
-        ['Premiere', details.publicationStart || (typeof details.startDate === 'string' && details.startDate.slice(0, 4)) || details.seasonYear],
-        ['Status', animeStatus],
-        ['Studio', details.studios?.[0]?.name],
-        ['Community score', Number(details.averageRating) > 0 ? `${details.averageRating}%` : ''],
-    ];
-    const vnFacts = [
-        ['Estimated playtime', details.estimatedLengthMinutes > 0 ? exactTime(details.estimatedLengthMinutes) : details.lengthLabel],
-        ['First release', details.released],
-        ['Developer', details.developers?.join(', ')],
-        ['Community score', details.averageRating > 0 ? `${(details.averageRating / 10).toFixed(1)}/10` : ''],
-        ['Languages', Array.isArray(details.languages) ? Object.keys(VN_LANGUAGES).filter(code => details.languages.includes(code)).slice(0, 4).map(code => VN_LANGUAGES[code]).join(', ') : ''],
-        ['Platforms', Array.isArray(details.platforms) ? Object.keys(VN_PLATFORMS).filter(code => details.platforms.includes(code)).slice(0, 4).map(code => VN_PLATFORMS[code]).join(', ') : ''],
-    ];
-    const mediaFacts = (isManga ? mangaFacts : isVn ? vnFacts : animeFacts).filter(([, value]) => value);
-    const catalogueLink = mangaId ? { url: `https://anilist.co/manga/${mangaId}`, label: 'View on AniList' }
-        : /^v[1-9]\d*$/.test(String(publicId)) ? { url: `https://vndb.org/${publicId}`, label: 'View on VNDB' }
-        : /^anilist:[1-9]\d*$/.test(String(publicId)) ? { url: `https://anilist.co/anime/${String(publicId).slice(8)}`, label: 'View on AniList' } : null;
     const cover = details.coverImage?.original || anime.attributes?.coverImage?.original;
     const banner = cover && ![poster, details.posterImage?.original, details.posterImage?.large].includes(cover) ? cover : '';
 
     const isOwner = Boolean(userId) && userId === ownerId && !readOnly;
-    const followingMediaId = mangaId ? publicId : mediaFollowingId(anime);
+    const followingMediaId = mediaFollowingId(anime);
     const showFollowing = !hideFollowing && db && userId && followingMediaId && auth?.currentUser?.uid === userId && !auth.currentUser.isAnonymous;
 
-    const sharePath = titleLinkPath(followingMediaId);
+    const sharePath = titleLinkPath(mediaFollowingId(anime));
     async function copyTitleLink() {
         try {
             await navigator.clipboard.writeText(new URL(sharePath, window.location.origin).href);
@@ -1281,15 +1244,16 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
     }
 
     useEffect(() => {
-        if (!publicId || preloaded) return;
+        if (!kitsuId || preloaded) return;
         let active = true;
         setHydratedMedia(null);
         setDetailsError("");
+        const publicId = isAniList && /^\d+$/.test(String(kitsuId)) ? `${isManga ? 'manga' : 'anilist'}:${kitsuId}` : isVn && /^\d+$/.test(String(kitsuId)) ? `v${kitsuId}` : kitsuId;
         fetchMediaDetails(publicId)
             .then(media => { if (active) { setHydratedMedia(media); if (media?.attributes?.genres?.length) setFetchedGenres(media.attributes.genres); } })
             .catch(() => { if (active) setDetailsError("Extra details could not be loaded."); });
         return () => { active = false; };
-    }, [publicId, preloaded]);
+    }, [kitsuId, isAniList, isManga, isVn, preloaded]);
 
     useEffect(() => {
         let active = true;
@@ -1385,12 +1349,8 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
         try {
             const docRef = doc(db, `artifacts/${appId}/public/data/users/${userId}/animeList`, String(kitsuId));
             const today = new Date().toISOString().slice(0, 10);
-            const previousProgress = Math.max(0, Math.floor(Number(existingData?.watchedEpisodes) || 0));
-            const loggedFinalEpisode = mediaType === 'anime' && status === 'watching' && Number(totalEps) > previousProgress && episodes >= Number(totalEps);
-            const nextStatus = loggedFinalEpisode ? 'completed' : status;
-            const animeCompletion = mediaType === 'anime' && nextStatus === 'completed' && existingData?.status !== 'completed';
-            const resolvedStartedAt = startedAt || (nextStatus === 'watching' || nextStatus === 'completed' ? today : '');
-            const resolvedCompletedAt = completedAt || (nextStatus === 'completed' ? today : '');
+            const resolvedStartedAt = startedAt || (status === 'watching' || status === 'completed' ? today : '');
+            const resolvedCompletedAt = completedAt || (status === 'completed' ? today : '');
             const journalFields = isVn ? vnJournalFields(journalToSave) : {};
             const sessionProgress = session?.progress;
             const progress = session ? sessionProgress ?? (Number(existingData?.watchedEpisodes) || 0) : episodes;
@@ -1399,7 +1359,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 title,
                 imageUrl: poster,
                 totalEpisodes: totalEps,
-                status: nextStatus,
+                status,
                 watchedEpisodes: Math.max(0, Math.min(isVn ? 100 : Number(totalEps) > 0 ? Number(totalEps) : Infinity, Math.floor(Number(progress) || 0))),
                 score: Number(score),
                 notes,
@@ -1426,25 +1386,25 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 ...(sessionProgress === undefined ? {} : { watchedEpisodes: sessionProgress }),
                 updatedAt: data.updatedAt,
             };
+            const previousProgress = Math.max(0, Math.floor(Number(existingData?.watchedEpisodes) || 0));
             const advancingTogether = sessionProgress > previousProgress || (isManga && data.watchedEpisodes > previousProgress);
-            const activities = advancingTogether || animeCompletion ? collection(db, `artifacts/${appId}/public/data/activity`) : null;
+            const activities = advancingTogether ? collection(db, `artifacts/${appId}/public/data/activity`) : null;
             const activityRef = activities ? doc(activities, recentActivityId(doc(activities).id)) : null;
             
-            if (reading || animeCompletion) {
+            if (reading) {
                 const saved = await runTransaction(db, async tx => {
                     const latest = await tx.get(docRef);
                     const current = latest.exists() ? latest.data() : null;
                     const updated = value => value?.toMillis?.() ?? value;
-                    if (Boolean(current) !== Boolean(existingData) || (reading && (current?.vnJournal?.revision || 0) !== journalToSave.revision) ||
-                        (animeCompletion && current?.status !== existingData?.status) ||
+                    if (Boolean(current) !== Boolean(existingData) || (current?.vnJournal?.revision || 0) !== journalToSave.revision ||
                         !Object.is(current?.watchedEpisodes, existingData?.watchedEpisodes) ||
                         updated(current?.updatedAt) !== updated(existingData?.updatedAt)) return false;
                     tx.set(docRef, session && existingData ? sessionFields : data, { merge: true });
-                    if (activityRef) tx.set(activityRef, progressActivityData(userId, username, title, kitsuId, poster, mediaType, data.watchedEpisodes, previousProgress, animeCompletion));
+                    if (activityRef) tx.set(activityRef, progressActivityData(userId, username, title, kitsuId, poster, mediaType, data.watchedEpisodes, previousProgress));
                     return true;
                 });
                 if (!saved) {
-                    setLogError("This log changed in another tab or device. Reopen it to load the latest version.");
+                    setLogError("This reading log changed in another tab or device. Reopen it to load the latest version.");
                     return false;
                 }
             } else await setDoc(docRef, data, { merge: true });
@@ -1453,7 +1413,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 const activityContext = `added to ${reading && status === 'watching' ? 'reading' : status}`;
                 await logActivity({ userId, username, type: 'add', animeTitle: title, animeKitsuId: kitsuId, animeImageUrl: poster, context: activityContext });
             } else if (existingData && !session) {
-                if (existingData.status !== nextStatus && !animeCompletion) {
+                if (existingData.status !== status) {
                      const activityContext = `moved to ${reading && status === 'watching' ? 'reading' : status}`;
                      await logActivity({ userId, username, type: 'status_change', animeTitle: title, animeKitsuId: kitsuId, animeImageUrl: poster, context: activityContext });
                 }
@@ -1469,7 +1429,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 }
             }
 
-            if ((!session || !existingData) && nextStatus === 'completed' && (!existingData || existingData.status !== 'completed')) {
+            if ((!session || !existingData) && status === 'completed' && (!existingData || existingData.status !== 'completed')) {
                 if (onComplete) onComplete();
             }
 
@@ -1540,13 +1500,14 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
 
                 <div className="media-detail-sidebar hidden md:flex relative w-56 flex-col gap-4 p-5 flex-shrink-0 [@media(max-height:450px)]:hidden">
                     <MediaPoster src={poster} alt={title || ''} className="w-full aspect-[2/3] object-cover rounded-lg border border-white/10 shadow-xl" />
-                    <p className="text-xs font-medium text-gray-400 uppercase">{kindLabel}</p>
+                    <p className="text-xs font-medium text-gray-400 uppercase">{isVn ? 'Visual novel' : isManga ? 'Manga' : String(details.showType || anime.showType || 'Anime').replaceAll('_', ' ')}</p>
                     {score > 0 && (
                         <div className="text-xs text-gray-400 flex items-center gap-2">
                              <StarIcon /> <span className="font-bold text-yellow-400">{score}</span>
                              <span>/ 10 personal score</span>
                         </div>
                     )}
+                    {!reading && resolvedRuntime.duration > 0 && <div className="border-t border-white/10 pt-4"><p className="text-xs text-gray-500">{resolvedRuntime.film ? 'Film runtime' : 'Episode duration'}</p><p className="text-lg font-semibold text-white mt-1">{exactTime(resolvedRuntime.duration)}</p>{resolvedRuntime.total > 1 && <p className="text-xs text-gray-500 mt-1">{resolvedRuntime.total} episodes · {exactTime(resolvedRuntime.fullMinutes)} total</p>}</div>}
                 </div>
 
               <div className="media-detail-main">
@@ -1557,28 +1518,19 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                 {banner && <DetailBanner key={banner} src={banner} />}
                                 <MediaPoster src={poster} alt="" loading="eager" className="md:hidden w-16 sm:w-20 h-24 sm:h-28 shrink-0 object-cover rounded-lg border border-white/15 [@media(max-height:450px)]:hidden" />
                                 <div className="min-w-0">
-                                    <p className="media-detail-kind">{kindLabel}</p>
+                                    <p className="media-detail-kind">{isVn ? 'Visual novel' : isManga ? 'Manga' : String(details.showType || anime.showType || 'Anime').replaceAll('_', ' ')}</p>
                                     <h2 className="text-2xl sm:text-3xl font-bold text-white leading-tight [overflow-wrap:anywhere]">{title}</h2>
+                                    {!reading && resolvedRuntime.duration > 0 && <p className="text-xs text-gray-300 mt-3 flex items-center gap-2"><ClockIcon size={13} aria-hidden="true" />{resolvedRuntime.film ? `${exactTime(resolvedRuntime.duration)} film` : `${resolvedRuntime.duration} min / episode${resolvedRuntime.total ? ` · ${resolvedRuntime.total} episodes` : ''}`}</p>}
                                 </div>
                             </div>
                             {sharePath && <div className="mb-3 flex flex-wrap items-center gap-x-3">
                                 <button type="button" onClick={copyTitleLink} className={`inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-xs font-semibold hover:bg-white/10 focus-visible:outline focus-visible:outline-2 ${theme.accentText}`}>
                                     <CopyIcon size={15} aria-hidden="true" />Copy title link
                                 </button>
-                                {catalogueLink && <a href={catalogueLink.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-lg px-2 text-xs font-semibold text-gray-300 hover:bg-white/10 hover:text-white">{catalogueLink.label} ↗</a>}
                                 {copyState === 'copied' && <p role="status" className="text-xs text-gray-300">Link copied.</p>}
                                 {copyState === 'manual' && <input aria-label="Title link" value={new URL(sharePath, window.location.origin).href} readOnly onFocus={event => event.currentTarget.select()} className="min-h-11 min-w-0 flex-1 rounded-lg border border-white/15 bg-black/30 px-2 text-xs text-white" />}
                             </div>}
                             {detailsError && <p role="status" className="mb-3 text-xs text-amber-300">{detailsError}</p>}
-                            {mediaFacts.length > 0 && <section aria-label={isManga ? 'Manga details' : isVn ? 'Visual novel details' : 'Anime details'} className="mb-4 space-y-3">
-                                <dl className="media-catalogue-facts">
-                                    {mediaFacts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
-                                </dl>
-                                {!reading && Number.isFinite(nextEpisode) && nextEpisode > openedAt && <p className="text-xs text-cyan-200">Episode {details.nextAiringEpisode.episode} airs <time dateTime={new Date(nextEpisode).toISOString()}>{new Date(nextEpisode).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</time></p>}
-                                {isManga && details.creators?.length > 0 && <ul className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-gray-300" aria-label="Manga creators">
-                                    {details.creators.map(credit => <li key={`${credit.id}-${credit.role}`}><strong className="font-semibold text-white">{credit.name}</strong> <span className="text-gray-400">· {credit.role}</span></li>)}
-                                </ul>}
-                            </section>}
                             {isVn && isOwner && logLoaded && <VnJournal key={kitsuId} journal={vnJournal} progress={Number(existingData?.watchedEpisodes) || 0} busy={loading} onSave={(value, session) => handleSave(value, true, session)} onChange={value => { setVnJournal(value); setJournalDirty(true); }} />}
                             {isVn && isOwner && logLoaded && <fieldset disabled={loading} className="mb-4 mt-3 flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3 disabled:opacity-60">
                                 <label htmlFor="vn-reading-progress" className="text-sm font-semibold text-gray-200">Reading progress</label>
@@ -1593,15 +1545,30 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                 <div className="mb-4"><p className={`text-gray-400 text-sm leading-relaxed ${synopsisExpanded ? '' : 'line-clamp-3'}`}>{synopsis}</p><button onClick={() => setSynopsisExpanded(value => !value)} aria-expanded={synopsisExpanded} className="inline-flex items-center gap-1.5 text-xs text-cyan-200/70 mt-2 hover:text-white">{synopsisExpanded ? 'Less' : 'Synopsis'}<ChevronDownIcon size={13} className={synopsisExpanded ? 'rotate-180' : ''} /></button></div>
                             )}
                             {showFollowing && <MediaFollowing key={`${userId}:${followingMediaId}`} db={db} appId={appId} userId={userId} mediaId={followingMediaId} />}
+                            {isVn && /^v\d+$/.test(String(kitsuId)) && <details className="group/catalogue mt-3">
+                              <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 py-1 text-xs font-semibold text-gray-400 hover:text-white [&::-webkit-details-marker]:hidden">Catalogue details<ChevronDownIcon size={13} className="group-open/catalogue:rotate-180" /></summary>
+                              <div className="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-1.5 text-xs text-gray-400">
+                                {details.estimatedLengthMinutes > 0 && <span><strong className="text-gray-300">Estimated length</strong> {(details.estimatedLengthMinutes / 60).toFixed(1)}h</span>}
+                                {details.averageRating > 0 && <span><strong className="text-gray-300">Community</strong> {(details.averageRating / 10).toFixed(1)}/10</span>}
+                                {Array.isArray(details.languages) && details.languages.length > 0 && <span><strong className="text-gray-300">Languages</strong> {details.languages.slice(0, 4).map(code => VN_LANGUAGES[code]).filter(Boolean).join(', ')}</span>}
+                                {Array.isArray(details.platforms) && details.platforms.length > 0 && <span><strong className="text-gray-300">Platforms</strong> {details.platforms.slice(0, 4).map(code => VN_PLATFORMS[code]).filter(Boolean).join(', ')}</span>}
+                                <a href={`https://vndb.org/${kitsuId}`} target="_blank" rel="noopener noreferrer" className="text-cyan-200/80 hover:text-white">VNDB releases ↗</a>
+                              </div>
+                            </details>}
                             {fetchedGenres.length > 0 && <div className="flex flex-wrap gap-2 mt-3">
                                 {fetchedGenres.slice(0, 5).map(g => (
                                     <span key={g} className="px-2 py-1 bg-white/5 border border-white/10 rounded text-[10px] font-bold uppercase text-gray-300">{g}</span>
                                 ))}
                             </div>}
-
+                            {!isVn && (details.studios?.length > 0 || details.seasonYear || details.averageRating || details.estimatedLengthMinutes) && <div className="mt-4 flex flex-wrap gap-4 text-xs text-gray-500">
+                                {details.studios?.[0] && <span><strong className="text-gray-300">Studio</strong> {details.studios[0].name}</span>}
+                                {details.seasonYear && <span><strong className="text-gray-300">Season</strong> {details.season} {details.seasonYear}</span>}
+                                {details.averageRating && <span><strong className="text-gray-300">Community</strong> {details.averageRating}%</span>}
+                                {details.nextAiringEpisode && <span className="text-blue-400"><strong>Episode {details.nextAiringEpisode.episode}</strong> airs in {Math.max(1, Math.ceil(details.nextAiringEpisode.timeUntilAiring / 86400))}d</span>}
+                            </div>}
                         </div>
 
-                        {(isKitsu || streamingLinks.length > 0 || cast.length > 0 || anilistCharacters.length > 0 || relatedMedia.length > 0 || recommendations.length > 0) && <details onToggle={event => setExtraDetailsOpen(event.currentTarget.open)} className="rounded-2xl border border-white/10 bg-white/5 p-4"><summary className="cursor-pointer text-xs font-bold uppercase tracking-widest text-gray-400 hover:text-white">{isManga ? 'Characters & related titles' : 'Cast, streaming & related'}</summary><div className="mt-5 space-y-6">
+                        {(isKitsu || streamingLinks.length > 0 || cast.length > 0 || anilistCharacters.length > 0 || relatedMedia.length > 0 || recommendations.length > 0) && <details onToggle={event => setExtraDetailsOpen(event.currentTarget.open)} className="rounded-2xl border border-white/10 bg-white/5 p-4"><summary className="cursor-pointer text-xs font-bold uppercase tracking-widest text-gray-400 hover:text-white">Cast, streaming & related</summary><div className="mt-5 space-y-6">
                         {streamingLinks.length > 0 && <div><h4 className="mb-3 text-xs font-bold uppercase tracking-widest text-gray-500">Watch legally</h4><div className="flex flex-wrap gap-2">{streamingLinks.slice(0, 6).map((link, index) => <a key={`${link.url}-${index}`} href={link.url} target="_blank" rel="noopener noreferrer" className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-bold text-blue-300 hover:bg-white/10">{link.site || link.title || 'Watch'} ↗</a>)}</div></div>}
 
                         {/* Cast Section */}
@@ -1626,7 +1593,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
 
                         {anilistCharacters.length > 0 && (
                             <div>
-                                <h4 className="mb-3 text-xs font-bold uppercase tracking-widest text-gray-500">{isManga ? 'Characters' : 'Characters & cast'}</h4>
+                                <h4 className="mb-3 text-xs font-bold uppercase tracking-widest text-gray-500">Characters & cast</h4>
                                 <div className="flex gap-3 overflow-x-auto pb-2 no-scrollbar">
                                     {anilistCharacters.map(({ character, voiceActor, role }) => <a key={character.id} href={character.siteUrl} target="_blank" rel="noopener noreferrer" className="w-24 shrink-0 text-center"><img src={character.image?.large} alt="" className="mx-auto h-20 w-20 rounded-2xl object-cover" referrerPolicy="no-referrer" /><p className="mt-2 line-clamp-1 text-[10px] font-bold text-white">{character.name?.full}</p><p className="line-clamp-1 text-[9px] uppercase text-gray-600">{role}{voiceActor ? ` · ${voiceActor.name?.full}` : ''}</p></a>)}
                                 </div>
@@ -2197,7 +2164,7 @@ export function DecksPage({ db, userId, username, showToast, readOnly = false })
     </div>;
 }
 
-export function StatsPage({ db, userId, username, showcases = undefined }) {
+export function StatsPage({ db, userId, username }) {
   const [myList, setMyList] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -2212,7 +2179,7 @@ export function StatsPage({ db, userId, username, showcases = undefined }) {
   }, [db, userId]);
   if (loading) return <div className="py-20 text-center text-gray-400" role="status">Loading your stats…</div>;
   if (error) return <div role="alert" className="py-20 text-center text-rose-300">{error}</div>;
-  return <><AnalyticsDashboard key={userId} entries={myList} userId={userId} showcases={showcases} onSelect={setSelectedAnimeData} />{selectedAnimeData && <AnimeDetailsModal key={selectedAnimeData.kitsuId || selectedAnimeData.id} anime={selectedAnimeData} onClose={() => setSelectedAnimeData(null)} db={db} userId={userId} ownerId={userId} username={username} />}</>;
+  return <><AnalyticsDashboard key={userId} entries={myList} userId={userId} onSelect={setSelectedAnimeData} />{selectedAnimeData && <AnimeDetailsModal key={selectedAnimeData.kitsuId || selectedAnimeData.id} anime={selectedAnimeData} onClose={() => setSelectedAnimeData(null)} db={db} userId={userId} ownerId={userId} username={username} />}</>;
 }
 
 
@@ -2514,7 +2481,7 @@ function LibraryResetPanel({ db, userId, username, onReset, showToast }) {
   );
 }
 
-export function ProfilePage({ db, userId, username, setUsername, showToast, openUserProfile, showcases = undefined }) {
+export function ProfilePage({ db, userId, username, setUsername, showToast, openUserProfile }) {
   const { theme, viewMode, density, showTrail, showAmbient, backdrop, reduceEffects, solidSurfaces } = useContext(ThemeContext);
   const [newUsername, setNewUsername] = useState(username);
   const [activityData, setActivityData] = useState([]); 
@@ -2577,8 +2544,8 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
     exportPending.current = true;
     setExporting(true);
     try {
-      const { library, activity, decks, profile, characterReasons } = await loadAccountExport(db, appId, userId);
-      exportUserData(library, username, activity, { decks, profile, characterReasons, preferences: { libraryVisibility, libraryPublic: libraryVisibility === 'public', theme: theme.id, viewMode, density, backdrop, showAmbient, showTrail, reduceEffects, solidSurfaces } });
+      const { library, activity, decks, profile } = await loadAccountExport(db, appId, userId);
+      exportUserData(library, username, activity, { decks, profile, preferences: { libraryVisibility, libraryPublic: libraryVisibility === 'public', theme: theme.id, viewMode, density, backdrop, showAmbient, showTrail, reduceEffects, solidSurfaces } });
       showToast('Account export prepared.');
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Could not export your data.', 'error');
@@ -2610,7 +2577,6 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
       return { 
           total: myList.length,
           daysWatched: (summary.minutes / 1440).toFixed(1),
-          chapters: summary.chaptersRead,
           timePending: runtimeState.loading && summary.missingAnimeTime > 0,
           meanScore: summary.mean.toFixed(1),
           completed,
@@ -2648,7 +2614,7 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
       </nav>
       {activeTab !== 'settings' && accountDataError && <p role="alert" className="text-sm text-rose-300">{accountDataError}</p>}
       {activeTab !== 'settings' && accountLoading && <p role="status" className="text-sm text-gray-400">Loading account data…</p>}
-      {activeTab === 'statistics' && !accountLoading && !accountDataError && <AnalyticsDashboard key={userId} entries={myList} userId={userId} showcases={showcases} onSelect={setProfileSelection} />}
+      {activeTab === 'statistics' && !accountLoading && !accountDataError && <AnalyticsDashboard key={userId} entries={myList} userId={userId} onSelect={setProfileSelection} />}
       {profileSelection && <AnimeDetailsModal key={profileSelection.kitsuId || profileSelection.id} anime={profileSelection} onClose={() => setProfileSelection(null)} db={db} userId={userId} ownerId={userId} username={username} />}
       {activeTab === 'overview' && !accountLoading && !accountDataError && <section className="border-b border-white/10 pb-6"><div className="flex items-center justify-between gap-4 mb-4"><h3 className="text-lg font-semibold">Library activity</h3><button onClick={() => openTab('statistics')} className="text-sm text-cyan-200 hover:text-white">View statistics</button></div><div className="grid grid-cols-2 sm:grid-cols-5 gap-3">{Object.entries(analyze(myList, {}, false, { catalogue }).statuses).map(([status, count]) => <div key={status} className="border-l-2 border-cyan-300/40 pl-3"><p className="text-2xl font-semibold">{count}</p><p className="text-xs text-gray-400 capitalize">{status === 'watching' ? 'Watching / reading' : status}</p></div>)}</div><div className="mt-5 flex flex-wrap gap-3">{myList.filter(entry => entry.status === 'watching').map(entry => <button key={entry.kitsuId || entry.id} onClick={() => setProfileSelection(entry)} className="flex items-center gap-3 text-left min-w-0 max-w-full"><img src={entry.imageUrl} alt="" className="w-10 h-14 object-cover rounded" /><span className="text-sm break-words">{entry.title}</span></button>)}</div></section>}
       
@@ -2659,7 +2625,6 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
                 <dl className="stats-metrics">
                     <div className="stats-metric"><dt>Total titles</dt><dd>{stats.total.toLocaleString()}</dd></div>
                     <div className="stats-metric"><dt>Days of known time</dt><dd>{stats.timePending ? '…' : stats.daysWatched}</dd></div>
-                    {stats.chapters > 0 && <div className="stats-metric"><dt>Chapters read</dt><dd>{stats.chapters.toLocaleString()}</dd></div>}
                     <div className="stats-metric"><dt>Mean score</dt><dd>{stats.meanScore}</dd></div>
                 </dl>
                 <div className="space-y-1.5">
@@ -2925,7 +2890,6 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
             timePending: runtimeState.loading && summary.missingAnimeTime > 0,
             daysConsumed: (summary.minutes / 1440).toFixed(1),
             eps: summary.episodes,
-            chapters: summary.chaptersRead,
             completed,
             completionRate: list.length ? Math.round((completed / list.length) * 100) : 0,
             meanScore: summary.mean.toFixed(1)
@@ -3020,11 +2984,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
                     </div>
                 </div>
             )}
-    {tab === 'stats' && !libraryPrivate && !loadError && (loading ? <p role="status" className="py-12 text-gray-400">Loading statistics…</p> : <AnalyticsDashboard key={targetUid} entries={list} userId={targetUid} title={visitor ? `${targetUsername}'s Statistics` : 'Your Stats'} editableGroups={!visitor} showcases={visitor ? {
-      anime: identity.modules.includes('anime') ? identity.showcases.anime : [],
-      vn: identity.modules.includes('vn') ? identity.showcases.vn : [],
-      characters: identity.modules.includes('characters') ? identity.showcases.characters : [],
-    } : identity.showcases} onSelect={openEntry} />)}
+    {tab === 'stats' && !libraryPrivate && !loadError && (loading ? <p role="status" className="py-12 text-gray-400">Loading statistics…</p> : <AnalyticsDashboard key={targetUid} entries={list} userId={targetUid} title={visitor ? `${targetUsername}'s Statistics` : 'Your Stats'} editableGroups={!visitor} onSelect={openEntry} />)}
     {tab === "compare" && !libraryPrivate && !readOnly && currentUserId && targetUid !== currentUserId && (
                 <div className="space-y-6">
                     {compareLoading && <p role="status" className="text-gray-400">Loading comparison...</p>}

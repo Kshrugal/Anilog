@@ -16,12 +16,7 @@ const load = runInNewContext(body + '\nloadAccountExport;', {
   getAuth: () => auth, collection: (_, path) => path, doc: (_, path) => path,
   query: (path, filter) => ({ path, filter }), where: (...args) => args,
   normalizeIdentity: ({ showcases }) => ({ showcases }),
-  characterReasonsRef: (_, app, uid) => `artifacts/${app}/privateUsers/${uid}/journal/character-taste`,
-  readCharacterReasons: values => values || {},
-  getDocFromServer: async path => {
-    reads.push(path);
-    return entry('owner', path.endsWith('/character-taste') ? { 'anilist:17': ['dialogue'] } : { revision: 3 });
-  },
+  getDocFromServer: async path => { reads.push(path); return entry('owner', { revision: 3 }); },
   getDocsFromServer: async ref => {
     reads.push(ref);
     if (signOutOnRead) auth.currentUser = null;
@@ -49,7 +44,6 @@ assert.equal(result.library[1].watchedEpisodes, 16);
 assert.deepEqual(Array.from(result.activity, item => item.id), ['own']);
 assert.deepEqual(Array.from(result.decks, item => item.id), ['own']);
 assert.deepEqual(Array.from(result.profile.showcases.anime), ['favorite']);
-assert.deepEqual(result.characterReasons, { 'anilist:17': ['dialogue'] });
 assert.ok(reads.includes('artifacts/demo/public/data/users/owner/animeList'));
 revision = 2;
 await assert.rejects(load(db, 'demo', 'owner'), /profile changed/);
