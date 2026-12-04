@@ -138,12 +138,24 @@ service cloud.firestore {
           allow write: if isOwner(userId);
         }
         match /publicLibrary/{animeId} {
+          function validFiller(data) {
+            return !data.keys().hasAny(['skippedAnimeFiller', 'skipFillerOnRewatches'])
+              || (data.get('mediaType', 'anime') in ['anime', 'ANIME']
+                && !animeId.matches('(manga:.*|[vV][0-9]+)')
+                && !data.kitsuId.matches('(manga:.*|[vV][0-9]+)')
+                && !data.get('showType', '').matches('(?i:movie|visual novel)')
+                && data.get('provider', '') != 'vndb'
+                && data.skippedAnimeFiller is string && data.skippedAnimeFiller.size() <= 4000
+                && data.skippedAnimeFiller.matches('[1-9][0-9]{0,4}(–[1-9][0-9]{0,4})?(, [1-9][0-9]{0,4}(–[1-9][0-9]{0,4})?)*')
+                && data.get('skipFillerOnRewatches', false) is bool);
+          }
           allow read: if isOwner(userId) || canViewLibrary(appId, userId);
           allow create, update: if isOwner(userId)
-            && request.resource.data.keys().hasOnly(['kitsuId', 'title', 'imageUrl', 'totalEpisodes', 'status', 'watchedEpisodes', 'score', 'favorite', 'repeatCount', 'startedAt', 'completedAt', 'genres', 'mediaType', 'showType', 'provider', 'anilistId', 'durationMinutes', 'updatedAt', 'vnPlaytimeHours'])
+            && request.resource.data.keys().hasOnly(['kitsuId', 'title', 'imageUrl', 'totalEpisodes', 'status', 'watchedEpisodes', 'score', 'favorite', 'repeatCount', 'startedAt', 'completedAt', 'genres', 'mediaType', 'showType', 'provider', 'anilistId', 'durationMinutes', 'updatedAt', 'vnPlaytimeHours', 'skippedAnimeFiller', 'skipFillerOnRewatches'])
             && request.resource.data.kitsuId is string && request.resource.data.title is string
             && request.resource.data.title.size() <= 500
-            && request.resource.data.status in ['watching', 'reading', 'completed', 'planned', 'planning', 'paused', 'on_hold', 'dropped'];
+            && request.resource.data.status in ['watching', 'reading', 'completed', 'planned', 'planning', 'paused', 'on_hold', 'dropped']
+            && validFiller(request.resource.data);
           allow delete: if isOwner(userId);
         }
       }

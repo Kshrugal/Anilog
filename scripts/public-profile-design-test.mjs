@@ -7,10 +7,12 @@ import * as icons from 'lucide-react';
 import ts from 'typescript';
 const compile = text => ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.React } }).outputText;
 const toUrl = text => `data:text/javascript;base64,${Buffer.from(compile(text)).toString('base64')}`;
-const profile = await import(toUrl(await readFile(new URL('../services/profile.ts', import.meta.url), 'utf8')));
-const identity = await import(toUrl(await readFile(new URL('../services/profile-identity.ts', import.meta.url), 'utf8')));
+const profileUrl = toUrl(await readFile(new URL('../services/profile.ts', import.meta.url), 'utf8'));
+const profile = await import(profileUrl);
 const franchiseUrl = toUrl(await readFile(new URL('../services/franchises.ts', import.meta.url), 'utf8'));
 const fillerUrl = toUrl(await readFile(new URL('../services/anime-filler.ts', import.meta.url), 'utf8'));
+const identity = await import(toUrl((await readFile(new URL('../services/profile-identity.ts', import.meta.url), 'utf8'))
+  .replace("from './profile'", `from '${profileUrl}'`).replace("from './anime-filler'", `from '${fillerUrl}'`)));
 const analytics = await import(toUrl((await readFile(new URL('../services/analytics.ts', import.meta.url), 'utf8'))
   .replace("from './franchises'", `from '${franchiseUrl}'`).replace("from './anime-filler'", `from '${fillerUrl}'`)));
 const uiSource = await readFile(new URL('../features/PublicProfile.tsx', import.meta.url), 'utf8');
@@ -87,7 +89,7 @@ function renderProfile(state, props = {}) {
   const values = { loadedTarget: { targetUid: 'friend', currentUserId: 'me', readOnly: false }, list: entries, loading: false, activityLoading: false, ...state };
   const bound = { React, ...profile, ...analytics, ...identity, ...ui, appId: 'test', IdentityShowcase: () => null, ProfileBio, useProfileIdentity: () => ({ identity: state.identity || identity.defaultIdentity(), revision: 0, loading: false, error: '' }), useState: initial => { const name = names[index++]; return [Object.hasOwn(values, name) ? values[name] : typeof initial === 'function' ? initial() : initial, () => {}]; }, useMemo: callback => callback(), useEffect() {}, useContext: () => ({ theme: {} }), ThemeContext: {},
     useFranchiseCatalogue: () => ({ catalogue: {}, state: { loading: false } }),
-    AnalyticsDashboard: props => React.createElement('div', { 'data-public-statistics': props.title, 'data-editable': String(props.editableGroups) }),
+    AnalyticsDashboard: props => React.createElement('div', { 'data-public-statistics': props.title, 'data-editable': String(props.editableGroups), 'data-counted-minutes': analytics.analyze(props.entries).minutes }),
     ProfileIdentityEditor: () => React.createElement('div', { 'data-profile-editor': 'open' }),
     ActivityHeatmap: () => React.createElement('div'), groupProgressActivity: items => items, LockIcon: icons.Lock, SettingsIcon: icons.Settings, LogoutIcon: icons.LogOut,
     AnimeDetailsModal: props => React.createElement('div', { 'data-log-owner': props.ownerId, 'data-log-read-only': String(props.readOnly), 'data-shared-progress': props.sharedProgress?.username }),
@@ -126,4 +128,21 @@ test('public statistics uses target library, disables grouping writes, and respe
   assert.match(html, /data-public-statistics="Friend&#x27;s Statistics"/); assert.match(html, /data-editable="false"/);
   assert.doesNotMatch(renderProfile({ tab: 'stats', libraryPrivate: true }), /data-public-statistics/);
   assert.doesNotMatch(renderProfile({ tab: 'stats', loadError: 'Permission denied' }), /data-public-statistics/);
+});
+test('visitor overview and statistics recompute filler-adjusted totals from the shared library', async () => {
+  const { animeFillerGuide } = await import(fillerUrl);
+  const list = [[20, 'Naruto'], [1735, 'Naruto: Shippuden']].map(([id, title]) => {
+    const kitsuId = `anilist:${id}`;
+    const guide = animeFillerGuide(kitsuId);
+    return profile.profileEntry(identity.publicLibraryEntry({
+      kitsuId, title, status: 'completed', watchedEpisodes: guide.total, totalEpisodes: guide.total,
+      skippedAnimeFiller: guide.episodes, durationMinutes: 23, notes: 'private',
+    }));
+  });
+  assert.match(renderProfile({ list }), /427 episodes/);
+  assert.match(renderProfile({ list, tab: 'stats' }), /data-counted-minutes="9821"/);
+  const guest = renderProfile({ list, loadedTarget: { targetUid: 'friend', currentUserId: null, readOnly: true }, tab: 'stats' }, { currentUserId: null, readOnly: true });
+  assert.match(guest, /data-counted-minutes="9821"/);
+  const reverted = list.map(entry => profile.profileEntry(identity.publicLibraryEntry({ ...entry, skippedAnimeFiller: '' })));
+  assert.match(renderProfile({ list: reverted, tab: 'stats' }), /data-counted-minutes="16560"/);
 });

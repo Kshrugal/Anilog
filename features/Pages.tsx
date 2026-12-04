@@ -103,7 +103,7 @@ import { LibraryGrid } from './LibraryGrid';
 import { AccountAppearance } from './AccountAppearance';
 import { resumeQueue, libraryStatusCounts, homeStatusLabel, normalizeSavedViews } from '../services/home-library';
 import { PublicProfileHeader, PublicProfileOverview, ProfileOwnerTools } from './PublicProfile';
-import { analyze, runtimeFor, exactTime } from '../services/analytics';
+import { analyze, runtimeFor, timeFor, exactTime } from '../services/analytics';
 import { formatFillerEpisodes, parseFillerEpisodes } from '../services/anime-filler';
 import { AnimeFillerEditor } from './AnimeFillerEditor';
 import { useFranchiseCatalogue } from './useFranchiseCatalogue';
@@ -1237,6 +1237,14 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
     const banner = cover && ![poster, details.posterImage?.original, details.posterImage?.large].includes(cover) ? cover : '';
 
     const isOwner = Boolean(userId) && userId === ownerId && !readOnly;
+    const viewedLog = sharedProgress?.entry || (!isOwner && logLoaded ? existingData : null);
+    const viewedTime = supportsFiller && viewedLog?.skippedAnimeFiller ? timeFor({
+        ...runtimeEntry, status: viewedLog.status, watchedEpisodes: viewedLog.watchedEpisodes, skippedAnimeFiller: viewedLog.skippedAnimeFiller,
+    }) : null;
+    const viewedFillerSummary = viewedTime?.skippedFillerEpisodes > 0 ? <p className="w-full text-xs text-gray-300">
+        {viewedTime.duration > 0 && `${exactTime(viewedTime.minutes)} estimated watch time · `}
+        {viewedTime.skippedFillerEpisodes} filler {viewedTime.skippedFillerEpisodes === 1 ? 'episode' : 'episodes'} skipped
+    </p> : null;
     const followingMediaId = mediaFollowingId(anime);
     const showFollowing = !hideFollowing && db && userId && followingMediaId && auth?.currentUser?.uid === userId && !auth.currentUser.isAnonymous;
 
@@ -1637,6 +1645,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                         {sharedProgress && <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-3">
                             <h3 className="break-words text-sm font-semibold text-white">{sharedProgress.username}’s library</h3>
                             <p className="text-xs text-gray-400"><span className="capitalize">{sharedProgress.status}</span>{' · '}{sharedProgress.progress}{sharedProgress.score > 0 && ` · ${sharedProgress.score}/10`}</p>
+                            {viewedFillerSummary}
                         </div>}
                         {readOnly && !ownerId ? (
                             <div className="rounded-2xl border border-blue-500/20 bg-blue-500/10 p-6 text-center">
@@ -1781,6 +1790,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                     <span className="text-gray-400 font-bold">Progress</span>
                                     <span className="text-white font-mono text-lg">{isVn ? `${episodes}% read` : <>{episodes} <span className="text-gray-600">/ {totalEps || '?'}</span></>}</span>
                                 </div>
+                                {viewedFillerSummary}
                                 {isOwner && notes && (
                                     <div className="bg-black/30 p-4 rounded-xl border-l-4 border-gray-600">
                                         <p className="text-gray-300 italic">"{notes}"</p>
@@ -3060,6 +3070,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
                     readOnly={!canEditOwnLog}
                     hideFollowing={visitorPreview || readOnly}
                     sharedProgress={visitor && canEditOwnLog ? {
+                        entry: selectedAnimeData,
                         username: targetUsername,
                         status: profileMediaType(selectedAnimeData) !== 'anime' && selectedAnimeData.status === 'watching' ? 'reading' : selectedAnimeData.status,
                         progress: profileProgress(selectedAnimeData),

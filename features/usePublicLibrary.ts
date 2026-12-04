@@ -10,6 +10,7 @@ export function usePublicLibrary(db: any, appId: string, uid: string) {
     let active = true;
     let queue = Promise.resolve();
     let published: Map<string, any> | null = null;
+    let publishFiller = true;
     const base = `artifacts/${appId}/public/data/users/${uid}`;
     const unsubscribe = onSnapshot(collection(db, `${base}/animeList`), { includeMetadataChanges: true }, snapshot => {
       if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
@@ -20,22 +21,36 @@ export function usePublicLibrary(db: any, appId: string, uid: string) {
           published = new Map(existing.docs.map(d => [d.id, d.data()]));
         }
         if (!active) return;
-        const desired = new Map(snapshot.docs.map(d => [d.id, publicLibraryEntry({ kitsuId: d.id, ...d.data() })]));
-        const changes: { id: string; data?: any }[] = [];
+        const rows = snapshot.docs.map(d => ({ id: d.id, entry: { kitsuId: d.id, ...d.data() } }));
         const old = published;
-        for (const [id, data] of desired) if (JSON.stringify(Object.entries(data).sort()) !== JSON.stringify(Object.entries(old.get(id) || {}).sort())) changes.push({ id, data });
-        for (const id of old.keys()) if (!desired.has(id)) changes.push({ id });
-        for (let i = 0; i < changes.length; i += 400) {
-          if (!active) return;
-          const batch = writeBatch(db);
-          for (const change of changes.slice(i, i + 400)) {
-            const target = doc(db, `${base}/publicLibrary/${change.id}`);
-            if (change.data) batch.set(target, change.data); else batch.delete(target);
+        const project = (includeFiller: boolean) => new Map(rows.map(({ id, entry }) => [id, publicLibraryEntry(entry, includeFiller)]));
+        const sync = async (desired: Map<string, Record<string, any>>) => {
+          const changes: { id: string; data?: Record<string, any> }[] = [];
+          for (const [id, data] of desired) if (JSON.stringify(Object.entries(data).sort()) !== JSON.stringify(Object.entries(old.get(id) || {}).sort())) changes.push({ id, data });
+          for (const id of old.keys()) if (!desired.has(id)) changes.push({ id });
+          for (let i = 0; i < changes.length; i += 400) {
+            if (!active) return;
+            const group = changes.slice(i, i + 400);
+            const batch = writeBatch(db);
+            for (const change of group) {
+              const target = doc(db, `${base}/publicLibrary/${change.id}`);
+              if (change.data) batch.set(target, change.data); else batch.delete(target);
+            }
+            await batch.commit();
+            for (const change of group) {
+              if (change.data) old.set(change.id, change.data); else old.delete(change.id);
+            }
           }
-          await batch.commit();
-          for (const change of changes.slice(i, i + 400)) {
-            if (change.data) old.set(change.id, change.data); else old.delete(change.id);
-          }
+        };
+        const desired = project(publishFiller);
+        try {
+          await sync(desired);
+        } catch (error) {
+          // Preview can run while the shared project still uses the previous rules.
+          if (!publishFiller || (error as { code?: string }).code !== 'permission-denied'
+            || !rows.some(({ id }) => desired.get(id)?.skippedAnimeFiller)) throw error;
+          await sync(project(false));
+          publishFiller = false;
         }
         if (active) setError('');
       }).catch(() => { published = null; if (active) setError('Public library sync failed. Your private library is safe; reload to retry.'); });

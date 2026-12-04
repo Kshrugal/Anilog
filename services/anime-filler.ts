@@ -22,7 +22,7 @@ export function parseFillerEpisodes(value: unknown, total = 0): EpisodeRange[] |
     if (previous && first <= previous[1] + 1) previous[1] = Math.max(previous[1], last);
     else merged.push([first, last]);
   }
-  return merged;
+  return formatFillerEpisodes(merged).length <= maxFillerInputLength ? merged : null;
 }
 
 export function formatFillerEpisodes(ranges: EpisodeRange[]) {
