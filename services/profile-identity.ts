@@ -1,3 +1,6 @@
+import { formatFillerEpisodes, parseFillerEpisodes } from './anime-filler';
+import { profileMediaType } from './profile';
+
 export const ACCENTS = { cyan: '#67e8f9', rose: '#fda4af', green: '#86efac', gold: '#fde68a', violet: '#c4b5fd' };
 export const MODULES = ['bio', 'progress', 'anime', 'vn', 'characters', 'activity'] as const;
 export type ShowcaseItem = { id: string; title: string; imageUrl: string; source: 'anilist' | 'vndb' | 'kitsu'; kind: 'anime' | 'vn' | 'characters' };
@@ -37,8 +40,9 @@ export function showcaseUrl(item: ShowcaseItem) {
   return item.source === 'vndb' ? `https://vndb.org/${id}` : item.source === 'kitsu' ? `https://kitsu.app/anime/${id}` : `https://anilist.co/${item.kind === 'characters' ? 'character' : 'anime'}/${id}`;
 }
 // Explicit public projection: never spread a private library document.
-export const PUBLIC_LIBRARY_FIELDS = ['kitsuId', 'title', 'imageUrl', 'totalEpisodes', 'status', 'watchedEpisodes', 'score', 'favorite', 'repeatCount', 'startedAt', 'completedAt', 'genres', 'mediaType', 'showType', 'provider', 'anilistId', 'durationMinutes', 'updatedAt', 'vnPlaytimeHours'];
-export function publicLibraryEntry(entry: Record<string, any>) {
+export const PUBLIC_LIBRARY_FIELDS = ['kitsuId', 'title', 'imageUrl', 'totalEpisodes', 'status', 'watchedEpisodes', 'score', 'favorite', 'repeatCount', 'startedAt', 'completedAt', 'genres', 'mediaType', 'showType', 'provider', 'anilistId', 'durationMinutes', 'updatedAt', 'vnPlaytimeHours', 'skippedAnimeFiller', 'skipFillerOnRewatches'];
+export type SharedFillerSelection = { skippedAnimeFiller: string; skipFillerOnRewatches?: true };
+export function publicLibraryEntry(entry: Record<string, any>, includeFiller = true) {
   const result: Record<string, any> = {};
   for (const key of ['kitsuId', 'title', 'imageUrl', 'status', 'startedAt', 'completedAt', 'mediaType', 'showType', 'provider']) {
     if (typeof entry[key] === 'string') result[key] = entry[key].slice(0, key === 'imageUrl' ? 2048 : 500);
@@ -51,5 +55,14 @@ export function publicLibraryEntry(entry: Record<string, any>) {
   const updated = typeof entry.updatedAt?.toMillis === 'function' ? entry.updatedAt.toMillis() : entry.updatedAt;
   if (typeof updated === 'number' && Number.isFinite(updated)) result.updatedAt = updated;
   else if (typeof updated === 'string') result.updatedAt = updated.slice(0, 100);
+  if (includeFiller && entry.skippedAnimeFiller && profileMediaType(entry) === 'anime'
+    && ['anime', 'ANIME'].includes(result.mediaType ?? 'anime') && result.provider !== 'vndb'
+    && !['MOVIE', 'VISUAL NOVEL'].includes(String(entry.showType || entry.attributes?.showType || '').toUpperCase())) {
+    const ranges = parseFillerEpisodes(entry.skippedAnimeFiller);
+    if (ranges?.length) {
+      result.skippedAnimeFiller = formatFillerEpisodes(ranges);
+      if (entry.skipFillerOnRewatches === true) result.skipFillerOnRewatches = true;
+    }
+  }
   return result;
 }

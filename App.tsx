@@ -1242,7 +1242,7 @@ export default function App() {
   const [guestPreference, setGuestMode] = useState(() => !auth || sessionStorage.getItem('anilog_guest') === 'true');
   const [signInTitle, setSignInTitle] = useState('');
   const guestMode = guestPreference || (!loading && Boolean(sharedTitle) && signInTitle !== sharedTitle && (!currentUser || currentUser.isAnonymous));
-  const publicLibraryError = usePublicLibrary(db, appId, guestMode ? null : userId);
+  const { error: publicLibraryError, filler: ownFillerPreview } = usePublicLibrary(db, appId, guestMode ? null : userId);
   const ownIdentity = useProfileIdentity(db, appId, guestMode ? null : userId);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastId = useRef(0);
@@ -1591,7 +1591,7 @@ export default function App() {
         ? cataloguePage
         : <ProfilePage key={userId} db={db} userId={userId} username={username} setUsername={setUsername} showToast={showToast} openUserProfile={openUserProfile} />;
       case "user_profile": return viewTargetUser && viewTargetUser.uid === targetProfileUid
-        ? <UserProfilePage key={targetProfileUid} db={db} currentUserId={userId} currentUsername={username} targetUser={viewTargetUser} showToast={showToast} setPage={setPage} onLogout={handleLogout} readOnly={guestMode} customize={location.state?.customize === true} />
+        ? <UserProfilePage key={targetProfileUid} db={db} currentUserId={userId} currentUsername={username} targetUser={viewTargetUser} showToast={showToast} setPage={setPage} onLogout={handleLogout} readOnly={guestMode} customize={location.state?.customize === true} ownFillerPreview={targetProfileUid === userId ? ownFillerPreview : null} />
         : <div className="py-24 text-center text-gray-500">Loading profile…</div>;
       default: return <HomePage db={db} userId={userId} username={username} showToast={showToast} />;
     }

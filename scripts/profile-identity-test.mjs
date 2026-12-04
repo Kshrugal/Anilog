@@ -8,7 +8,9 @@ import { Check } from 'lucide-react';
 
 const compile = text => ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.React } }).outputText;
 const url = text => `data:text/javascript;base64,${Buffer.from(compile(text)).toString('base64')}`;
-const identity = await import(url(await readFile(new URL('../services/profile-identity.ts', import.meta.url), 'utf8')));
+const service = name => readFile(new URL(`../services/${name}.ts`, import.meta.url), 'utf8');
+const [fillerSource, profileSource, identitySource] = await Promise.all(['anime-filler', 'profile', 'profile-identity'].map(service));
+const identity = await import(url(identitySource.replace("from './anime-filler'", `from '${url(fillerSource)}'`).replace("from './profile'", `from '${url(profileSource)}'`)));
 const favorite = { id: 'anilist:20', title: 'Naruto', source: 'anilist', kind: 'anime', imageUrl: 'https://s4.anilist.co/example.jpg' };
 test('combined favorite media preserves both catalogues and respects hidden modules', () => {
   const value = identity.defaultIdentity(); value.mediaLayout = 'combined';
@@ -142,6 +144,77 @@ test('identity normalization rejects unsafe URLs, malformed favorites and privat
 test('public projection never carries journal, routes, private tags or sharing preferences', () => {
   assert.deepEqual(identity.publicLibraryEntry({ kitsuId: '20', title: 'Naruto', status: 'watching', watchedEpisodes: 4, notes: 'secret', personalTags: ['secret'], routes: ['secret'], shareNoteActivity: false }), { kitsuId: '20', title: 'Naruto', status: 'watching', watchedEpisodes: 4 });
   assert.deepEqual(identity.publicLibraryEntry({ title: { notes: 'secret' }, genres: ['Action', { notes: 'secret' }], updatedAt: { notes: 'secret' }, score: NaN }), { genres: ['Action'] });
+});
+test('public library entries synchronize only valid anime filler ranges and rewatch selections', () => {
+  const entry = { kitsuId: 'anilist:20', title: 'Naruto', status: 'completed', skippedAnimeFiller: '26,101-106,104,97', skipFillerOnRewatches: true, notes: 'private' };
+  assert.deepEqual(identity.publicLibraryEntry(entry), {
+    kitsuId: 'anilist:20', title: 'Naruto', status: 'completed', skippedAnimeFiller: '26, 97, 101–106', skipFillerOnRewatches: true,
+  });
+  for (const patch of [{ kitsuId: 'manga:20' }, { kitsuId: 'v123' }, { showType: 'MOVIE' }, { skippedAnimeFiller: '26, note' },
+    { skippedAnimeFiller: '' }, { skippedAnimeFiller: '1–25001' }, { skippedAnimeFiller: { notes: 'private' } }]) {
+    assert.ok(!('skippedAnimeFiller' in identity.publicLibraryEntry({ ...entry, ...patch })));
+    assert.ok(!('skipFillerOnRewatches' in identity.publicLibraryEntry({ ...entry, ...patch })));
+  }
+  assert.ok(!('skippedAnimeFiller' in identity.publicLibraryEntry(entry, false)));
+});
+test('library sync publishes saved choices, clears them, and keeps the mirror working with older rules', async () => {
+  const id = 'anilist:20';
+  const saved = { kitsuId: id, title: 'Naruto', status: 'completed', skippedAnimeFiller: '26, 97', skipFillerOnRewatches: true };
+  const current = new Map();
+  const errors = [];
+  let receive, stop, preview, acceptsFiller = false, attempts = 0;
+  const toDocs = rows => [...rows].map(([id, data]) => ({ id, data: () => data }));
+  const { usePublicLibrary } = await bind('../features/usePublicLibrary.ts', {
+    publicLibraryEntry: identity.publicLibraryEntry,
+    useState: initial => initial === null
+      ? [preview ?? null, update => { preview = update(preview); }]
+      : [initial, message => errors.push(message)],
+    useEffect: effect => { stop = effect(); },
+    collection: (_db, path) => path,
+    doc: (_db, path) => path.split('/').at(-1),
+    getDocsFromServer: async () => ({ docs: toDocs(current) }),
+    onSnapshot: (_ref, _options, callback) => { receive = callback; return () => {}; },
+    writeBatch: () => {
+      const writes = [];
+      return {
+        set: (id, data) => writes.push([id, data]),
+        delete: id => writes.push([id, null]),
+        async commit() {
+          attempts++;
+          if (!acceptsFiller && writes.some(([, data]) => data?.skippedAnimeFiller)) {
+            throw Object.assign(new Error('Previous rules'), { code: 'permission-denied' });
+          }
+          for (const [id, data] of writes) {
+            if (data) current.set(id, data); else current.delete(id);
+          }
+        },
+      };
+    },
+  }, 'usePublicLibrary');
+  const sync = async entry => {
+    receive({ metadata: {}, docs: toDocs([[id, entry]]) });
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  usePublicLibrary({}, 'test', 'owner');
+  await sync(saved);
+  assert.equal(attempts, 2);
+  assert.deepEqual(current.get(id), identity.publicLibraryEntry(saved, false));
+  assert.deepEqual(preview.byId.get(id), { skippedAnimeFiller: '26, 97', skipFillerOnRewatches: true });
+  await sync({ ...saved, score: 8 });
+  assert.equal(attempts, 3);
+  assert.equal(current.get(id).score, 8);
+  assert.equal(preview.uid, 'owner');
+  stop();
+  acceptsFiller = true;
+  usePublicLibrary({}, 'test', 'owner');
+  await sync(saved);
+  assert.deepEqual(current.get(id), identity.publicLibraryEntry(saved));
+  await sync({ ...saved, skippedAnimeFiller: '' });
+  assert.equal(current.get(id).skippedAnimeFiller, undefined);
+  assert.equal(current.get(id).skipFillerOnRewatches, undefined);
+  assert.equal(preview.byId.size, 0);
+  assert.ok(errors.every(error => error === ''));
+  stop();
 });
 test('bio escapes HTML and keeps spoilers closed', async () => {
   const { ProfileBio } = await bind('../features/ProfileBio.tsx', { React }, 'ProfileBio');

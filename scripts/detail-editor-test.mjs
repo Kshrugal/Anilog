@@ -13,10 +13,15 @@ const compiled = ts.transpileModule(component.getText(parsed), {
   compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const compileService = text => ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
-const loadService = async name => import(`data:text/javascript;base64,${Buffer.from(compileService(await readFile(new URL(`../services/${name}.ts`, import.meta.url), 'utf8'))).toString('base64')}`);
+const compiledUrl = code => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
+const serviceSource = name => readFile(new URL(`../services/${name}.ts`, import.meta.url), 'utf8');
+const serviceUrl = async name => compiledUrl(compileService(await serviceSource(name)));
+const loadService = async name => import(await serviceUrl(name));
 const { readVnJournal, validVnProgress, vnJournalFields, newVnRun, vnDateValid, vnJournalWithTotal } = await loadService('vn-journal');
-const { publicLibraryEntry } = await loadService('profile-identity');
-const { profileMediaType } = await loadService('profile');
+const [profileUrl, fillerUrl, franchiseUrl] = await Promise.all(['profile', 'anime-filler', 'franchises'].map(serviceUrl));
+const { profileMediaType } = await import(profileUrl);
+const { publicLibraryEntry } = await import(compiledUrl(compileService(await serviceSource('profile-identity'))
+  .replace("from './profile'", `from '${profileUrl}'`).replace("from './anime-filler'", `from '${fillerUrl}'`)));
 const { progressActivityContext } = await loadService('tracking');
 const { sharedTitleId, titleLinkPath } = await loadService('title-links');
 assert.equal(titleLinkPath('anilist:9253'), '/search?title=anilist%3A9253');
@@ -24,9 +29,10 @@ assert.equal(titleLinkPath('v2002'), '/search?title=v2002');
 assert.equal(titleLinkPath('manga:30013'), '/search?title=manga%3A30013');
 assert.equal(titleLinkPath('20'), '/search?title=20');
 for (const raw of ['v0', 'anilist:-1', 'v20/path', 'https://example.com', ' v99', 'v12345678901']) assert.equal(sharedTitleId(raw), '');
-const franchiseUrl = `data:text/javascript;base64,${Buffer.from(compileService(await readFile(new URL('../services/franchises.ts', import.meta.url), 'utf8'))).toString('base64')}`;
-const analyticsSource = compileService(await readFile(new URL('../services/analytics.ts', import.meta.url), 'utf8')).replace(/from ['"]\.\/franchises['"]/, `from '${franchiseUrl}'`);
-const { runtimeFor, exactTime, timeFor } = await import(`data:text/javascript;base64,${Buffer.from(analyticsSource).toString('base64')}`);
+const { parseFillerEpisodes, formatFillerEpisodes, animeFillerGuide } = await import(fillerUrl);
+const analyticsSource = compileService(await serviceSource('analytics'))
+  .replace("from './franchises'", `from '${franchiseUrl}'`).replace("from './anime-filler'", `from '${fillerUrl}'`);
+const { runtimeFor, exactTime, timeFor } = await import(compiledUrl(analyticsSource));
 
 function deferred() {
   let resolve;
@@ -35,7 +41,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function harness({ failSave = false, missingId = false, mediaPromise, animeOverride, account, latest, reducedMotion = true } = {}) {
+function harness({ failSave = false, missingId = false, mediaPromise, animeOverride, account, latest, reducedMotion = true, viewer } = {}) {
   const pendingRead = deferred();
   const states = [];
   const dependencies = [];
@@ -48,11 +54,13 @@ function harness({ failSave = false, missingId = false, mediaPromise, animeOverr
   const props = {
     anime: animeOverride || { ...(missingId ? {} : { id: 'v123' }), title: 'A visual novel', mediaType: 'vn', genres: [] },
     db: {}, userId: 'test-owner', ownerId: 'test-owner', username: 'Tester', hideFollowing: account === 'visitor-preview', onClose() { closes++; },
+    ...viewer,
   };
   const sandbox = {
     React: { createElement: (type, attributes, ...children) => ({ type, props: attributes || {}, children }) },
     motion: { div: 'div', button: 'button' }, AnimatePresence: 'AnimatePresence', DetailBanner: 'DetailBanner', useReducedMotion: () => reducedMotion,
     CloseIcon: 'CloseIcon', StarIcon: 'StarIcon', HeartIcon: 'HeartIcon', ClockIcon: 'ClockIcon', MinusIcon: 'MinusIcon', PlusIcon: 'PlusIcon', ChevronDownIcon: 'ChevronDownIcon', CopyIcon: 'CopyIcon', runtimeFor, exactTime,
+    parseFillerEpisodes, formatFillerEpisodes, timeFor, AnimeFillerEditor: 'AnimeFillerEditor',
     ThemeContext: {}, useContext: () => ({ theme: { progressbar: 'bg-blue-500', button: 'bg-blue-500' } }),
     useCallback: callback => callback,
     mediaFollowingId: anime => anime.id || '', MediaFollowing: 'MediaFollowing', MediaPoster: 'MediaPoster',
@@ -298,3 +306,63 @@ for (const [episodes, expected] of [[6, 'watched episode 6 of'], [4, undefined]]
   await editor.saveButton().props.onClick();
   assert.equal(editor.activity.find(entry => entry.type === 'progress')?.context, expected);
 }
+
+const narutoData = { status: 'completed', watchedEpisodes: 220, score: '8.5', completedAt: '2026-01-15' };
+const narutoTile = { kitsuId: '11', title: 'Naruto', totalEpisodes: 220 };
+const narutoFiller = animeFillerGuide('kitsu:11').episodes;
+const fillerEditor = editor => editor.nodes().find(node => node.type === 'AnimeFillerEditor');
+const skipping = harness({ animeOverride: narutoTile });
+skipping.pendingRead.resolve({ exists: () => true, data: () => narutoData });
+await skipping.flush();
+fillerEditor(skipping).props.onChange('221');
+skipping.render();
+assert.equal(await skipping.saveButton().props.onClick(), false);
+assert.equal(skipping.writes.length, 0);
+fillerEditor(skipping).props.onChange(narutoFiller);
+fillerEditor(skipping).props.onRewatchesChange(true);
+skipping.render();
+assert.equal(await skipping.saveButton().props.onClick(), true);
+assert.equal(skipping.writes[0].data.skippedAnimeFiller, narutoFiller);
+assert.equal(skipping.writes[0].data.skipFillerOnRewatches, true);
+assert.equal(skipping.writes[0].data.watchedEpisodes, 220);
+assert.equal(skipping.writes[0].data.status, 'completed');
+assert.equal(skipping.writes[0].data.startedAt, null, 'filler edits do not invent a start date for a past completion');
+assert.equal(skipping.writes[0].data.completedAt, narutoData.completedAt);
+assert.deepEqual(skipping.activity, []);
+assert.equal(fillerEditor(manga), undefined);
+
+const restoreFiller = harness({ animeOverride: narutoTile });
+restoreFiller.pendingRead.resolve({ exists: () => true, data: () => ({
+  ...narutoData, startedAt: '2026-01-16', skippedAnimeFiller: narutoFiller, skipFillerOnRewatches: true,
+}) });
+await restoreFiller.flush();
+assert.equal(fillerEditor(restoreFiller).props.value, narutoFiller);
+assert.equal(fillerEditor(restoreFiller).props.applyToRewatches, true);
+fillerEditor(restoreFiller).props.onChange('');
+restoreFiller.render();
+assert.equal(await restoreFiller.saveButton().props.onClick(), true);
+assert.equal(restoreFiller.writes[0].data.skippedAnimeFiller, '');
+assert.equal(restoreFiller.writes[0].data.skipFillerOnRewatches, false);
+assert.deepEqual(restoreFiller.activity, []);
+console.log('Filler selection saves and clears without changing progress or publishing activity.');
+
+const publicNaruto = publicLibraryEntry({ ...narutoTile, ...narutoData, skippedAnimeFiller: narutoFiller, durationMinutes: 23 });
+const sharedSummary = editor => editor.nodes().find(node => node.type === 'p' && node.children.includes('49h 50m estimated watch time · '));
+const guestNaruto = harness({ animeOverride: narutoTile, viewer: { userId: null, ownerId: 'friend', readOnly: true } });
+guestNaruto.pendingRead.resolve({ exists: () => true, data: () => publicNaruto });
+await guestNaruto.flush();
+assert.ok(sharedSummary(guestNaruto));
+assert.equal(fillerEditor(guestNaruto), undefined);
+
+const visitorNaruto = harness({ animeOverride: narutoTile, viewer: {
+  sharedProgress: { username: 'Friend', status: 'completed', progress: '220 / 220 eps', entry: publicNaruto },
+} });
+visitorNaruto.pendingRead.resolve({ exists: () => true, data: () => ({ status: 'watching', watchedEpisodes: 5 }) });
+await visitorNaruto.flush();
+assert.ok(sharedSummary(visitorNaruto));
+assert.equal(fillerEditor(visitorNaruto).props.value, '', 'visitors only edit their own filler selection');
+
+const ownerVisitorPreview = harness({ animeOverride: narutoTile, viewer: { readOnly: true, visitorPreviewLog: publicNaruto } });
+await ownerVisitorPreview.flush();
+assert.ok(sharedSummary(ownerVisitorPreview), 'visitor preview uses the saved selection while the shared mirror lags');
+assert.equal(fillerEditor(ownerVisitorPreview), undefined);

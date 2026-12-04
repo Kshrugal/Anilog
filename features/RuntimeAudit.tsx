@@ -31,6 +31,7 @@ export function RuntimeAudit({ entries, times, onSelect, initialFilter = 'all' }
         <details className="stats-runtime-details">
           <summary>Calculation &amp; source</summary>
           <p>{reading ? time.basis : time.duration ? `${time.episodes} × ${time.duration} min · ${time.source}${time.film ? ' · Film' : ' per episode'}` : 'Runtime not available; no 24-minute assumption'}</p>
+          {time.skippedFillerEpisodes > 0 && <p>{time.skippedFillerEpisodes} skipped filler {time.skippedFillerEpisodes === 1 ? 'episode' : 'episodes'} excluded.</p>}
           {time.sourceUrl && <a href={time.sourceUrl} target="_blank" rel="noreferrer" className="stats-link inline-flex items-center gap-1 min-h-8">{time.source}<ExternalLink size={11} aria-hidden="true" /></a>}
         </details>
       </article>;

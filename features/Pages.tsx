@@ -103,12 +103,14 @@ import { LibraryGrid } from './LibraryGrid';
 import { AccountAppearance } from './AccountAppearance';
 import { resumeQueue, libraryStatusCounts, homeStatusLabel, normalizeSavedViews } from '../services/home-library';
 import { PublicProfileHeader, PublicProfileOverview, ProfileOwnerTools } from './PublicProfile';
-import { analyze, runtimeFor, exactTime } from '../services/analytics';
+import { analyze, runtimeFor, timeFor, exactTime } from '../services/analytics';
+import { formatFillerEpisodes, parseFillerEpisodes } from '../services/anime-filler';
+import { AnimeFillerEditor } from './AnimeFillerEditor';
 import { useFranchiseCatalogue } from './useFranchiseCatalogue';
 import { useProfileIdentity } from './useProfileIdentity';
 import { ProfileIdentityEditor } from './ProfileIdentityEditor';
 import { ProfileBio } from './ProfileBio';
-import { ACCENTS } from '../services/profile-identity';
+import { ACCENTS, type SharedFillerSelection } from '../services/profile-identity';
 import { PROFILE_STATUSES, profileEntry, profileLibrary, profileMediaId, profileMediaType, profileIsVn, profileProgress } from '../services/profile';
 import { IdentityShowcase } from './ProfileShowcases';
 
@@ -1149,7 +1151,7 @@ function DetailBanner({ src }: { src: string }) {
     </div>;
 }
 
-function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onComplete = undefined, readOnly = false, hideFollowing = false, sharedProgress = undefined, preloaded = false, onSignIn = undefined }) {
+function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onComplete = undefined, readOnly = false, hideFollowing = false, sharedProgress = undefined, visitorPreviewLog = undefined, preloaded = false, onSignIn = undefined }) {
     const { theme, reduceEffects } = useContext(ThemeContext);
     const systemReducedMotion = useReducedMotion();
     const reducedMotion = reduceEffects || systemReducedMotion;
@@ -1183,6 +1185,8 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
     const [synopsisExpanded, setSynopsisExpanded] = useState(false);
     const [fetchedGenres, setFetchedGenres] = useState(anime.genres || anime.attributes?.genres || []);
     const [cast, setCast] = useState([]);
+    const [skippedFiller, setSkippedFiller] = useState('');
+    const [skipFillerOnRewatches, setSkipFillerOnRewatches] = useState(false);
     
     // Voice Actor Feature
     const [selectedCharacter, setSelectedCharacter] = useState(null);
@@ -1216,20 +1220,32 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
     const mediaType = profileMediaType(anime);
     const isVn = mediaType === 'vn', isManga = mediaType === 'manga';
     const reading = mediaType !== 'anime';
-    const totalEps = isManga
+    const listedEpisodes = isManga
         ? Number(hydratedMedia?.attributes?.chapterCount ?? anime.chapterCount ?? anime.attributes?.chapterCount ?? anime.totalEpisodes) || 0
         : Number(hydratedMedia?.attributes?.episodeCount) > 0 ? Number(hydratedMedia.attributes.episodeCount) : anime.totalEpisodes || anime.episodeCount || anime.attributes?.episodeCount || 0;
-    const chapterLimit = Number(totalEps) || Number.MAX_SAFE_INTEGER;
     const streamingLinks = isManga ? [] : [...(details.streamingEpisodes || []), ...(details.externalLinks || []).filter(link => link.type === 'STREAMING')];
     const synopsisText = details.synopsis || anime.synopsis || anime.attributes?.synopsis;
     const synopsis = isVn ? vnSynopsis(synopsisText) : synopsisText;
     const isAniList = anime.provider === 'anilist' || anime.attributes?.provider === 'anilist' || /^(?:anilist|manga):/.test(String(kitsuId));
     const isKitsu = !reading && !isAniList;
-    const resolvedRuntime = runtimeFor({ ...anime, totalEpisodes: totalEps, durationMinutes: Number(details.episodeLength || anime.durationMinutes || 0), showType: details.showType || anime.showType });
+    const runtimeEntry = { ...anime, attributes: details, totalEpisodes: listedEpisodes, durationMinutes: Number(details.episodeLength || anime.durationMinutes || 0), showType: details.showType || anime.showType };
+    const resolvedRuntime = runtimeFor(runtimeEntry);
+    const totalEps = listedEpisodes || (!reading ? resolvedRuntime.total : 0);
+    const chapterLimit = Number(totalEps) || Number.MAX_SAFE_INTEGER;
+    const supportsFiller = !reading && !resolvedRuntime.film;
     const cover = details.coverImage?.original || anime.attributes?.coverImage?.original;
     const banner = cover && ![poster, details.posterImage?.original, details.posterImage?.large].includes(cover) ? cover : '';
 
     const isOwner = Boolean(userId) && userId === ownerId && !readOnly;
+    const ownPreviewLog = readOnly && userId && userId === ownerId ? visitorPreviewLog : null;
+    const viewedLog = sharedProgress?.entry || (!isOwner && logLoaded ? existingData : null);
+    const viewedTime = supportsFiller && viewedLog?.skippedAnimeFiller ? timeFor({
+        ...runtimeEntry, status: viewedLog.status, watchedEpisodes: viewedLog.watchedEpisodes, skippedAnimeFiller: viewedLog.skippedAnimeFiller,
+    }) : null;
+    const viewedFillerSummary = viewedTime?.skippedFillerEpisodes > 0 ? <p className="w-full text-xs text-gray-300">
+        {viewedTime.duration > 0 && `${exactTime(viewedTime.minutes)} estimated watch time · `}
+        {viewedTime.skippedFillerEpisodes} filler {viewedTime.skippedFillerEpisodes === 1 ? 'episode' : 'episodes'} skipped
+    </p> : null;
     const followingMediaId = mediaFollowingId(anime);
     const showFollowing = !hideFollowing && db && userId && followingMediaId && auth?.currentUser?.uid === userId && !auth.currentUser.isAnonymous;
 
@@ -1302,11 +1318,11 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
         const fetchUserData = async () => {
             try {
                 const docRef = doc(db, `artifacts/${appId}/public/data/users/${ownerId}/${isOwner ? 'animeList' : 'publicLibrary'}`, String(kitsuId));
-                const snap = await getDocFromServer(docRef);
+                const snap = ownPreviewLog ? null : await getDocFromServer(docRef);
                 if (!active) return;
-                if (isOwner && isVn) setVnJournal(readVnJournal(snap.exists() ? snap.data() : null));
-                if (snap.exists()) {
-                    const data = snap.data();
+                const data = ownPreviewLog || (snap?.exists() ? snap.data() : null);
+                if (isOwner && isVn) setVnJournal(readVnJournal(data));
+                if (data) {
                     setExistingData(data);
                     setStatus(data.status === 'reading' ? 'watching' : data.status === 'planning' ? 'planned' : data.status === 'on_hold' ? 'paused' : data.status || 'watching');
                     setEpisodes(Number(data.watchedEpisodes || 0));
@@ -1315,6 +1331,8 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                     setFavorite(Boolean(data.favorite));
                     setPriority(data.priority || "normal");
                     setRepeatCount(Number(data.repeatCount || 0));
+                    setSkippedFiller(typeof data.skippedAnimeFiller === 'string' ? data.skippedAnimeFiller : '');
+                    setSkipFillerOnRewatches(data.skipFillerOnRewatches === true);
                     setStartedAt(data.startedAt || "");
                     setCompletedAt(data.completedAt || "");
                     setPersonalTags(Array.isArray(data.personalTags) ? data.personalTags : []);
@@ -1325,6 +1343,8 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                     setStatus("watching");
                     setEpisodes(0);
                     setScore(0);
+                    setSkippedFiller('');
+                    setSkipFillerOnRewatches(false);
                 }
                 setLogLoaded(true);
             } catch(e) {
@@ -1334,13 +1354,26 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
         };
         fetchUserData();
         return () => { active = false; };
-    }, [db, ownerId, kitsuId, isOwner, isVn, loadAttempt]);
+    }, [db, ownerId, kitsuId, isOwner, isVn, loadAttempt, ownPreviewLog]);
 
     const handleSave = async (journalToSave = vnJournal, keepOpen = false, session?: { progress?: number }) => {
         if (!isOwner || readOnly || !db || !kitsuId || !logLoaded || savingRef.current) return false;
         if (session?.progress !== undefined && !validVnProgress(session.progress)) return false;
-        if ((!session || !existingData) && startedAt && completedAt && completedAt < startedAt) {
+        const today = new Date().toISOString().slice(0, 10);
+        const starting = status === 'watching' && !['watching', 'reading'].includes(existingData?.status);
+        const finishing = status === 'completed' && existingData?.status !== 'completed';
+        const resolvedStartedAt = startedAt || ((starting || finishing) && !completedAt ? today : '');
+        const resolvedCompletedAt = completedAt || (finishing ? today : '');
+        const datesChanged = resolvedStartedAt !== (existingData?.startedAt || '') || resolvedCompletedAt !== (existingData?.completedAt || '');
+        if ((!session || !existingData) && datesChanged && resolvedStartedAt && resolvedCompletedAt && resolvedCompletedAt < resolvedStartedAt) {
             setLogError("The finish date cannot be earlier than the start date.");
+            return false;
+        }
+        const fillerChanged = supportsFiller && (skippedFiller !== (existingData?.skippedAnimeFiller ?? '')
+            || skipFillerOnRewatches !== (existingData?.skipFillerOnRewatches === true));
+        const fillerRanges = fillerChanged ? parseFillerEpisodes(skippedFiller, resolvedRuntime.total) : [];
+        if (!fillerRanges) {
+            setLogError('Check the episode numbers in the filler section before saving.');
             return false;
         }
         setLogError("");
@@ -1348,9 +1381,6 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
         setLoading(true);
         try {
             const docRef = doc(db, `artifacts/${appId}/public/data/users/${userId}/animeList`, String(kitsuId));
-            const today = new Date().toISOString().slice(0, 10);
-            const resolvedStartedAt = startedAt || (status === 'watching' || status === 'completed' ? today : '');
-            const resolvedCompletedAt = completedAt || (status === 'completed' ? today : '');
             const journalFields = isVn ? vnJournalFields(journalToSave) : {};
             const sessionProgress = session?.progress;
             const progress = session ? sessionProgress ?? (Number(existingData?.watchedEpisodes) || 0) : episodes;
@@ -1371,6 +1401,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 personalTags,
                 shareNoteActivity,
                 ...journalFields,
+                ...(fillerChanged ? { skippedAnimeFiller: formatFillerEpisodes(fillerRanges), skipFillerOnRewatches: fillerRanges.length > 0 && skipFillerOnRewatches } : {}),
                 genres: fetchedGenres, 
                 mediaType,
                 showType: isVn ? 'Visual Novel' : isManga ? (details.showType || 'Manga') : (anime.showType || anime.attributes?.showType || ''),
@@ -1417,7 +1448,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                      const activityContext = `moved to ${reading && status === 'watching' ? 'reading' : status}`;
                      await logActivity({ userId, username, type: 'status_change', animeTitle: title, animeKitsuId: kitsuId, animeImageUrl: poster, context: activityContext });
                 }
-                if (existingData.score !== score && score > 0) {
+                if (Number(existingData.score) !== score && score > 0) {
                      await logActivity({ userId, username, type: 'rate', animeTitle: title, animeKitsuId: kitsuId, animeImageUrl: poster, context: `rated ${score}/10` });
                 }
                 if (existingData.notes !== notes && notes && shareNoteActivity) {
@@ -1615,6 +1646,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                         {sharedProgress && <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-3">
                             <h3 className="break-words text-sm font-semibold text-white">{sharedProgress.username}’s library</h3>
                             <p className="text-xs text-gray-400"><span className="capitalize">{sharedProgress.status}</span>{' · '}{sharedProgress.progress}{sharedProgress.score > 0 && ` · ${sharedProgress.score}/10`}</p>
+                            {viewedFillerSummary}
                         </div>}
                         {readOnly && !ownerId ? (
                             <div className="rounded-2xl border border-blue-500/20 bg-blue-500/10 p-6 text-center">
@@ -1704,6 +1736,13 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                     </div>
                                 </div>
 
+                                {supportsFiller && logLoaded && <AnimeFillerEditor
+                                    entry={{ ...runtimeEntry, status, watchedEpisodes: episodes }}
+                                    value={skippedFiller}
+                                    onChange={value => { setSkippedFiller(value); if (!value.trim()) setSkipFillerOnRewatches(false); }}
+                                    applyToRewatches={skipFillerOnRewatches}
+                                    onRewatchesChange={setSkipFillerOnRewatches}
+                                />}
                                 <details className="rounded-2xl border border-white/10 bg-black/20 p-4"><summary className="cursor-pointer text-xs font-bold uppercase tracking-widest text-gray-400 hover:text-white">Tracking details</summary><div className="mt-5 space-y-6">
                                 <div className="grid gap-4 sm:grid-cols-2">
                                     <button aria-pressed={favorite} onClick={() => setFavorite(current => !current)} className={`flex items-center justify-between rounded-xl border p-4 text-left transition-colors ${favorite ? 'border-pink-500/30 bg-pink-500/10 text-pink-300' : 'border-white/10 bg-black/20 text-gray-400 hover:bg-white/5'}`}>
@@ -1752,6 +1791,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                     <span className="text-gray-400 font-bold">Progress</span>
                                     <span className="text-white font-mono text-lg">{isVn ? `${episodes}% read` : <>{episodes} <span className="text-gray-600">/ {totalEps || '?'}</span></>}</span>
                                 </div>
+                                {viewedFillerSummary}
                                 {isOwner && notes && (
                                     <div className="bg-black/30 p-4 rounded-xl border-l-4 border-gray-600">
                                         <p className="text-gray-300 italic">"{notes}"</p>
@@ -2742,7 +2782,7 @@ function ActivityHeatmap({ data }) {
     )
 }
 
-export function UserProfilePage({ db, currentUserId, currentUsername, targetUser, showToast, setPage, onLogout = undefined, readOnly = false, customize = false }) {
+export function UserProfilePage({ db, currentUserId, currentUsername, targetUser, showToast, setPage, onLogout = undefined, readOnly = false, customize = false, ownFillerPreview = null as ReadonlyMap<string, SharedFillerSelection> | null }) {
     const targetUid = targetUser?.uid;
     const targetUsername = targetUser?.username;
     const [visitorPreview, setVisitorPreview] = useState(false);
@@ -2752,7 +2792,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
     const visitor = readOnly || visitorPreview || targetUid !== currentUserId;
     const canEditOwnLog = Boolean(currentUserId) && !readOnly && !visitorPreview;
     const [loadedTarget, setLoadedTarget] = useState(null);
-    const [list, setList] = useState([]);
+    const [libraryEntries, setList] = useState([]);
     const [myList, setMyList] = useState([]);
     const [loading, setLoading] = useState(true);
     const [status, setStatus] = useState("all");
@@ -2775,6 +2815,13 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
     const [activityData, setActivityData] = useState([]);
     const [libraryPrivate, setLibraryPrivate] = useState(false);
     const [targetLibraryPublic, setTargetLibraryPublic] = useState(false);
+    const previewFiller = visitorPreview && !readOnly && currentUserId && targetUid === currentUserId ? ownFillerPreview : null;
+    const list = useMemo(() => previewFiller ? libraryEntries.map(entry => {
+        const saved = previewFiller.get(entry.id);
+        if (entry.skippedAnimeFiller === saved?.skippedAnimeFiller && (entry.skipFillerOnRewatches === true) === (saved?.skipFillerOnRewatches === true)) return entry;
+        return { ...entry, skippedAnimeFiller: saved?.skippedAnimeFiller, skipFillerOnRewatches: saved?.skipFillerOnRewatches };
+    }) : libraryEntries, [libraryEntries, previewFiller]);
+    const showSavedFillerNotice = previewFiller && list.some((entry, index) => entry !== libraryEntries[index]);
 
     useEffect(() => {
         let isMounted = true;
@@ -2886,7 +2933,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
         const summary = analyze(list, {}, false, { catalogue });
         const completed = summary.statuses.completed;
         return { 
-            hours: Math.round(summary.minutes / 60),
+            knownTime: exactTime(summary.minutes),
             timePending: runtimeState.loading && summary.missingAnimeTime > 0,
             daysConsumed: (summary.minutes / 1440).toFixed(1),
             eps: summary.episodes,
@@ -2934,6 +2981,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
   <div className="profile-identity min-w-0 max-w-6xl mx-auto space-y-7 pb-8" style={{ '--profile-accent': ACCENTS[identity.accent] } as React.CSSProperties}>
     {identityState.error && <p role="alert" className="text-amber-300">{identityState.error}</p>}
     {targetUid === currentUserId && !readOnly && <ProfileOwnerTools preview={visitorPreview} busy={loading || identityState.loading || !!identityState.error} onPreview={() => setVisitorPreview(value => !value)} onCustomize={() => setEditingIdentity(true)} onAccount={() => setPage('profile')} onLogout={onLogout} />}
+    {showSavedFillerNotice && !loading && !libraryPrivate && <p className="text-sm text-gray-300">Filler totals in this preview come from your saved log.</p>}
     {editingIdentity && !visitor && !loading && !identityState.loading && !identityState.error && <ProfileIdentityEditor db={db} appId={appId} uid={currentUserId} name={targetUsername} initial={identity} revision={identityState.revision} entries={list} libraryPublic={targetLibraryPublic} onClose={() => setEditingIdentity(false)} onSaved={result => { setEditingIdentity(false); showToast(result.cleanupPending ? 'Profile saved. Image cleanup will retry next time.' : 'Profile saved.'); }} />}
     <PublicProfileHeader identity={identity} name={targetUsername} entries={list} stats={stats} privateLibrary={libraryPrivate} loading={loading} tab={tab} onTab={setTab} onBack={() => setPage('social')} onRefresh={() => setRefresh(value => value + 1)} canFollow={targetUid !== currentUserId && currentUserId && !readOnly} following={isFriend} followBusy={friendBusy} onFollow={handleFriendAction} canCompare={targetUid !== currentUserId && currentUserId && !readOnly} />
     {loadError && <p role="alert" className="text-rose-300">{loadError}</p>}
@@ -3030,7 +3078,9 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
                     username={currentUsername}
                     readOnly={!canEditOwnLog}
                     hideFollowing={visitorPreview || readOnly}
+                    visitorPreviewLog={previewFiller ? list.find(entry => entry.id === selectedAnimeData.id) : undefined}
                     sharedProgress={visitor && canEditOwnLog ? {
+                        entry: selectedAnimeData,
                         username: targetUsername,
                         status: profileMediaType(selectedAnimeData) !== 'anime' && selectedAnimeData.status === 'watching' ? 'reading' : selectedAnimeData.status,
                         progress: profileProgress(selectedAnimeData),

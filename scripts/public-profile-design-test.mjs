@@ -7,10 +7,14 @@ import * as icons from 'lucide-react';
 import ts from 'typescript';
 const compile = text => ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.React } }).outputText;
 const toUrl = text => `data:text/javascript;base64,${Buffer.from(compile(text)).toString('base64')}`;
-const profile = await import(toUrl(await readFile(new URL('../services/profile.ts', import.meta.url), 'utf8')));
-const identity = await import(toUrl(await readFile(new URL('../services/profile-identity.ts', import.meta.url), 'utf8')));
+const profileUrl = toUrl(await readFile(new URL('../services/profile.ts', import.meta.url), 'utf8'));
+const profile = await import(profileUrl);
 const franchiseUrl = toUrl(await readFile(new URL('../services/franchises.ts', import.meta.url), 'utf8'));
-const analytics = await import(toUrl((await readFile(new URL('../services/analytics.ts', import.meta.url), 'utf8')).replace("from './franchises'", `from '${franchiseUrl}'`)));
+const fillerUrl = toUrl(await readFile(new URL('../services/anime-filler.ts', import.meta.url), 'utf8'));
+const identity = await import(toUrl((await readFile(new URL('../services/profile-identity.ts', import.meta.url), 'utf8'))
+  .replace("from './profile'", `from '${profileUrl}'`).replace("from './anime-filler'", `from '${fillerUrl}'`)));
+const analytics = await import(toUrl((await readFile(new URL('../services/analytics.ts', import.meta.url), 'utf8'))
+  .replace("from './franchises'", `from '${franchiseUrl}'`).replace("from './anime-filler'", `from '${fillerUrl}'`)));
 const uiSource = await readFile(new URL('../features/PublicProfile.tsx', import.meta.url), 'utf8');
 const uiTree = ts.createSourceFile('PublicProfile.tsx', uiSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const iconNames = uiTree.statements.filter(ts.isImportDeclaration).find(n => n.moduleSpecifier.text === 'lucide-react').importClause.namedBindings.elements;
@@ -26,7 +30,7 @@ const entries = [
   { id: 'v1', kitsuId: 'v1', title: 'Reading fixture', status: 'watching', watchedEpisodes: 5, imageUrl: 'https://example.test/vn.jpg' },
   { id: '2', kitsuId: '2', title: 'Dropped fixture', status: 'dropped' },
 ].map(profile.profileEntry);
-const stats = { completed: 1, meanScore: '8.5', hours: 14, eps: 3, daysConsumed: '0.6' };
+const stats = { completed: 1, meanScore: '8.5', knownTime: '14h', eps: 3, daysConsumed: '0.6' };
 test('immersive profile has real library media, tabs and follow actions without nested overview cards', () => {
   const html = renderToStaticMarkup(React.createElement(ui.PublicProfileHeader, { name: 'Friend', entries, stats, tab: 'overview', canFollow: true }));
   assert.match(html, /anime\.jpg/); assert.match(html, /vn\.jpg/); assert.match(html, /Statistics/); assert.match(html, /Library/); assert.match(html, /Follow/);
@@ -82,13 +86,13 @@ const component = ast.statements.find(n => ts.isFunctionDeclaration(n) && n.name
 function renderProfile(state, props = {}) {
   const names = component.body.statements.filter(ts.isVariableStatement).flatMap(s => [...s.declarationList.declarations]).filter(n => ts.isArrayBindingPattern(n.name) && n.initializer?.expression?.getText(ast) === 'useState').map(n => n.name.elements[0].name.text);
   let index = 0;
-  const values = { loadedTarget: { targetUid: 'friend', currentUserId: 'me', readOnly: false }, list: entries, loading: false, activityLoading: false, ...state };
+  const values = { loadedTarget: { targetUid: 'friend', currentUserId: 'me', readOnly: false }, libraryEntries: entries, loading: false, activityLoading: false, ...state };
   const bound = { React, ...profile, ...analytics, ...identity, ...ui, appId: 'test', IdentityShowcase: () => null, ProfileBio, useProfileIdentity: () => ({ identity: state.identity || identity.defaultIdentity(), revision: 0, loading: false, error: '' }), useState: initial => { const name = names[index++]; return [Object.hasOwn(values, name) ? values[name] : typeof initial === 'function' ? initial() : initial, () => {}]; }, useMemo: callback => callback(), useEffect() {}, useContext: () => ({ theme: {} }), ThemeContext: {},
     useFranchiseCatalogue: () => ({ catalogue: {}, state: { loading: false } }),
-    AnalyticsDashboard: props => React.createElement('div', { 'data-public-statistics': props.title, 'data-editable': String(props.editableGroups) }),
+    AnalyticsDashboard: props => React.createElement('div', { 'data-public-statistics': props.title, 'data-editable': String(props.editableGroups), 'data-counted-minutes': analytics.analyze(props.entries).minutes }),
     ProfileIdentityEditor: () => React.createElement('div', { 'data-profile-editor': 'open' }),
     ActivityHeatmap: () => React.createElement('div'), groupProgressActivity: items => items, LockIcon: icons.Lock, SettingsIcon: icons.Settings, LogoutIcon: icons.LogOut,
-    AnimeDetailsModal: props => React.createElement('div', { 'data-log-owner': props.ownerId, 'data-log-read-only': String(props.readOnly), 'data-shared-progress': props.sharedProgress?.username }),
+    AnimeDetailsModal: props => React.createElement('div', { 'data-log-owner': props.ownerId, 'data-log-read-only': String(props.readOnly), 'data-shared-progress': props.sharedProgress?.username, 'data-preview-filler': props.visitorPreviewLog?.skippedAnimeFiller }),
   };
   const Page = new Function(...Object.keys(bound), `${compile(component.getText(ast).replace(/^export /, ''))};return UserProfilePage;`)(...Object.values(bound));
   return renderToStaticMarkup(React.createElement(Page, { db: {}, currentUserId: 'me', targetUser: { uid: 'friend', username: 'Friend' }, readOnly: false, ...props }));
@@ -124,4 +128,44 @@ test('public statistics uses target library, disables grouping writes, and respe
   assert.match(html, /data-public-statistics="Friend&#x27;s Statistics"/); assert.match(html, /data-editable="false"/);
   assert.doesNotMatch(renderProfile({ tab: 'stats', libraryPrivate: true }), /data-public-statistics/);
   assert.doesNotMatch(renderProfile({ tab: 'stats', loadError: 'Permission denied' }), /data-public-statistics/);
+});
+test('visitor overview and statistics recompute filler-adjusted totals from the shared library', async () => {
+  const { animeFillerGuide } = await import(fillerUrl);
+  const list = [[20, 'Naruto'], [1735, 'Naruto: Shippuden']].map(([id, title]) => {
+    const kitsuId = `anilist:${id}`;
+    const guide = animeFillerGuide(kitsuId);
+    return profile.profileEntry(identity.publicLibraryEntry({
+      kitsuId, title, status: 'completed', watchedEpisodes: guide.total, totalEpisodes: guide.total,
+      skippedAnimeFiller: guide.episodes, durationMinutes: 23, notes: 'private',
+    }));
+  });
+  assert.match(renderProfile({ libraryEntries: list }), /427 episodes/);
+  assert.match(renderProfile({ libraryEntries: list }), /163h 41m/);
+  assert.match(renderProfile({ libraryEntries: list, tab: 'stats' }), /data-counted-minutes="9821"/);
+  const guest = renderProfile({ libraryEntries: list, loadedTarget: { targetUid: 'friend', currentUserId: null, readOnly: true }, tab: 'stats' }, { currentUserId: null, readOnly: true });
+  assert.match(guest, /data-counted-minutes="9821"/);
+  const reverted = list.map(entry => profile.profileEntry(identity.publicLibraryEntry({ ...entry, skippedAnimeFiller: '' })));
+  assert.match(renderProfile({ libraryEntries: reverted, tab: 'stats' }), /data-counted-minutes="16560"/);
+});
+test('owner visitor preview uses saved filler while the shared library excludes it', () => {
+  const id = 'anilist:20';
+  const entry = profile.profileEntry({ id, kitsuId: id, title: 'Naruto', status: 'completed', totalEpisodes: 220, watchedEpisodes: 220, durationMinutes: 23 });
+  const ownFillerPreview = new Map([[id, { skippedAnimeFiller: '26, 97' }]]);
+  const visitorPreview = true;
+  const state = {
+    libraryEntries: [entry], visitorPreview,
+    loadedTarget: { targetUid: 'me', currentUserId: 'me', readOnly: false, visitorPreview },
+    tab: 'stats', selectedAnimeData: entry, selectedOwnerId: 'me',
+  };
+  const props = { targetUser: { uid: 'me', username: 'Owner' }, ownFillerPreview };
+  const html = renderProfile(state, props);
+  assert.match(html, /data-counted-minutes="5014"/);
+  assert.match(html, /data-preview-filler="26, 97"/);
+  assert.match(html, /Filler totals in this preview come from your saved log/);
+  assert.match(renderProfile({ ...state, tab: 'overview' }, props), /83h 34m/);
+  const regularVisitor = renderProfile({ libraryEntries: [entry], tab: 'stats', visitorPreview,
+    loadedTarget: { targetUid: 'friend', currentUserId: 'me', readOnly: false, visitorPreview } }, { ownFillerPreview });
+  assert.match(regularVisitor, /data-counted-minutes="5060"/);
+  assert.doesNotMatch(regularVisitor, /Filler totals in this preview/);
+  assert.doesNotMatch(renderProfile({ ...state, libraryPrivate: true }, props), /data-preview-filler|data-counted-minutes/);
 });

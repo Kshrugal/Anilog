@@ -1,4 +1,5 @@
 import { mediaKey, resolveMemberships, titleFallback, type Catalogue } from './franchises';
+import { animeFillerGuide, countFillerEpisodes, parseFillerEpisodes } from './anime-filler';
 export type LibraryEntry = Record<string, any>;
 export const finite = (value: unknown) => Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0;
 export const entryId = (entry: LibraryEntry) => String(entry.kitsuId || entry.id || '');
@@ -25,11 +26,15 @@ export function runtimeFor(entry: LibraryEntry, catalogue: Catalogue = {}) {
   const film = String(metadata?.format || entry.showType || entry.attributes?.showType || '').toUpperCase() === 'MOVIE';
   const providerDuration = finite(metadata?.durationMinutes);
   const savedDuration = finite(entry.durationMinutes || entry.attributes?.episodeLength);
-  const duration = providerDuration || savedDuration;
-  const total = Math.floor(finite(metadata?.episodeCount) || finite(entry.totalEpisodes || entry.episodeCount || entry.attributes?.episodeCount) || (film ? 1 : 0));
-  const source = providerDuration ? metadata.runtimeSource || 'Catalogue' : savedDuration ? 'Saved metadata' : '';
+  const listedTotal = Math.floor(finite(metadata?.episodeCount) || finite(entry.totalEpisodes || entry.episodeCount || entry.attributes?.episodeCount) || (film ? 1 : 0));
+  const fillerGuide = film || mangaEntry(entry) || visualNovel(entry) ? undefined : animeFillerGuide(metadata?.key || key, listedTotal);
+  const duration = providerDuration || savedDuration || fillerGuide?.duration || 0;
+  const total = listedTotal || fillerGuide?.total || 0;
+  const source = providerDuration ? metadata.runtimeSource || 'Catalogue' : savedDuration ? 'Saved metadata' : fillerGuide ? 'AniList' : '';
   const sourceKey = metadata?.key || key;
-  return { duration, total, film, source, sourceUrl: providerDuration ? metadata.runtimeSourceUrl || (sourceKey.startsWith('anilist:') ? `https://anilist.co/anime/${sourceKey.slice(8)}` : `https://kitsu.app/anime/${sourceKey.replace('kitsu:', '')}`) : '', fullMinutes: duration && total ? duration * total : null, status: metadata?.status || entry.attributes?.status || '', airedEpisodes: metadata?.airedEpisodes };
+  const sourceUrl = providerDuration ? metadata.runtimeSourceUrl || (sourceKey.startsWith('anilist:') ? `https://anilist.co/anime/${sourceKey.slice(8)}` : `https://kitsu.app/anime/${sourceKey.replace('kitsu:', '')}`)
+    : !savedDuration && fillerGuide ? `https://anilist.co/anime/${fillerGuide.aniListId}` : '';
+  return { duration, total, film, source, sourceUrl, fullMinutes: duration && total ? duration * total : null, status: metadata?.status || entry.attributes?.status || '', airedEpisodes: metadata?.airedEpisodes, fillerGuide };
 }
 
 export function timeFor(entry: LibraryEntry, repeats = false, catalogue: Catalogue = {}) {
@@ -37,7 +42,7 @@ export function timeFor(entry: LibraryEntry, repeats = false, catalogue: Catalog
   if (mangaEntry(entry) || visualNovel(entry)) {
     const minutes = finite(mangaEntry(entry) ? entry.readingTimeHours : entry.vnPlaytimeHours) * 60;
     const unknown = !minutes && statusOf(entry) !== 'planned';
-    return { ...runtime, minutes, episodes: 0, estimated: false, unknown, missingDuration: false, source: minutes ? (mangaEntry(entry) ? 'Logged time' : 'Logged playtime') : '',
+    return { ...runtime, minutes, episodes: 0, skippedFillerEpisodes: 0, estimated: false, unknown, missingDuration: false, source: minutes ? (mangaEntry(entry) ? 'Logged time' : 'Logged playtime') : '',
       basis: minutes ? 'Logged hours' : mangaEntry(entry) ? 'Reading time not tracked' : 'No playtime logged' };
   }
   const progress = Math.floor(finite(entry.watchedEpisodes));
@@ -45,11 +50,14 @@ export function timeFor(entry: LibraryEntry, repeats = false, catalogue: Catalog
   let counted = statusOf(entry) === 'completed' && runtime.total && !unfinished ? runtime.total : runtime.total ? Math.min(progress, runtime.total) : progress;
   if (['NOT_YET_RELEASED', 'upcoming'].includes(runtime.status)) counted = 0;
   if (unfinished && typeof runtime.airedEpisodes === 'number') counted = Math.min(counted, runtime.airedEpisodes);
-  const repeatEpisodes = repeats && runtime.total && !unfinished ? Math.floor(finite(entry.repeatCount)) * runtime.total : 0;
-  const episodes = counted + repeatEpisodes;
+  const repeatCount = repeats && runtime.total && !unfinished ? Math.floor(finite(entry.repeatCount)) : 0;
+  const skipped = runtime.film ? [] : parseFillerEpisodes(entry.skippedAnimeFiller) || [];
+  const skippedOnRewatches = entry.skipFillerOnRewatches === true ? repeatCount * countFillerEpisodes(skipped, runtime.total) : 0;
+  const skippedFillerEpisodes = countFillerEpisodes(skipped, counted) + skippedOnRewatches;
+  const episodes = counted + repeatCount * runtime.total - skippedFillerEpisodes;
   const missingDuration = !runtime.duration && episodes > 0;
   const unknown = missingDuration || (statusOf(entry) === 'completed' && !runtime.total && !progress) || (statusOf(entry) === 'completed' && unfinished && !progress && runtime.status !== 'NOT_YET_RELEASED');
-  return { ...runtime, minutes: episodes * runtime.duration, episodes, estimated: !runtime.film && episodes > 0 && runtime.duration > 0, unknown, missingDuration, basis: runtime.duration ? `${episodes} ${episodes === 1 ? 'episode' : 'episodes'} × ${runtime.duration} min${runtime.source ? ` · ${runtime.source}` : ''}` : 'Runtime unavailable' };
+  return { ...runtime, minutes: episodes * runtime.duration, episodes, skippedFillerEpisodes, estimated: !runtime.film && episodes > 0 && runtime.duration > 0, unknown, missingDuration, basis: runtime.duration ? `${episodes} ${episodes === 1 ? 'episode' : 'episodes'} × ${runtime.duration} min${runtime.source ? ` · ${runtime.source}` : ''}` : 'Runtime unavailable' };
 }
 
 export function exactTime(minutes: number) {
@@ -136,9 +144,11 @@ export function analyze(entries: LibraryEntry[], overrides: Record<string, strin
 export function remainingAnime(entries: LibraryEntry[], catalogue: Catalogue = {}) {
   let minutes = 0, unknown = 0;
   for (const entry of entries.filter(e => !visualNovel(e) && !mangaEntry(e) && ['watching', 'paused', 'planned'].includes(statusOf(e)))) {
-    const { total, duration } = runtimeFor(entry, catalogue);
+    const { total, duration, film } = runtimeFor(entry, catalogue);
     if (!total) { unknown++; continue; }
-    const remaining = Math.max(0, total - finite(entry.watchedEpisodes));
+    const progress = Math.floor(finite(entry.watchedEpisodes));
+    const skipped = film ? [] : parseFillerEpisodes(entry.skippedAnimeFiller) || [];
+    const remaining = Math.max(0, total - progress - countFillerEpisodes(skipped, total, progress));
     if (!remaining) continue;
     if (!duration) { unknown++; continue; }
     minutes += remaining * duration;

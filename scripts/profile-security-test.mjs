@@ -48,11 +48,27 @@ try {
   await allowed(setDoc(doc(owner.firestore(), `${userPath}/publicLibrary/anilist:20`), { kitsuId: 'anilist:20', title: 'Naruto', status: 'completed' }));
   await denied(updateDoc(doc(owner.firestore(), `${userPath}/publicLibrary/anilist:20`), { notes: 'leak' }));
   await denied(updateDoc(doc(owner.firestore(), `${userPath}/publicLibrary/anilist:20`), { personalTags: ['leak'] }));
+  const narutoPublic = client => doc(client.firestore(), `${userPath}/publicLibrary/anilist:20`);
+  await denied(updateDoc(narutoPublic(owner), { skipFillerOnRewatches: true }));
+  for (const patch of [
+    { skippedAnimeFiller: { notes: 'leak' } }, { skippedAnimeFiller: '26, note' }, { skippedAnimeFiller: '26, 0' },
+    { skippedAnimeFiller: '26, '.repeat(1000) + '27' }, { skippedAnimeFiller: '26', skipFillerOnRewatches: 'yes' },
+    { skippedAnimeFiller: '26', mediaType: 'manga' }, { skippedAnimeFiller: '26', showType: 'MoViE' },
+  ]) await denied(updateDoc(narutoPublic(owner), patch));
+  const filler = { skippedAnimeFiller: '26, 97, 101–106', skipFillerOnRewatches: true };
+  await allowed(updateDoc(narutoPublic(owner), filler));
+  assert.equal((await allowed(getDoc(narutoPublic(guest)))).get('skippedAnimeFiller'), filler.skippedAnimeFiller);
+  await denied(updateDoc(narutoPublic(stranger), { skippedAnimeFiller: '26' }));
+  const projection = { kitsuId: 'anilist:20', title: 'Naruto', status: 'completed' };
+  await allowed(setDoc(narutoPublic(owner), projection));
+  assert.equal((await allowed(getDoc(narutoPublic(guest)))).get('skippedAnimeFiller'), undefined);
+  await allowed(updateDoc(narutoPublic(owner), filler));
   const journalPath = `${userPath}/animeList/v20`;
   await allowed(setDoc(doc(owner.firestore(), journalPath), { kitsuId: 'v20', title: 'Visual novel', status: 'watching', vnJournal: { version: 1, revision: 1, runs: [{ bookmark: 'PRIVATE SPOILER' }] } }));
   await denied(getDoc(doc(guest.firestore(), journalPath)));
   await denied(getDoc(doc(stranger.firestore(), journalPath)));
   await denied(setDoc(doc(owner.firestore(), `${userPath}/publicLibrary/v20`), { kitsuId: 'v20', title: 'Visual novel', status: 'watching', vnJournal: { version: 1 } }));
+  await denied(setDoc(doc(owner.firestore(), `${userPath}/publicLibrary/v20`), { kitsuId: 'v20', title: 'Visual novel', status: 'watching', ...filler }));
   await allowed(getDocs(collection(guest.firestore(), `${userPath}/publicLibrary`)));
   await allowed(updateDoc(doc(owner.firestore(), userPath), { libraryPublic: false }));
   await denied(getDoc(doc(guest.firestore(), `${userPath}/publicLibrary/anilist:20`)));
@@ -105,7 +121,9 @@ try {
   await allowed(setDoc(doc(owner.firestore(), post), record));
   const projected = client => getDocs(collection(client.firestore(), `${userPath}/publicLibrary`));
   await allowed(projected(friend));
+  assert.equal((await allowed(getDoc(narutoPublic(friend)))).get('skippedAnimeFiller'), filler.skippedAnimeFiller);
   await denied(projected(stranger));
+  await denied(getDoc(narutoPublic(stranger)));
   await denied(projected(guest));
   await denied(projected(anonymous));
   await denied(getDocs(collection(friend.firestore(), `${userPath}/animeList`)));
