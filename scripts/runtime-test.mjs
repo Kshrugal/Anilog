@@ -8,7 +8,10 @@ import ts from 'typescript';
 const compile = text => ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.React } }).outputText;
 const toUrl = text => `data:text/javascript;base64,${Buffer.from(compile(text)).toString('base64')}`;
 const franchises = toUrl(await readFile(new URL('../services/franchises.ts', import.meta.url), 'utf8'));
-const helpers = await import(toUrl((await readFile(new URL('../services/analytics.ts', import.meta.url), 'utf8')).replace("from './franchises'", `from '${franchises}'`)));
+const fillerUrl = toUrl(await readFile(new URL('../services/anime-filler.ts', import.meta.url), 'utf8'));
+const helpers = await import(toUrl((await readFile(new URL('../services/analytics.ts', import.meta.url), 'utf8'))
+  .replace("from './franchises'", `from '${franchises}'`).replace("from './anime-filler'", `from '${fillerUrl}'`)));
+const { animeFillerGuide, parseFillerEpisodes, countFillerEpisodes, formatFillerEpisodes } = await import(fillerUrl);
 const { analyze, timeFor, runtimeFor, exactTime, remainingAnime } = helpers;
 const filmIds = [2593, 3782, 3783, 4280, 4282, 5204, 5205, 6954, 14807, 20697];
 const durations = [50, 61, 58, 46, 114, 59, 121, 33, 89, 32];
@@ -27,6 +30,50 @@ test('TV hours use actual per-listing episode durations and bounded progress, no
   assert.equal(analyze(library, {}, false, { catalogue: data }).minutes / 60, 276);
   assert.equal(timeFor({ ...library[0], status: 'watching', watchedEpisodes: 5 }, false, data).minutes, 115);
   assert.equal(timeFor({ ...library[0], status: 'watching', watchedEpisodes: 999 }, false, data).episodes, 220);
+});
+test('Naruto and Shippuden exclude pure filler across title, franchise and timeline totals', () => {
+  const naruto = animeFillerGuide('anilist:20', 220);
+  const shippuden = animeFillerGuide('kitsu:1555', 500);
+  assert.equal(naruto.count, 90);
+  assert.equal(shippuden.count, 203);
+  assert.equal(animeFillerGuide('anilist:20', 500), undefined);
+  assert.equal(animeFillerGuide('kitsu:12625', 1), undefined);
+  assert.equal(countFillerEpisodes(parseFillerEpisodes(naruto.episodes), 220, 219), 0);
+  assert.equal(countFillerEpisodes(parseFillerEpisodes(shippuden.episodes), 451, 450), 0);
+  const library = [
+    { kitsuId: 'anilist:20', title: 'Naruto', status: 'completed', completedAt: '2026-01-02', skippedAnimeFiller: naruto.episodes },
+    { kitsuId: '1555', title: 'Naruto: Shippuden', status: 'completed', completedAt: '2026-04-01', skippedAnimeFiller: shippuden.episodes },
+  ];
+  const stats = analyze(library);
+  assert.equal(stats.completedAnime, 2);
+  assert.equal(stats.episodes, 427);
+  assert.equal(stats.times['anilist:20'].minutes, 2990);
+  assert.equal(stats.times['1555'].minutes, 6831);
+  assert.equal(exactTime(stats.minutes), '163h 41m');
+  assert.equal(stats.groups[0].minutes, stats.minutes);
+  assert.equal(stats.years['2026'].minutes, stats.minutes);
+  assert.equal(timeFor({ ...library[0], skippedAnimeFiller: '' }).minutes, 220 * 23);
+});
+test('partial skips respect logged progress, future episodes and explicit rewatch selections', () => {
+  const episodeSelection = '26, 97, 101–106';
+  const entry = { kitsuId: 'anilist:20', status: 'watching', watchedEpisodes: 25, skippedAnimeFiller: episodeSelection, repeatCount: 2 };
+  assert.equal(timeFor(entry).episodes, 25);
+  assert.equal(timeFor({ ...entry, watchedEpisodes: 27 }).episodes, 26);
+  assert.equal(timeFor({ ...entry, watchedEpisodes: 103 }).episodes, 98);
+  assert.equal(remainingAnime([{ ...entry, watchedEpisodes: 103 }]).minutes, (220 - 103 - 3) * 23);
+  assert.equal(timeFor({ ...entry, status: 'completed' }, true).episodes, 212 + 440);
+  assert.equal(timeFor({ ...entry, status: 'completed', skipFillerOnRewatches: true }, true).episodes, 212 * 3);
+  assert.equal(timeFor({ ...entry, status: 'completed', skipFillerOnRewatches: true }).episodes, 212);
+  assert.equal(timeFor({ ...entry, showType: 'MOVIE', watchedEpisodes: 27 }).skippedFillerEpisodes, 0);
+  assert.equal(timeFor({ ...entry, mediaType: 'manga', readingTimeHours: 5 }).minutes, 300);
+});
+test('custom ranges normalize without double counting and reject invalid episode numbers', () => {
+  assert.equal(formatFillerEpisodes(parseFillerEpisodes('8, 4–6, 5, 7, 4', 12)), '4–8');
+  for (const invalid of ['0', '2-1', '13', '1.5', '1,,2', '1e2', '1,']) assert.equal(parseFillerEpisodes(invalid, 12), null);
+  const entry = { id: 'custom-anime', status: 'watching', watchedEpisodes: 10, totalEpisodes: 12, durationMinutes: 22, skippedAnimeFiller: '4-7, 7, 12' };
+  assert.equal(timeFor(entry).minutes, 6 * 22);
+  assert.equal(remainingAnime([entry]).minutes, 22);
+  assert.equal(timeFor({ ...entry, skippedAnimeFiller: '5-4' }).minutes, 10 * 22);
 });
 test('unknown runtimes stay unknown; no movie or show receives an invented duration', () => {
   const unknown = timeFor({ kitsuId: 'anilist:9', status: 'completed', totalEpisodes: 1, watchedEpisodes: 1, showType: 'MOVIE' });

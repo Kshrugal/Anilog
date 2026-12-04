@@ -104,6 +104,8 @@ import { AccountAppearance } from './AccountAppearance';
 import { resumeQueue, libraryStatusCounts, homeStatusLabel, normalizeSavedViews } from '../services/home-library';
 import { PublicProfileHeader, PublicProfileOverview, ProfileOwnerTools } from './PublicProfile';
 import { analyze, runtimeFor, exactTime } from '../services/analytics';
+import { formatFillerEpisodes, parseFillerEpisodes } from '../services/anime-filler';
+import { AnimeFillerEditor } from './AnimeFillerEditor';
 import { useFranchiseCatalogue } from './useFranchiseCatalogue';
 import { useProfileIdentity } from './useProfileIdentity';
 import { ProfileIdentityEditor } from './ProfileIdentityEditor';
@@ -1183,6 +1185,8 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
     const [synopsisExpanded, setSynopsisExpanded] = useState(false);
     const [fetchedGenres, setFetchedGenres] = useState(anime.genres || anime.attributes?.genres || []);
     const [cast, setCast] = useState([]);
+    const [skippedFiller, setSkippedFiller] = useState('');
+    const [skipFillerOnRewatches, setSkipFillerOnRewatches] = useState(false);
     
     // Voice Actor Feature
     const [selectedCharacter, setSelectedCharacter] = useState(null);
@@ -1216,16 +1220,19 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
     const mediaType = profileMediaType(anime);
     const isVn = mediaType === 'vn', isManga = mediaType === 'manga';
     const reading = mediaType !== 'anime';
-    const totalEps = isManga
+    const listedEpisodes = isManga
         ? Number(hydratedMedia?.attributes?.chapterCount ?? anime.chapterCount ?? anime.attributes?.chapterCount ?? anime.totalEpisodes) || 0
         : Number(hydratedMedia?.attributes?.episodeCount) > 0 ? Number(hydratedMedia.attributes.episodeCount) : anime.totalEpisodes || anime.episodeCount || anime.attributes?.episodeCount || 0;
-    const chapterLimit = Number(totalEps) || Number.MAX_SAFE_INTEGER;
     const streamingLinks = isManga ? [] : [...(details.streamingEpisodes || []), ...(details.externalLinks || []).filter(link => link.type === 'STREAMING')];
     const synopsisText = details.synopsis || anime.synopsis || anime.attributes?.synopsis;
     const synopsis = isVn ? vnSynopsis(synopsisText) : synopsisText;
     const isAniList = anime.provider === 'anilist' || anime.attributes?.provider === 'anilist' || /^(?:anilist|manga):/.test(String(kitsuId));
     const isKitsu = !reading && !isAniList;
-    const resolvedRuntime = runtimeFor({ ...anime, totalEpisodes: totalEps, durationMinutes: Number(details.episodeLength || anime.durationMinutes || 0), showType: details.showType || anime.showType });
+    const runtimeEntry = { ...anime, attributes: details, totalEpisodes: listedEpisodes, durationMinutes: Number(details.episodeLength || anime.durationMinutes || 0), showType: details.showType || anime.showType };
+    const resolvedRuntime = runtimeFor(runtimeEntry);
+    const totalEps = listedEpisodes || (!reading ? resolvedRuntime.total : 0);
+    const chapterLimit = Number(totalEps) || Number.MAX_SAFE_INTEGER;
+    const supportsFiller = !reading && !resolvedRuntime.film;
     const cover = details.coverImage?.original || anime.attributes?.coverImage?.original;
     const banner = cover && ![poster, details.posterImage?.original, details.posterImage?.large].includes(cover) ? cover : '';
 
@@ -1315,6 +1322,8 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                     setFavorite(Boolean(data.favorite));
                     setPriority(data.priority || "normal");
                     setRepeatCount(Number(data.repeatCount || 0));
+                    setSkippedFiller(typeof data.skippedAnimeFiller === 'string' ? data.skippedAnimeFiller : '');
+                    setSkipFillerOnRewatches(data.skipFillerOnRewatches === true);
                     setStartedAt(data.startedAt || "");
                     setCompletedAt(data.completedAt || "");
                     setPersonalTags(Array.isArray(data.personalTags) ? data.personalTags : []);
@@ -1325,6 +1334,8 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                     setStatus("watching");
                     setEpisodes(0);
                     setScore(0);
+                    setSkippedFiller('');
+                    setSkipFillerOnRewatches(false);
                 }
                 setLogLoaded(true);
             } catch(e) {
@@ -1341,6 +1352,13 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
         if (session?.progress !== undefined && !validVnProgress(session.progress)) return false;
         if ((!session || !existingData) && startedAt && completedAt && completedAt < startedAt) {
             setLogError("The finish date cannot be earlier than the start date.");
+            return false;
+        }
+        const fillerChanged = supportsFiller && (skippedFiller !== (existingData?.skippedAnimeFiller ?? '')
+            || skipFillerOnRewatches !== (existingData?.skipFillerOnRewatches === true));
+        const fillerRanges = fillerChanged ? parseFillerEpisodes(skippedFiller, resolvedRuntime.total) : [];
+        if (!fillerRanges) {
+            setLogError('Check the episode numbers in the filler section before saving.');
             return false;
         }
         setLogError("");
@@ -1371,6 +1389,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 personalTags,
                 shareNoteActivity,
                 ...journalFields,
+                ...(fillerChanged ? { skippedAnimeFiller: formatFillerEpisodes(fillerRanges), skipFillerOnRewatches: fillerRanges.length > 0 && skipFillerOnRewatches } : {}),
                 genres: fetchedGenres, 
                 mediaType,
                 showType: isVn ? 'Visual Novel' : isManga ? (details.showType || 'Manga') : (anime.showType || anime.attributes?.showType || ''),
@@ -1417,7 +1436,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                      const activityContext = `moved to ${reading && status === 'watching' ? 'reading' : status}`;
                      await logActivity({ userId, username, type: 'status_change', animeTitle: title, animeKitsuId: kitsuId, animeImageUrl: poster, context: activityContext });
                 }
-                if (existingData.score !== score && score > 0) {
+                if (Number(existingData.score) !== score && score > 0) {
                      await logActivity({ userId, username, type: 'rate', animeTitle: title, animeKitsuId: kitsuId, animeImageUrl: poster, context: `rated ${score}/10` });
                 }
                 if (existingData.notes !== notes && notes && shareNoteActivity) {
@@ -1704,6 +1723,13 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                     </div>
                                 </div>
 
+                                {supportsFiller && logLoaded && <AnimeFillerEditor
+                                    entry={{ ...runtimeEntry, status, watchedEpisodes: episodes }}
+                                    value={skippedFiller}
+                                    onChange={value => { setSkippedFiller(value); if (!value.trim()) setSkipFillerOnRewatches(false); }}
+                                    applyToRewatches={skipFillerOnRewatches}
+                                    onRewatchesChange={setSkipFillerOnRewatches}
+                                />}
                                 <details className="rounded-2xl border border-white/10 bg-black/20 p-4"><summary className="cursor-pointer text-xs font-bold uppercase tracking-widest text-gray-400 hover:text-white">Tracking details</summary><div className="mt-5 space-y-6">
                                 <div className="grid gap-4 sm:grid-cols-2">
                                     <button aria-pressed={favorite} onClick={() => setFavorite(current => !current)} className={`flex items-center justify-between rounded-xl border p-4 text-left transition-colors ${favorite ? 'border-pink-500/30 bg-pink-500/10 text-pink-300' : 'border-white/10 bg-black/20 text-gray-400 hover:bg-white/5'}`}>

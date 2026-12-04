@@ -10,7 +10,9 @@ const toUrl = text => `data:text/javascript;base64,${Buffer.from(compile(text)).
 const profile = await import(toUrl(await readFile(new URL('../services/profile.ts', import.meta.url), 'utf8')));
 const identity = await import(toUrl(await readFile(new URL('../services/profile-identity.ts', import.meta.url), 'utf8')));
 const franchiseUrl = toUrl(await readFile(new URL('../services/franchises.ts', import.meta.url), 'utf8'));
-const analytics = await import(toUrl((await readFile(new URL('../services/analytics.ts', import.meta.url), 'utf8')).replace("from './franchises'", `from '${franchiseUrl}'`)));
+const fillerUrl = toUrl(await readFile(new URL('../services/anime-filler.ts', import.meta.url), 'utf8'));
+const analytics = await import(toUrl((await readFile(new URL('../services/analytics.ts', import.meta.url), 'utf8'))
+  .replace("from './franchises'", `from '${franchiseUrl}'`).replace("from './anime-filler'", `from '${fillerUrl}'`)));
 const uiSource = await readFile(new URL('../features/PublicProfile.tsx', import.meta.url), 'utf8');
 const uiTree = ts.createSourceFile('PublicProfile.tsx', uiSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const iconNames = uiTree.statements.filter(ts.isImportDeclaration).find(n => n.moduleSpecifier.text === 'lucide-react').importClause.namedBindings.elements;

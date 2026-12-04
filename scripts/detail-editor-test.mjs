@@ -25,7 +25,10 @@ assert.equal(titleLinkPath('manga:30013'), '/search?title=manga%3A30013');
 assert.equal(titleLinkPath('20'), '/search?title=20');
 for (const raw of ['v0', 'anilist:-1', 'v20/path', 'https://example.com', ' v99', 'v12345678901']) assert.equal(sharedTitleId(raw), '');
 const franchiseUrl = `data:text/javascript;base64,${Buffer.from(compileService(await readFile(new URL('../services/franchises.ts', import.meta.url), 'utf8'))).toString('base64')}`;
-const analyticsSource = compileService(await readFile(new URL('../services/analytics.ts', import.meta.url), 'utf8')).replace(/from ['"]\.\/franchises['"]/, `from '${franchiseUrl}'`);
+const fillerUrl = `data:text/javascript;base64,${Buffer.from(compileService(await readFile(new URL('../services/anime-filler.ts', import.meta.url), 'utf8'))).toString('base64')}`;
+const { parseFillerEpisodes, formatFillerEpisodes, animeFillerGuide } = await import(fillerUrl);
+const analyticsSource = compileService(await readFile(new URL('../services/analytics.ts', import.meta.url), 'utf8'))
+  .replace("from './franchises'", `from '${franchiseUrl}'`).replace("from './anime-filler'", `from '${fillerUrl}'`);
 const { runtimeFor, exactTime, timeFor } = await import(`data:text/javascript;base64,${Buffer.from(analyticsSource).toString('base64')}`);
 
 function deferred() {
@@ -53,6 +56,7 @@ function harness({ failSave = false, missingId = false, mediaPromise, animeOverr
     React: { createElement: (type, attributes, ...children) => ({ type, props: attributes || {}, children }) },
     motion: { div: 'div', button: 'button' }, AnimatePresence: 'AnimatePresence', DetailBanner: 'DetailBanner', useReducedMotion: () => reducedMotion,
     CloseIcon: 'CloseIcon', StarIcon: 'StarIcon', HeartIcon: 'HeartIcon', ClockIcon: 'ClockIcon', MinusIcon: 'MinusIcon', PlusIcon: 'PlusIcon', ChevronDownIcon: 'ChevronDownIcon', CopyIcon: 'CopyIcon', runtimeFor, exactTime,
+    parseFillerEpisodes, formatFillerEpisodes, AnimeFillerEditor: 'AnimeFillerEditor',
     ThemeContext: {}, useContext: () => ({ theme: { progressbar: 'bg-blue-500', button: 'bg-blue-500' } }),
     useCallback: callback => callback,
     mediaFollowingId: anime => anime.id || '', MediaFollowing: 'MediaFollowing', MediaPoster: 'MediaPoster',
@@ -298,3 +302,40 @@ for (const [episodes, expected] of [[6, 'watched episode 6 of'], [4, undefined]]
   await editor.saveButton().props.onClick();
   assert.equal(editor.activity.find(entry => entry.type === 'progress')?.context, expected);
 }
+
+const narutoData = { status: 'completed', watchedEpisodes: 220, score: '8.5' };
+const narutoTile = { kitsuId: '11', title: 'Naruto', totalEpisodes: 220 };
+const narutoFiller = animeFillerGuide('kitsu:11').episodes;
+const fillerEditor = editor => editor.nodes().find(node => node.type === 'AnimeFillerEditor');
+const skipping = harness({ animeOverride: narutoTile });
+skipping.pendingRead.resolve({ exists: () => true, data: () => narutoData });
+await skipping.flush();
+fillerEditor(skipping).props.onChange('221');
+skipping.render();
+assert.equal(await skipping.saveButton().props.onClick(), false);
+assert.equal(skipping.writes.length, 0);
+fillerEditor(skipping).props.onChange(narutoFiller);
+fillerEditor(skipping).props.onRewatchesChange(true);
+skipping.render();
+assert.equal(await skipping.saveButton().props.onClick(), true);
+assert.equal(skipping.writes[0].data.skippedAnimeFiller, narutoFiller);
+assert.equal(skipping.writes[0].data.skipFillerOnRewatches, true);
+assert.equal(skipping.writes[0].data.watchedEpisodes, 220);
+assert.equal(skipping.writes[0].data.status, 'completed');
+assert.deepEqual(skipping.activity, []);
+assert.equal(fillerEditor(manga), undefined);
+
+const restoreFiller = harness({ animeOverride: narutoTile });
+restoreFiller.pendingRead.resolve({ exists: () => true, data: () => ({
+  ...narutoData, skippedAnimeFiller: narutoFiller, skipFillerOnRewatches: true,
+}) });
+await restoreFiller.flush();
+assert.equal(fillerEditor(restoreFiller).props.value, narutoFiller);
+assert.equal(fillerEditor(restoreFiller).props.applyToRewatches, true);
+fillerEditor(restoreFiller).props.onChange('');
+restoreFiller.render();
+assert.equal(await restoreFiller.saveButton().props.onClick(), true);
+assert.equal(restoreFiller.writes[0].data.skippedAnimeFiller, '');
+assert.equal(restoreFiller.writes[0].data.skipFillerOnRewatches, false);
+assert.deepEqual(restoreFiller.activity, []);
+console.log('Filler selection saves and clears without changing progress or publishing activity.');

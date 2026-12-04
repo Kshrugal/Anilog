@@ -9,7 +9,9 @@ const compile = source => ts.transpileModule(source, { compilerOptions: { target
 const source = await readFile(new URL('../services/analytics.ts', import.meta.url), 'utf8');
 const franchiseSource = await readFile(new URL('../services/franchises.ts', import.meta.url), 'utf8');
 const franchiseUrl = `data:text/javascript;base64,${Buffer.from(compile(franchiseSource)).toString('base64')}`;
-const helpers = await import(`data:text/javascript;base64,${Buffer.from(compile(source).replace(/from ['"]\.\/franchises['"]/, `from '${franchiseUrl}'`)).toString('base64')}`);
+const fillerUrl = `data:text/javascript;base64,${Buffer.from(compile(await readFile(new URL('../services/anime-filler.ts', import.meta.url), 'utf8'))).toString('base64')}`;
+const analyticsSource = compile(source).replace("from './franchises'", `from '${franchiseUrl}'`).replace("from './anime-filler'", `from '${fillerUrl}'`);
+const helpers = await import(`data:text/javascript;base64,${Buffer.from(analyticsSource).toString('base64')}`);
 const { analyze, timeFor, suggestedGroup, remainingAnime } = helpers;
 const entries = [
   { id: '1', title: 'Story', status: 'completed', totalEpisodes: '12', watchedEpisodes: '99', durationMinutes: 20, score: 8.5, completedAt: '2026-11-01', repeatCount: 2 },
