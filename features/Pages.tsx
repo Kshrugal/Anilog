@@ -1350,7 +1350,13 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
     const handleSave = async (journalToSave = vnJournal, keepOpen = false, session?: { progress?: number }) => {
         if (!isOwner || readOnly || !db || !kitsuId || !logLoaded || savingRef.current) return false;
         if (session?.progress !== undefined && !validVnProgress(session.progress)) return false;
-        if ((!session || !existingData) && startedAt && completedAt && completedAt < startedAt) {
+        const today = new Date().toISOString().slice(0, 10);
+        const starting = status === 'watching' && !['watching', 'reading'].includes(existingData?.status);
+        const finishing = status === 'completed' && existingData?.status !== 'completed';
+        const resolvedStartedAt = startedAt || ((starting || finishing) && !completedAt ? today : '');
+        const resolvedCompletedAt = completedAt || (finishing ? today : '');
+        const datesChanged = resolvedStartedAt !== (existingData?.startedAt || '') || resolvedCompletedAt !== (existingData?.completedAt || '');
+        if ((!session || !existingData) && datesChanged && resolvedStartedAt && resolvedCompletedAt && resolvedCompletedAt < resolvedStartedAt) {
             setLogError("The finish date cannot be earlier than the start date.");
             return false;
         }
@@ -1366,9 +1372,6 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
         setLoading(true);
         try {
             const docRef = doc(db, `artifacts/${appId}/public/data/users/${userId}/animeList`, String(kitsuId));
-            const today = new Date().toISOString().slice(0, 10);
-            const resolvedStartedAt = startedAt || (status === 'watching' || status === 'completed' ? today : '');
-            const resolvedCompletedAt = completedAt || (status === 'completed' ? today : '');
             const journalFields = isVn ? vnJournalFields(journalToSave) : {};
             const sessionProgress = session?.progress;
             const progress = session ? sessionProgress ?? (Number(existingData?.watchedEpisodes) || 0) : episodes;

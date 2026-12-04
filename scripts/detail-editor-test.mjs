@@ -303,7 +303,7 @@ for (const [episodes, expected] of [[6, 'watched episode 6 of'], [4, undefined]]
   assert.equal(editor.activity.find(entry => entry.type === 'progress')?.context, expected);
 }
 
-const narutoData = { status: 'completed', watchedEpisodes: 220, score: '8.5' };
+const narutoData = { status: 'completed', watchedEpisodes: 220, score: '8.5', completedAt: '2026-01-15' };
 const narutoTile = { kitsuId: '11', title: 'Naruto', totalEpisodes: 220 };
 const narutoFiller = animeFillerGuide('kitsu:11').episodes;
 const fillerEditor = editor => editor.nodes().find(node => node.type === 'AnimeFillerEditor');
@@ -322,12 +322,14 @@ assert.equal(skipping.writes[0].data.skippedAnimeFiller, narutoFiller);
 assert.equal(skipping.writes[0].data.skipFillerOnRewatches, true);
 assert.equal(skipping.writes[0].data.watchedEpisodes, 220);
 assert.equal(skipping.writes[0].data.status, 'completed');
+assert.equal(skipping.writes[0].data.startedAt, null, 'filler edits do not invent a start date for a past completion');
+assert.equal(skipping.writes[0].data.completedAt, narutoData.completedAt);
 assert.deepEqual(skipping.activity, []);
 assert.equal(fillerEditor(manga), undefined);
 
 const restoreFiller = harness({ animeOverride: narutoTile });
 restoreFiller.pendingRead.resolve({ exists: () => true, data: () => ({
-  ...narutoData, skippedAnimeFiller: narutoFiller, skipFillerOnRewatches: true,
+  ...narutoData, startedAt: '2026-01-16', skippedAnimeFiller: narutoFiller, skipFillerOnRewatches: true,
 }) });
 await restoreFiller.flush();
 assert.equal(fillerEditor(restoreFiller).props.value, narutoFiller);
