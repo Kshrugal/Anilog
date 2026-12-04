@@ -110,7 +110,7 @@ import { useFranchiseCatalogue } from './useFranchiseCatalogue';
 import { useProfileIdentity } from './useProfileIdentity';
 import { ProfileIdentityEditor } from './ProfileIdentityEditor';
 import { ProfileBio } from './ProfileBio';
-import { ACCENTS } from '../services/profile-identity';
+import { ACCENTS, type SharedFillerSelection } from '../services/profile-identity';
 import { PROFILE_STATUSES, profileEntry, profileLibrary, profileMediaId, profileMediaType, profileIsVn, profileProgress } from '../services/profile';
 import { IdentityShowcase } from './ProfileShowcases';
 
@@ -1151,7 +1151,7 @@ function DetailBanner({ src }: { src: string }) {
     </div>;
 }
 
-function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onComplete = undefined, readOnly = false, hideFollowing = false, sharedProgress = undefined, preloaded = false, onSignIn = undefined }) {
+function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onComplete = undefined, readOnly = false, hideFollowing = false, sharedProgress = undefined, visitorPreviewLog = undefined, preloaded = false, onSignIn = undefined }) {
     const { theme, reduceEffects } = useContext(ThemeContext);
     const systemReducedMotion = useReducedMotion();
     const reducedMotion = reduceEffects || systemReducedMotion;
@@ -1237,6 +1237,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
     const banner = cover && ![poster, details.posterImage?.original, details.posterImage?.large].includes(cover) ? cover : '';
 
     const isOwner = Boolean(userId) && userId === ownerId && !readOnly;
+    const ownPreviewLog = readOnly && userId && userId === ownerId ? visitorPreviewLog : null;
     const viewedLog = sharedProgress?.entry || (!isOwner && logLoaded ? existingData : null);
     const viewedTime = supportsFiller && viewedLog?.skippedAnimeFiller ? timeFor({
         ...runtimeEntry, status: viewedLog.status, watchedEpisodes: viewedLog.watchedEpisodes, skippedAnimeFiller: viewedLog.skippedAnimeFiller,
@@ -1317,11 +1318,11 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
         const fetchUserData = async () => {
             try {
                 const docRef = doc(db, `artifacts/${appId}/public/data/users/${ownerId}/${isOwner ? 'animeList' : 'publicLibrary'}`, String(kitsuId));
-                const snap = await getDocFromServer(docRef);
+                const snap = ownPreviewLog ? null : await getDocFromServer(docRef);
                 if (!active) return;
-                if (isOwner && isVn) setVnJournal(readVnJournal(snap.exists() ? snap.data() : null));
-                if (snap.exists()) {
-                    const data = snap.data();
+                const data = ownPreviewLog || (snap?.exists() ? snap.data() : null);
+                if (isOwner && isVn) setVnJournal(readVnJournal(data));
+                if (data) {
                     setExistingData(data);
                     setStatus(data.status === 'reading' ? 'watching' : data.status === 'planning' ? 'planned' : data.status === 'on_hold' ? 'paused' : data.status || 'watching');
                     setEpisodes(Number(data.watchedEpisodes || 0));
@@ -1353,7 +1354,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
         };
         fetchUserData();
         return () => { active = false; };
-    }, [db, ownerId, kitsuId, isOwner, isVn, loadAttempt]);
+    }, [db, ownerId, kitsuId, isOwner, isVn, loadAttempt, ownPreviewLog]);
 
     const handleSave = async (journalToSave = vnJournal, keepOpen = false, session?: { progress?: number }) => {
         if (!isOwner || readOnly || !db || !kitsuId || !logLoaded || savingRef.current) return false;
@@ -2781,7 +2782,7 @@ function ActivityHeatmap({ data }) {
     )
 }
 
-export function UserProfilePage({ db, currentUserId, currentUsername, targetUser, showToast, setPage, onLogout = undefined, readOnly = false, customize = false }) {
+export function UserProfilePage({ db, currentUserId, currentUsername, targetUser, showToast, setPage, onLogout = undefined, readOnly = false, customize = false, ownFillerPreview = null as ReadonlyMap<string, SharedFillerSelection> | null }) {
     const targetUid = targetUser?.uid;
     const targetUsername = targetUser?.username;
     const [visitorPreview, setVisitorPreview] = useState(false);
@@ -2791,7 +2792,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
     const visitor = readOnly || visitorPreview || targetUid !== currentUserId;
     const canEditOwnLog = Boolean(currentUserId) && !readOnly && !visitorPreview;
     const [loadedTarget, setLoadedTarget] = useState(null);
-    const [list, setList] = useState([]);
+    const [libraryEntries, setList] = useState([]);
     const [myList, setMyList] = useState([]);
     const [loading, setLoading] = useState(true);
     const [status, setStatus] = useState("all");
@@ -2814,6 +2815,13 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
     const [activityData, setActivityData] = useState([]);
     const [libraryPrivate, setLibraryPrivate] = useState(false);
     const [targetLibraryPublic, setTargetLibraryPublic] = useState(false);
+    const previewFiller = visitorPreview && !readOnly && currentUserId && targetUid === currentUserId ? ownFillerPreview : null;
+    const list = useMemo(() => previewFiller ? libraryEntries.map(entry => {
+        const saved = previewFiller.get(entry.id);
+        if (entry.skippedAnimeFiller === saved?.skippedAnimeFiller && (entry.skipFillerOnRewatches === true) === (saved?.skipFillerOnRewatches === true)) return entry;
+        return { ...entry, skippedAnimeFiller: saved?.skippedAnimeFiller, skipFillerOnRewatches: saved?.skipFillerOnRewatches };
+    }) : libraryEntries, [libraryEntries, previewFiller]);
+    const showSavedFillerNotice = previewFiller && list.some((entry, index) => entry !== libraryEntries[index]);
 
     useEffect(() => {
         let isMounted = true;
@@ -2925,7 +2933,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
         const summary = analyze(list, {}, false, { catalogue });
         const completed = summary.statuses.completed;
         return { 
-            hours: Math.round(summary.minutes / 60),
+            knownTime: exactTime(summary.minutes),
             timePending: runtimeState.loading && summary.missingAnimeTime > 0,
             daysConsumed: (summary.minutes / 1440).toFixed(1),
             eps: summary.episodes,
@@ -2973,6 +2981,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
   <div className="profile-identity min-w-0 max-w-6xl mx-auto space-y-7 pb-8" style={{ '--profile-accent': ACCENTS[identity.accent] } as React.CSSProperties}>
     {identityState.error && <p role="alert" className="text-amber-300">{identityState.error}</p>}
     {targetUid === currentUserId && !readOnly && <ProfileOwnerTools preview={visitorPreview} busy={loading || identityState.loading || !!identityState.error} onPreview={() => setVisitorPreview(value => !value)} onCustomize={() => setEditingIdentity(true)} onAccount={() => setPage('profile')} onLogout={onLogout} />}
+    {showSavedFillerNotice && !loading && !libraryPrivate && <p className="text-sm text-gray-300">Filler totals in this preview come from your saved log.</p>}
     {editingIdentity && !visitor && !loading && !identityState.loading && !identityState.error && <ProfileIdentityEditor db={db} appId={appId} uid={currentUserId} name={targetUsername} initial={identity} revision={identityState.revision} entries={list} libraryPublic={targetLibraryPublic} onClose={() => setEditingIdentity(false)} onSaved={result => { setEditingIdentity(false); showToast(result.cleanupPending ? 'Profile saved. Image cleanup will retry next time.' : 'Profile saved.'); }} />}
     <PublicProfileHeader identity={identity} name={targetUsername} entries={list} stats={stats} privateLibrary={libraryPrivate} loading={loading} tab={tab} onTab={setTab} onBack={() => setPage('social')} onRefresh={() => setRefresh(value => value + 1)} canFollow={targetUid !== currentUserId && currentUserId && !readOnly} following={isFriend} followBusy={friendBusy} onFollow={handleFriendAction} canCompare={targetUid !== currentUserId && currentUserId && !readOnly} />
     {loadError && <p role="alert" className="text-rose-300">{loadError}</p>}
@@ -3069,6 +3078,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
                     username={currentUsername}
                     readOnly={!canEditOwnLog}
                     hideFollowing={visitorPreview || readOnly}
+                    visitorPreviewLog={previewFiller ? list.find(entry => entry.id === selectedAnimeData.id) : undefined}
                     sharedProgress={visitor && canEditOwnLog ? {
                         entry: selectedAnimeData,
                         username: targetUsername,

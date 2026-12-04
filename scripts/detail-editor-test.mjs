@@ -361,3 +361,8 @@ visitorNaruto.pendingRead.resolve({ exists: () => true, data: () => ({ status: '
 await visitorNaruto.flush();
 assert.ok(sharedSummary(visitorNaruto));
 assert.equal(fillerEditor(visitorNaruto).props.value, '', 'visitors only edit their own filler selection');
+
+const ownerVisitorPreview = harness({ animeOverride: narutoTile, viewer: { readOnly: true, visitorPreviewLog: publicNaruto } });
+await ownerVisitorPreview.flush();
+assert.ok(sharedSummary(ownerVisitorPreview), 'visitor preview uses the saved selection while the shared mirror lags');
+assert.equal(fillerEditor(ownerVisitorPreview), undefined);

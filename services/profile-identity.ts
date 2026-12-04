@@ -41,6 +41,7 @@ export function showcaseUrl(item: ShowcaseItem) {
 }
 // Explicit public projection: never spread a private library document.
 export const PUBLIC_LIBRARY_FIELDS = ['kitsuId', 'title', 'imageUrl', 'totalEpisodes', 'status', 'watchedEpisodes', 'score', 'favorite', 'repeatCount', 'startedAt', 'completedAt', 'genres', 'mediaType', 'showType', 'provider', 'anilistId', 'durationMinutes', 'updatedAt', 'vnPlaytimeHours', 'skippedAnimeFiller', 'skipFillerOnRewatches'];
+export type SharedFillerSelection = { skippedAnimeFiller: string; skipFillerOnRewatches?: true };
 export function publicLibraryEntry(entry: Record<string, any>, includeFiller = true) {
   const result: Record<string, any> = {};
   for (const key of ['kitsuId', 'title', 'imageUrl', 'status', 'startedAt', 'completedAt', 'mediaType', 'showType', 'provider']) {

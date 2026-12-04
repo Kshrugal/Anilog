@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { collection, doc, getDocsFromServer, onSnapshot, writeBatch } from 'firebase/firestore';
-import { publicLibraryEntry } from '../services/profile-identity';
+import { publicLibraryEntry, type SharedFillerSelection } from '../services/profile-identity';
 
 export function usePublicLibrary(db: any, appId: string, uid: string) {
   const [error, setError] = useState('');
+  const [filler, setFiller] = useState<{ uid: string; byId: ReadonlyMap<string, SharedFillerSelection> } | null>(null);
   useEffect(() => {
     setError('');
     if (!db || !uid) return;
@@ -42,13 +43,27 @@ export function usePublicLibrary(db: any, appId: string, uid: string) {
             }
           }
         };
-        const desired = project(publishFiller);
+        const fullProjection = project(true);
+        const byId = new Map<string, SharedFillerSelection>();
+        for (const [id, entry] of fullProjection) {
+          if (entry.skippedAnimeFiller) byId.set(id, {
+            skippedAnimeFiller: entry.skippedAnimeFiller,
+            skipFillerOnRewatches: entry.skipFillerOnRewatches,
+          });
+        }
+        setFiller(previous => {
+          if (previous?.uid === uid && previous.byId.size === byId.size && [...byId].every(([id, entry]) => {
+            const saved = previous.byId.get(id);
+            return saved?.skippedAnimeFiller === entry.skippedAnimeFiller && saved?.skipFillerOnRewatches === entry.skipFillerOnRewatches;
+          })) return previous;
+          return { uid, byId };
+        });
         try {
-          await sync(desired);
+          await sync(publishFiller ? fullProjection : project(false));
         } catch (error) {
           // Preview can run while the shared project still uses the previous rules.
           if (!publishFiller || (error as { code?: string }).code !== 'permission-denied'
-            || !rows.some(({ id }) => desired.get(id)?.skippedAnimeFiller)) throw error;
+            || !byId.size) throw error;
           await sync(project(false));
           publishFiller = false;
         }
@@ -57,5 +72,5 @@ export function usePublicLibrary(db: any, appId: string, uid: string) {
     }, () => { if (active) setError('Public library sync is unavailable.'); });
     return () => { active = false; unsubscribe(); };
   }, [db, appId, uid]);
-  return error;
+  return { error, filler: db && uid && filler?.uid === uid ? filler.byId : null };
 }

@@ -162,11 +162,13 @@ test('library sync publishes saved choices, clears them, and keeps the mirror wo
   const saved = { kitsuId: id, title: 'Naruto', status: 'completed', skippedAnimeFiller: '26, 97', skipFillerOnRewatches: true };
   const current = new Map();
   const errors = [];
-  let receive, stop, acceptsFiller = false, attempts = 0;
+  let receive, stop, preview, acceptsFiller = false, attempts = 0;
   const toDocs = rows => [...rows].map(([id, data]) => ({ id, data: () => data }));
   const { usePublicLibrary } = await bind('../features/usePublicLibrary.ts', {
     publicLibraryEntry: identity.publicLibraryEntry,
-    useState: initial => [initial, message => errors.push(message)],
+    useState: initial => initial === null
+      ? [preview ?? null, update => { preview = update(preview); }]
+      : [initial, message => errors.push(message)],
     useEffect: effect => { stop = effect(); },
     collection: (_db, path) => path,
     doc: (_db, path) => path.split('/').at(-1),
@@ -197,9 +199,11 @@ test('library sync publishes saved choices, clears them, and keeps the mirror wo
   await sync(saved);
   assert.equal(attempts, 2);
   assert.deepEqual(current.get(id), identity.publicLibraryEntry(saved, false));
+  assert.deepEqual(preview.byId.get(id), { skippedAnimeFiller: '26, 97', skipFillerOnRewatches: true });
   await sync({ ...saved, score: 8 });
   assert.equal(attempts, 3);
   assert.equal(current.get(id).score, 8);
+  assert.equal(preview.uid, 'owner');
   stop();
   acceptsFiller = true;
   usePublicLibrary({}, 'test', 'owner');
@@ -208,6 +212,7 @@ test('library sync publishes saved choices, clears them, and keeps the mirror wo
   await sync({ ...saved, skippedAnimeFiller: '' });
   assert.equal(current.get(id).skippedAnimeFiller, undefined);
   assert.equal(current.get(id).skipFillerOnRewatches, undefined);
+  assert.equal(preview.byId.size, 0);
   assert.ok(errors.every(error => error === ''));
   stop();
 });
