@@ -12,6 +12,11 @@ assert.ok(component, 'detail editor must exist');
 const compiled = ts.transpileModule(component.getText(parsed), {
   compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
 }).outputText;
+const ratingSource = ts.createSourceFile('TitleRatingEditor.tsx', await readFile(new URL('../features/TitleRatingEditor.tsx', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const picker = ratingSource.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'ScorePicker');
+const compiledPicker = ts.transpileModule(picker.getText(ratingSource), {
+  compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
+}).outputText;
 const compileService = text => ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
 const compiledUrl = code => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
 const serviceSource = name => readFile(new URL(`../services/${name}.ts`, import.meta.url), 'utf8');
@@ -63,6 +68,8 @@ function harness({ failSave = false, missingId = false, mediaPromise, animeOverr
     parseFillerEpisodes, formatFillerEpisodes, timeFor, AnimeFillerEditor: 'AnimeFillerEditor',
     ThemeContext: {}, useContext: () => ({ theme: { progressbar: 'bg-blue-500', button: 'bg-blue-500' } }),
     useCallback: callback => callback,
+    useMemo: callback => callback(),
+    reviewedAnimeSeries: () => null, TitleRatingEditor: 'TitleRatingEditor',
     mediaFollowingId: anime => anime.id || '', MediaFollowing: 'MediaFollowing', MediaPoster: 'MediaPoster',
     titleLinkPath, useDialogFocus: () => ({ current: null }),
     readVnJournal, validVnProgress, vnJournalFields, profileMediaType, progressActivityContext, VnJournal: 'VnJournal',
@@ -99,6 +106,7 @@ function harness({ failSave = false, missingId = false, mediaPromise, animeOverr
   };
   vm.createContext(sandbox);
   vm.runInContext(compiled, sandbox);
+  const renderPicker = new Function('React', 'useState', `${compiledPicker}\nreturn ScorePicker;`)(sandbox.React, initial => [initial, () => {}]);
   const render = () => {
     cursor = 0;
     tree = sandbox.AnimeDetailsModal(props);
@@ -108,6 +116,7 @@ function harness({ failSave = false, missingId = false, mediaPromise, animeOverr
   const walk = value => {
     if (!value || typeof value !== 'object') return [];
     if (Array.isArray(value)) return value.flatMap(walk);
+    if (value.type === 'TitleRatingEditor') return [value, ...walk(renderPicker(value.props))];
     return [value, ...(value.children || []).flatMap(walk)];
   };
   const nodes = () => walk(tree);

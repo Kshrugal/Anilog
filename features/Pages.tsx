@@ -106,6 +106,8 @@ import { PublicProfileHeader, PublicProfileOverview, ProfileOwnerTools } from '.
 import { analyze, runtimeFor, timeFor, exactTime } from '../services/analytics';
 import { formatFillerEpisodes, parseFillerEpisodes } from '../services/anime-filler';
 import { AnimeFillerEditor } from './AnimeFillerEditor';
+import { TitleRatingEditor } from './TitleRatingEditor';
+import { reviewedAnimeSeries, SERIES_RATING_KIND } from '../services/series-ratings';
 import { useFranchiseCatalogue } from './useFranchiseCatalogue';
 import { useProfileIdentity } from './useProfileIdentity';
 import { ProfileIdentityEditor } from './ProfileIdentityEditor';
@@ -1160,7 +1162,6 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
     const [status, setStatus] = useState("watching");
     const [episodes, setEpisodes] = useState(0);
     const [score, setScore] = useState(0);
-    const [hoverScore, setHoverScore] = useState(null);
     const [notes, setNotes] = useState("");
     const [favorite, setFavorite] = useState(false);
     const [priority, setPriority] = useState("normal");
@@ -1228,6 +1229,10 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
     const synopsis = isVn ? vnSynopsis(synopsisText) : synopsisText;
     const isAniList = anime.provider === 'anilist' || anime.attributes?.provider === 'anilist' || /^(?:anilist|manga):/.test(String(kitsuId));
     const isKitsu = !reading && !isAniList;
+    const ratingEntry = useMemo(() => ({ ...anime, kitsuId, title, attributes: details }), [anime, kitsuId, title, details]);
+    const canRateSeries = !reading && (reviewedAnimeSeries(ratingEntry)
+        || (isKitsu && /^(?:kitsu:)?[1-9]\d*$/.test(String(kitsuId)))
+        || relatedMedia.some(relation => ['PREQUEL', 'SEQUEL'].includes(relation.relationType) && relation.media?.mediaType === 'anime'));
     const runtimeEntry = { ...anime, attributes: details, totalEpisodes: listedEpisodes, durationMinutes: Number(details.episodeLength || anime.durationMinutes || 0), showType: details.showType || anime.showType };
     const resolvedRuntime = runtimeFor(runtimeEntry);
     const totalEps = listedEpisodes || (!reading ? resolvedRuntime.total : 0);
@@ -1708,32 +1713,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                         </div>
                                     )}
 
-                                    <div className="space-y-3">
-                                        <label className="text-xs font-bold text-gray-500 uppercase tracking-widest flex justify-between">
-                                            <span>Score</span>
-                                            <span className={score > 0 ? "text-yellow-400" : "text-gray-600"}>{score > 0 ? score : '-'}</span>
-                                        </label>
-                                        <div className="grid grid-cols-10 gap-1 h-10" onMouseLeave={() => setHoverScore(null)}>
-                                            {[1,2,3,4,5,6,7,8,9,10].map(s => (
-                                                <button 
-                                                    key={s}
-                                                    onMouseEnter={() => setHoverScore(s)}
-                                                    onClick={() => setScore(s)}
-                                                    aria-label={`Rate ${s} out of 10`}
-                                                    aria-pressed={s === score}
-                                                    title={`${s}/10`}
-                                                    className={`h-10 w-full min-w-0 rounded text-[10px] font-semibold transition-colors ${s <= (hoverScore ?? score) ? 'bg-yellow-300 text-black shadow-sm' : 'bg-white/5 text-gray-500 hover:bg-white/10'}`}
-                                                >
-                                                    {s}
-                                                </button>
-                                            ))}
-                                        </div>
-                                        <div className="flex flex-wrap items-center gap-2 text-xs text-gray-300">
-                                            <button type="button" aria-label="Decrease score by half a point" disabled={score <= 0} onClick={() => setScore(value => Math.max(0, (Math.ceil(value * 2) - 1) / 2))} className="anilog-control">−0.5</button>
-                                            <button type="button" aria-label="Increase score by half a point" disabled={score >= 10} onClick={() => setScore(value => Math.min(10, (Math.floor(value * 2) + 1) / 2))} className="anilog-control">+0.5</button>
-                                            {score > 0 && <button type="button" onClick={() => setScore(0)} className="anilog-control">Clear rating</button>}
-                                        </div>
-                                    </div>
+                                    <TitleRatingEditor score={score} onChange={setScore} seriesEntry={canRateSeries ? ratingEntry : null} db={db} appId={appId} uid={userId} />
                                 </div>
 
                                 {supportsFiller && logLoaded && <AnimeFillerEditor
@@ -2440,9 +2420,10 @@ function LibraryResetPanel({ db, userId, username, onReset, showToast }) {
     if (confirmation !== confirmationPhrase || isResetting) return;
     setIsResetting(true);
     try {
-      const [listSnapshot, activitySnapshot] = await Promise.all([
+      const [listSnapshot, activitySnapshot, seriesRatings] = await Promise.all([
         getDocsFromServer(collection(db, `artifacts/${appId}/public/data/users/${userId}/animeList`)),
         getDocsFromServer(query(collection(db, `artifacts/${appId}/public/data/activity`), where('userId', '==', userId))),
+        getDocsFromServer(query(collection(db, `artifacts/${appId}/privateUsers/${userId}/journal`), where('kind', '==', SERIES_RATING_KIND))),
       ]);
       if (backupReady) {
         const fullActivity = await Promise.all(activitySnapshot.docs.map(async activityDoc => {
@@ -2450,10 +2431,10 @@ function LibraryResetPanel({ db, userId, username, onReset, showToast }) {
           return { ...activityDoc.data(), id: activityDoc.id, interactions: interactions.docs.map(item => ({ ...item.data(), id: item.id })) };
         }));
         const fullList = listSnapshot.docs.map(item => ({ ...item.data(), id: item.id }));
-        downloadBackup(resetBackup(username, fullList, fullActivity));
+        downloadBackup({ ...resetBackup(username, fullList, fullActivity), seriesRatings: seriesRatings.docs.map(item => item.data()) });
       }
 
-      const records = [...listSnapshot.docs, ...activitySnapshot.docs];
+      const records = [...listSnapshot.docs, ...activitySnapshot.docs, ...seriesRatings.docs];
       for (let offset = 0; offset < records.length; offset += 400) {
         const chunk = records.slice(offset, offset + 400);
         await runTransaction(db, async transaction => {
@@ -2495,7 +2476,7 @@ function LibraryResetPanel({ db, userId, username, onReset, showToast }) {
               <div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-red-500/10 text-red-400"><AlertTriangleIcon /></div>
               <div>
                 <h4 id="reset-library-heading" className="text-xl font-bold text-white">Reset tracking data?</h4>
-                <p className="mt-2 text-sm leading-relaxed text-gray-400">This permanently removes your library entries and activity. Your profile favorites and social connections stay intact.</p>
+                <p className="mt-2 text-sm leading-relaxed text-gray-400">This permanently removes your library entries, series ratings, and activity. Your profile favorites and social connections stay intact.</p>
               </div>
             </div>
 
@@ -2584,8 +2565,8 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
     exportPending.current = true;
     setExporting(true);
     try {
-      const { library, activity, decks, profile } = await loadAccountExport(db, appId, userId);
-      exportUserData(library, username, activity, { decks, profile, preferences: { libraryVisibility, libraryPublic: libraryVisibility === 'public', theme: theme.id, viewMode, density, backdrop, showAmbient, showTrail, reduceEffects, solidSurfaces } });
+      const { library, activity, decks, profile, seriesRatings } = await loadAccountExport(db, appId, userId);
+      exportUserData(library, username, activity, { decks, profile, seriesRatings, preferences: { libraryVisibility, libraryPublic: libraryVisibility === 'public', theme: theme.id, viewMode, density, backdrop, showAmbient, showTrail, reduceEffects, solidSurfaces } });
       showToast('Account export prepared.');
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Could not export your data.', 'error');

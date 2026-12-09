@@ -16,6 +16,7 @@ const load = runInNewContext(body + '\nloadAccountExport;', {
   getAuth: () => auth, collection: (_, path) => path, doc: (_, path) => path,
   query: (path, filter) => ({ path, filter }), where: (...args) => args,
   normalizeIdentity: ({ showcases }) => ({ showcases }),
+  SERIES_RATING_KIND: 'series-rating',
   getDocFromServer: async path => { reads.push(path); return entry('owner', { revision: 3 }); },
   getDocsFromServer: async ref => {
     reads.push(ref);
@@ -24,6 +25,10 @@ const load = runInNewContext(body + '\nloadAccountExport;', {
     if (ref === 'showcases') return { docs: [entry('anime', { revision, items: ['favorite'] })] };
     if (typeof ref === 'string') return { docs: [entry('title', { notes: 'private note' }),
       entry('manga:30013', { mediaType: 'manga', watchedEpisodes: 16, totalEpisodes: 0, status: 'watching' })] };
+    if (ref.path === 'artifacts/demo/privateUsers/owner/journal') {
+      assert.deepEqual(Array.from(ref.filter), ['kind', '==', 'series-rating']);
+      return { docs: [entry('series-rating:family:attack-on-titan', { score: 9.5 })] };
+    }
     assert.deepEqual(Array.from(ref.filter), ['userId', '==', 'owner']);
     return { docs: [entry('own', { userId: 'owner', type: 'deck' }), entry('foreign', { userId: 'other', type: 'deck' })] };
   },
@@ -43,6 +48,7 @@ assert.equal(result.library[1].mediaType, 'manga');
 assert.equal(result.library[1].watchedEpisodes, 16);
 assert.deepEqual(Array.from(result.activity, item => item.id), ['own']);
 assert.deepEqual(Array.from(result.decks, item => item.id), ['own']);
+assert.deepEqual(Array.from(result.seriesRatings, item => item.score), [9.5]);
 assert.deepEqual(Array.from(result.profile.showcases.anime), ['favorite']);
 assert.ok(reads.includes('artifacts/demo/public/data/users/owner/animeList'));
 revision = 2;

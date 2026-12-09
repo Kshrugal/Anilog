@@ -276,15 +276,18 @@ function resetBindings(downloadBackup) {
   const records = new Map([
     ['fresh', { notes: 'private', watchedEpisodes: 10 }],
     ['activity', { noteContent: 'note' }],
+    ['series', { kind: 'series-rating', score: 7.5 }],
   ]);
   const bindings = {
     confirmation: 'DELETE MY LIBRARY', confirmationPhrase: 'DELETE MY LIBRARY', isResetting: false, backupReady: true,
     db: {}, userId: 'me', username: 'Me', appId: 'app', myList: [{ title: 'stale' }],
+    SERIES_RATING_KIND: 'series-rating',
     setIsResetting: quiet, setConfirmation: quiet, setIsOpen: quiet, onReset: quiet, showToast: quiet,
     doc: (_db, path) => path, collection: (_db, path) => path, query: ref => ref, where: quiet,
     getDocsFromServer: async path => path.endsWith('animeList')
       ? querySnapshot([['fresh', { notes: 'private', watchedEpisodes: 10 }]])
       : path === 'interactions' ? querySnapshot([['reply', { text: 'reply' }]])
+      : path.endsWith('/journal') ? querySnapshot([['series', records.get('series')]])
       : querySnapshot([['activity', { noteContent: 'note' }]]),
     downloadBackup: payload => { events.push('backup'); downloadBackup(payload); }, resetBackup,
     snapshotEqual: (left, right) => JSON.stringify(left.data()) === JSON.stringify(right.data()),
@@ -307,10 +310,11 @@ test('actual reset backs up fresh records, private fields, IDs and replies befor
   const { bindings, deleted, events } = resetBindings(payload => { backup = payload; });
   await handler('LibraryResetPanel', 'resetLibrary', bindings)();
   assert.deepEqual(backup.animeList, [{ id: 'fresh', notes: 'private', watchedEpisodes: 10 }]);
-  assert.deepEqual(Object.keys(backup).sort(), ['activity', 'animeList', 'exportedAt', 'username']);
+  assert.deepEqual(Object.keys(backup).sort(), ['activity', 'animeList', 'exportedAt', 'seriesRatings', 'username']);
   assert.equal(backup.activity[0].id, 'activity');
   assert.equal(backup.activity[0].interactions[0].text, 'reply');
-  assert.deepEqual(deleted, ['fresh', 'activity']);
+  assert.equal(backup.seriesRatings[0].score, 7.5);
+  assert.deepEqual(deleted, ['fresh', 'activity', 'series']);
   assert.deepEqual(events, ['backup', 'delete']);
 });
 
