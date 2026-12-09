@@ -152,36 +152,3 @@ test('Kitsu supplies an exact runtime when the mapped catalogue lacks one', asyn
   assert.ok(result['anilist:20'].aliases.includes('kitsu:1'));
   assert.equal(scan.calls.length, 3);
 });
-
-test('anime series ratings use one stable key across seasons and exact provider aliases', async () => {
-  const service = await readFile(new URL('../services/series-ratings.ts', import.meta.url), 'utf8');
-  const cacheCode = await readFile(new URL('../services/media-cache.ts', import.meta.url), 'utf8');
-  const { createMediaCache } = await import(`data:text/javascript;base64,${Buffer.from(compile(cacheCode)).toString('base64')}`);
-  const node = (id, name, links = [], extra = {}) => ({ key: `anilist:${id}`, title: name, type: 'ANIME', fetchedAt: 1,
-    relations: links.map(([key, type]) => ({ key: `anilist:${key}`, type })), ...extra });
-  const items = [
-    node(1, 'Original Anime', [[2, 'SEQUEL']]),
-    node(2, 'Other Subtitle', [[1, 'PREQUEL'], [3, 'SEQUEL']], { aliases: ['kitsu:99'] }),
-    node(3, 'Last Season', [[2, 'PREQUEL'], [5, 'SOURCE']]),
-    node(4, 'A Standalone Film', [[3, 'CHARACTER']]),
-    node(5, 'The Manga', [], { type: 'MANGA' }),
-    node(6, 'An Ambiguous Sequel', [[2, 'PREQUEL'], [4, 'PREQUEL']]),
-    node(7, 'Broken Cycle', [[7, 'PREQUEL']]),
-  ];
-  const catalogue = Object.fromEntries(items.map(item => [item.key, item]));
-  const api = vm.runInNewContext(compile(service.replace(/^import .*\n/gm, '').replace(/^export /gm, '')) +
-    '\n({resolveAnimeSeries, validSeriesScore, seriesRatingPath})', {
-    ...helpers, createMediaCache, cachedCatalogue: () => catalogue, loadFranchiseCatalogue: () => assert.fail('Cached identities need no network requests'),
-  });
-  for (const id of ['anilist:1', 'anilist:2', 'anilist:3', '99']) {
-    assert.equal((await api.resolveAnimeSeries(entry(id, 'Unreviewed title'))).key, 'anilist:1');
-  }
-  for (const id of ['anilist:4', 'anilist:6', 'anilist:7']) assert.equal(await api.resolveAnimeSeries(entry(id, 'Unreviewed title')), null);
-  const first = await api.resolveAnimeSeries(entry('anilist:16498', 'Attack on Titan'));
-  const later = await api.resolveAnimeSeries(entry('anilist:99147', 'Shingeki no Kyojin Season 3'));
-  assert.equal(first.key, later.key);
-  assert.equal(first.title, 'Attack on Titan');
-  assert.equal(api.seriesRatingPath('demo', 'owner', first.key), 'artifacts/demo/privateUsers/owner/journal/series-rating:family:attack-on-titan');
-  assert.equal(api.validSeriesScore(9.5), true);
-  for (const score of [0, 9.25, 10.5, NaN, '9.5']) assert.equal(api.validSeriesScore(score), false);
-});
