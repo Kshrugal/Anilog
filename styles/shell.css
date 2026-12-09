@@ -16,11 +16,19 @@
   :root { --glass-fill:#171b25da; }
 }
 .anilog-header {
-  background:linear-gradient(175deg,#ffffff06,transparent 75%),var(--glass-fill);
-  border-bottom:1px solid #ffffff18;
-  box-shadow:var(--glass-reflection),0 4px 18px #0002;
-  -webkit-backdrop-filter:blur(12px) saturate(1.12);
-  backdrop-filter:blur(12px) saturate(1.12);
+  position:sticky;
+  isolation:isolate;
+}
+.anilog-header::before {
+  content:'';
+  position:absolute;
+  inset:0 0 -16px;
+  z-index:-1;
+  pointer-events:none;
+  background:linear-gradient(to bottom,#090a0ed9, #090a0e66 65%, transparent);
+  -webkit-backdrop-filter:blur(14px) saturate(1.15);
+  backdrop-filter:blur(14px) saturate(1.15);
+  mask-image:linear-gradient(#000 36%,#000b 70%,transparent);
 }
 .anilog-glass {
   background:radial-gradient(ellipse at 22% 0%,#ffffff13,transparent 72%),var(--glass-fill);
@@ -148,20 +156,25 @@ select.anilog-control option { color:#f4f4f5; background:#191d26; }
 .anilog-dock [aria-current=page] { color:#fff; }
 .anilog-dock-selection { pointer-events:none; background:linear-gradient(160deg,#ffffff24,#ffffff0c); border:1px solid #ffffff23; box-shadow:var(--glass-reflection),0 2px 5px #0003; }
 @media (prefers-reduced-transparency:reduce) {
-  .anilog-header,.anilog-glass,.catalogue-filter-menu { background:#1a1e28; -webkit-backdrop-filter:none; backdrop-filter:none; }
+  .anilog-glass,.catalogue-filter-menu { background:#1a1e28; -webkit-backdrop-filter:none; backdrop-filter:none; }
+  .anilog-header::before { background:linear-gradient(#090a0e 70%,transparent); mask-image:none; -webkit-backdrop-filter:none; backdrop-filter:none; }
   .anilog-scrim { background:#080a10e6; -webkit-backdrop-filter:none; backdrop-filter:none; }
 }
-:root[data-anilog-solid] :is(.anilog-header,.anilog-glass,.anilog-scrim) {
+:root[data-anilog-solid] :is(.anilog-glass,.anilog-scrim) {
   background:#1a1e28;
   -webkit-backdrop-filter:none;
   backdrop-filter:none;
 }
+:root[data-anilog-solid] .anilog-header::before { background:linear-gradient(#090a0e 70%,transparent); mask-image:none; -webkit-backdrop-filter:none; backdrop-filter:none; }
 :root[data-anilog-solid] .anilog-scrim { background:#080a10e6; }
 @media (prefers-contrast:more) {
   :root { --glass-edge:#ffffff66; }
   .anilog-segments > button[aria-pressed=true], .anilog-segment[aria-pressed=true] { border-color:#ffffff88; }
 }
 .community-avatar { width:var(--avatar-size,40px); height:var(--avatar-size,40px); display:grid; place-items:center; flex:none; overflow:hidden; border-radius:8px; border:1px solid #ffffff20; background:#151821; font-weight:700; }
+.activity-replies { --avatar-size:30px; border-radius:14px; border:1px solid #ffffff14; background:#080b1057; }
+.activity-replies .community-avatar { border-radius:50%; font-size:.75rem; }
+.activity-reply-bubble { background:#ffffff08; border:1px solid #ffffff10; }
 .community-profile-row { display:flex; align-items:center; gap:12px; min-width:0; text-align:left; padding:12px; border:1px solid #ffffff12; border-radius:8px; background:#ffffff05; transition:background-color .18s,border-color .18s; }
 .community-profile-row:hover { background:#ffffff0d; border-color:#ffffff30; }
 .anilog-switch { appearance:none; width:38px; height:22px; flex:none; border-radius:20px; background:#333640; border:1px solid #ffffff26; cursor:pointer; display:flex; align-items:center; padding:2px; }
@@ -179,8 +192,8 @@ select.anilog-control option { color:#f4f4f5; background:#191d26; }
 .stats-nav button { padding-inline:11px; font-size:13px; }
 .stats-nav button[aria-pressed=true], .stats-nav-small button[aria-pressed=true] { color:var(--stats-accent); }
 @media(max-width:450px) {
-  .stats-nav { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); width:100%; }
-  .stats-nav button { min-width:0; gap:4px; padding:0 5px; font-size:12px; }
+  .stats-nav { display:flex; flex-wrap:nowrap; width:100%; overflow-x:auto; scroll-padding-inline:6px; }
+  .stats-nav button { flex:none; gap:5px; padding:0 9px; font-size:12px; }
   .stats-nav button svg { width:14px; flex:none; }
 }
 .stats-metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr)); gap:10px; }
@@ -211,7 +224,7 @@ select.anilog-control option { color:#f4f4f5; background:#191d26; }
 .stats-controls { display:flex; flex-wrap:wrap; gap:8px; }
 .stats-controls .anilog-search-field { flex:1 1 160px; }
 @media(max-width:380px) { .stats-controls > select { width:100%; } }
-.stats-franchise,.stats-runtime-row { border:1px solid var(--stats-border); border-radius:9px; background:#ffffff04; min-width:0; }
+.stats-franchise { border:1px solid var(--stats-border); border-radius:9px; background:#ffffff04; min-width:0; }
 .stats-franchise-heading { display:flex; align-items:center; gap:8px; padding:10px; border-radius:8px; cursor:pointer; list-style:none; }
 .stats-franchise[open] .stats-franchise-chevron { transform:rotate(180deg); }
 .stats-year-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,135px),1fr)); gap:8px; }
@@ -219,14 +232,6 @@ select.anilog-control option { color:#f4f4f5; background:#191d26; }
 .stats-year:hover { background:#ffffff09; }
 .stats-year[aria-pressed=true] { border-color:var(--stats-accent); background:#ffffff0a; }
 .stats-year .stats-progress { margin-top:4px; }
-.stats-runtime-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(200px,36%); gap:4px 12px; align-items:start; padding:10px 12px; }
-.stats-runtime-values { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; font-variant-numeric:tabular-nums; }
-.stats-runtime-values > div { padding:4px 6px; border-radius:6px; background:#ffffff07; }
-.stats-runtime-values dt { color:#d1d5db; font-size:11px; }
-.stats-runtime-values dd { color:#f4f4f5; margin-top:1px; font-size:13px; font-weight:600; }
-.stats-runtime-details { grid-column:1/-1; color:#c5cad3; font-size:12px; }
-.stats-runtime-details summary { width:fit-content; min-height:36px; align-content:center; cursor:pointer; }
-@media(max-width:520px) { .stats-runtime-row { grid-template-columns:minmax(0,1fr); } }
 .catalogue-filter-trigger { display:grid; grid-template-columns:16px minmax(0,1fr) 15px; align-items:center; gap:7px; width:100%; height:var(--control-height); padding:0 10px; text-align:left; }
 .catalogue-filter-trigger svg { color:#bec8d7; }
 .catalogue-filter-trigger[aria-expanded=true] { background-color:#ffffff10; border-color:#ffffff40; }

@@ -60,7 +60,6 @@ import {
   RotateCcw as ResetIcon,
   MessageCircle as CommentIcon,
   Clock3 as ClockIcon,
-  Layers3 as DeckIcon,
   Copy as CopyIcon,
   Plus as PlusIcon,
   Minus as MinusIcon,
@@ -103,6 +102,7 @@ import { LibraryGrid } from './LibraryGrid';
 import { AccountAppearance } from './AccountAppearance';
 import { resumeQueue, libraryStatusCounts, homeStatusLabel, normalizeSavedViews } from '../services/home-library';
 import { PublicProfileHeader, PublicProfileOverview, ProfileOwnerTools } from './PublicProfile';
+import { ProfileCompare } from './ProfileCompare';
 import { analyze, runtimeFor, timeFor, exactTime } from '../services/analytics';
 import { formatFillerEpisodes, parseFillerEpisodes } from '../services/anime-filler';
 import { AnimeFillerEditor } from './AnimeFillerEditor';
@@ -111,7 +111,7 @@ import { useProfileIdentity } from './useProfileIdentity';
 import { ProfileIdentityEditor } from './ProfileIdentityEditor';
 import { ProfileBio } from './ProfileBio';
 import { ACCENTS, type SharedFillerSelection } from '../services/profile-identity';
-import { PROFILE_STATUSES, profileEntry, profileLibrary, profileMediaId, profileMediaType, profileIsVn, profileProgress } from '../services/profile';
+import { PROFILE_STATUSES, compareProfileLibraries, isLegacyCompareAnime, profileEntry, profileLibrary, profileMediaId, profileMediaType, profileIsVn, profileProgress } from '../services/profile';
 import { IdentityShowcase } from './ProfileShowcases';
 
 export function AuthPage({ db, setPage, showToast, onContinueGuest }) {
@@ -759,7 +759,7 @@ function compareInteractionTime(a: QueryDocumentSnapshot, b: QueryDocumentSnapsh
         || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
-function SocialActions({ db, activityId, userId, username, readOnly, initiallyOpen = false }) {
+function SocialActions({ db, activityId, userId, username, readOnly, openUserProfile, initiallyOpen = false }) {
     const [interactions, setInteractions] = useState<QueryDocumentSnapshot[]>([]);
     const [inView, setInView] = useState(false);
     const [showComments, setShowComments] = useState(initiallyOpen);
@@ -863,6 +863,7 @@ function SocialActions({ db, activityId, userId, username, readOnly, initiallyOp
     const comments = loaded
         ? [...new Map([...olderReplies, ...recentComments].map(entry => [entry.id, entry])).values()].sort(compareInteractionTime)
         : [];
+    const replyPortraits = useCommunityPortraits(db, appId, showComments ? [...comments.map(comment => comment.data().userId), userId] : []);
     const capped = interactions.length === recentInteractionLimit;
     const [olderLike, setOlderLike] = useState(false);
     const hasVisibleLike = likes.some(item => item.id === `like_${userId}`);
@@ -902,19 +903,33 @@ function SocialActions({ db, activityId, userId, username, readOnly, initiallyOp
             </button>
         </div>
         {actionError && <p role="alert" className="mt-2 text-xs text-rose-200">{actionError}</p>}
-        {showComments && <div className="mt-2 space-y-2 rounded-lg border border-white/5 bg-black/20 p-3">
+        {showComments && <section aria-label="Activity replies" className="activity-replies mt-3 space-y-3 p-3 sm:p-4">
             {replyError && <p role="alert" className="text-xs text-gray-400">Replies could not be loaded.</p>}
             {!replyError && !loaded && <p role="status" className="text-xs text-gray-400">Loading replies…</p>}
             {loaded && capped && olderStatus !== 'end' && <button type="button" disabled={olderStatus === 'loading'} onClick={loadOlderReplies} className="min-h-9 rounded px-2 text-xs font-semibold text-white/80 hover:bg-white/10 disabled:opacity-60">{olderStatus === 'loading' ? 'Loading older replies…' : 'Load older replies'}</button>}
             {olderStatus === 'error' && <p role="alert" className="text-xs text-rose-200">Older replies could not be loaded. Try again.</p>}
             {olderStatus === 'empty-page' && <p role="status" className="text-xs text-gray-400">No replies in that batch. You can keep loading older replies.</p>}
             {loaded && !comments.length && <p className="text-xs text-gray-400">{capped && olderStatus !== 'end' ? 'No recent replies.' : 'No replies yet.'}</p>}
-            {comments.map(comment => <p key={comment.id} className="break-words text-xs text-gray-400"><b className="text-gray-200">{comment.data().username}</b> {comment.data().text}</p>)}
-            {!readOnly && <form className="flex gap-2" onSubmit={event => { event.preventDefault(); interact('comment'); }}>
-                <input value={draft} onChange={event => setDraft(event.target.value)} disabled={pending === 'comment'} maxLength={500} aria-label="Write a reply" placeholder="Write a reply…" className="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-xs text-white" />
-                <button type="submit" disabled={!draft.trim() || pending !== null} className="rounded-lg bg-blue-600 px-3 text-xs font-bold text-white disabled:opacity-40">{pending === 'comment' ? 'Sending…' : 'Send'}</button>
+            {comments.length > 0 && <ol className="space-y-3">{comments.map(comment => {
+                const reply = comment.data();
+                const name = reply.username || 'AniLog member';
+                return <li key={comment.id} className="flex min-w-0 items-start gap-2.5">
+                    <CommunityAvatar name={name} portrait={replyPortraits[reply.userId]} />
+                    <div className="activity-reply-bubble min-w-0 flex-1 rounded-xl px-3 py-2">
+                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
+                            {reply.userId && openUserProfile ? <button type="button" onClick={() => openUserProfile({ uid: reply.userId, username: name })} className="max-w-full break-words text-left font-semibold text-white hover:underline">{name}</button> : <strong className="break-words text-white">{name}</strong>}
+                            <ActivityTime timestamp={reply.timestamp} />
+                        </div>
+                        <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-gray-200 [overflow-wrap:anywhere]">{reply.text}</p>
+                    </div>
+                </li>;
+            })}</ol>}
+            {!readOnly && <form className="flex items-center gap-2" onSubmit={event => { event.preventDefault(); interact('comment'); }}>
+                <span className="hidden sm:inline-flex"><CommunityAvatar name={username} portrait={replyPortraits[userId]} /></span>
+                <input value={draft} onChange={event => setDraft(event.target.value)} disabled={pending === 'comment'} maxLength={500} aria-label="Write a reply" placeholder="Write a reply…" className="anilog-control min-w-0 flex-1 text-sm text-white" />
+                <button type="submit" disabled={!draft.trim() || pending !== null} className="anilog-control shrink-0 text-xs font-semibold text-white disabled:opacity-40">{pending === 'comment' ? 'Sending…' : 'Reply'}</button>
             </form>}
-        </div>}
+        </section>}
     </div>;
 }
 
@@ -940,14 +955,29 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
     const { theme } = useContext(ThemeContext);
 
     const [feedStatus, setFeedStatus] = useState('loading');
+    const [historyStatus, setHistoryStatus] = useState('end');
+    const feedHistory = useRef<ReturnType<typeof subscribeCommunityActivity> | null>(null);
+    const feedEnd = useRef<HTMLDivElement>(null);
     const authorKey = JSON.stringify(followedIds([userId, ...friends]).sort());
     useEffect(() => {
         if (!db || !userId || readOnly || view !== 'feed' || activityId) return;
-        setFeed([]); setFeedStatus('loading');
-        return subscribeCommunityActivity(db, appId, userId, JSON.parse(authorKey), 40, items => {
+        setFeed([]); setFeedStatus('loading'); setHistoryStatus('end');
+        const subscription = subscribeCommunityActivity(db, appId, userId, JSON.parse(authorKey), 32, items => {
             setFeed(items); setFeedStatus('ready');
-        }, () => setFeedStatus('error'));
+        }, () => setFeedStatus('error'), setHistoryStatus);
+        feedHistory.current = subscription;
+        return () => { feedHistory.current = null; subscription(); };
     }, [db, userId, readOnly, view, authorKey, activityId]);
+
+    useEffect(() => {
+        const element = feedEnd.current;
+        if (!element || view !== 'feed' || activityId || historyStatus !== 'idle' || typeof IntersectionObserver === 'undefined') return;
+        const observer = new IntersectionObserver(entries => {
+            if (entries.some(entry => entry.isIntersecting)) void feedHistory.current?.loadMore();
+        }, { rootMargin: '240px 0px' });
+        observer.observe(element);
+        return () => observer.disconnect();
+    }, [view, activityId, historyStatus]);
 
     useEffect(() => {
         if (!db || !userId || readOnly || !activityId) return;
@@ -1062,12 +1092,12 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
                                     )}
                                     {item.noteContent && item.spoiler && <details className="mt-2 rounded-lg border border-red-500/15 bg-red-500/[0.04] p-2 text-xs text-gray-400"><summary className="cursor-pointer font-bold text-red-300">Spoiler — click to reveal</summary><p className="mt-2 italic">“{item.noteContent}”</p></details>}
                                     <ActivityTime timestamp={item.timestamp} />
-                                    <SocialActions db={db} activityId={item.id} userId={userId} username={username} readOnly={readOnly} initiallyOpen={Boolean(activityId)} />
+                                    <SocialActions db={db} activityId={item.id} userId={userId} username={username} readOnly={readOnly} openUserProfile={openUserProfile} initiallyOpen={Boolean(activityId)} />
                                     {item.progressUpdates && <details className="mt-2 text-xs text-gray-400">
                                         <summary className="cursor-pointer hover:text-white">{item.progressKind === 'reading' ? 'Individual reading updates' : item.progressKind === 'chapter' ? 'Individual chapter updates' : 'Individual episode activity'}</summary>
                                         {item.progressUpdates.slice(1).map(update => <div key={update.id} className="mt-2 border-l border-white/10 pl-3">
                                             <p>{item.progressKind === 'reading' ? `${update.value}% read` : item.progressKind === 'chapter' ? (update.start < update.value ? `Chapters ${update.start}–${update.value}` : `Chapter ${update.value}`) : `Episode ${update.value}`}</p>
-                                            <SocialActions db={db} activityId={update.id} userId={userId} username={username} readOnly={readOnly} />
+                                            <SocialActions db={db} activityId={update.id} userId={userId} username={username} readOnly={readOnly} openUserProfile={openUserProfile} />
                                         </div>)}
                                     </details>}
                                 </div>
@@ -1082,6 +1112,11 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
                     {(activityId ? focusedActivity?.id !== activityId : feedStatus === 'loading') && <p role="status" className="py-8 text-sm text-gray-400">Loading activity…</p>}
                     {(activityId ? focusedActivity?.id === activityId && !focusedItem : feedStatus === 'error') && <p role="alert" className="py-8 text-sm text-gray-400">Activity could not be loaded.</p>}
                     {!activityId && feedStatus === 'ready' && !feed.length && <div className="text-center py-20 text-gray-500 font-medium">No recent activity from you or the people you follow.</div>}
+                    {!activityId && feed.length > 0 && <div ref={feedEnd} className="flex justify-center py-6">
+                        {historyStatus === 'end' ? <p className="text-xs text-gray-400">You’ve reached the start of the feed.</p>
+                            : historyStatus === 'loading' ? <p role="status" className="text-sm text-gray-300">Loading older activity…</p>
+                            : <button type="button" className="anilog-control" onClick={() => void feedHistory.current?.loadMore()}>{historyStatus === 'error' ? 'Retry loading older activity' : 'Load older activity'}</button>}
+                    </div>}
                 </div>
             )}
 
@@ -2052,158 +2087,6 @@ function DeckDialog({ label, children, onClose, busy = false, wide = false }: Re
         </div>, document.body);
 }
 
-export function DecksPage({ db, userId, username, showToast, readOnly = false }) {
-    const [params, setParams] = useSearchParams();
-    const linkedDeck = params.get('deck');
-    const [decks, setDecks] = useState([]);
-    const [library, setLibrary] = useState([]);
-    const [view, setView] = useState(readOnly ? 'browse' : 'mine');
-    const [deckQuery, setDeckQuery] = useState('');
-    const [editing, setEditing] = useState(null);
-    const [selectedDeck, setSelectedDeck] = useState(null);
-    const [title, setTitle] = useState('');
-    const [description, setDescription] = useState('');
-    const [tags, setTags] = useState('');
-    const [selectedIds, setSelectedIds] = useState([]);
-    const [saving, setSaving] = useState(false);
-    const [deleteArmed, setDeleteArmed] = useState(false);
-    const { theme } = useContext(ThemeContext);
-
-    useEffect(() => {
-        if (!db) return;
-        return onSnapshot(collection(db, `artifacts/${appId}/public/data/grids`), snapshot => {
-            const next: any[] = snapshot.docs.map(entry => ({ id: entry.id, ...entry.data() } as any)).filter(item => item.type === 'deck').sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-            setDecks(next);
-        }, error => console.error('Deck listener failed:', error));
-    }, [db]);
-
-    useEffect(() => {
-        if (!db || !userId || readOnly) return;
-        return onSnapshot(collection(db, `artifacts/${appId}/public/data/users/${userId}/animeList`), snapshot => setLibrary(snapshot.docs.map(entry => ({ id: entry.id, ...entry.data() } as any)).sort((a, b) => String(a.title || '').localeCompare(String(b.title || '')))));
-    }, [db, readOnly, userId]);
-
-    useEffect(() => {
-        if (linkedDeck) setSelectedDeck(decks.find(item => item.id === linkedDeck) || null);
-    }, [linkedDeck, decks]);
-    function closeDeck() {
-        setSelectedDeck(null);
-        if (linkedDeck) {
-            const next = new URLSearchParams(params);
-            next.delete('deck');
-            setParams(next, { replace: true });
-        }
-    }
-
-    const startEditor = (deck = null) => {
-        setEditing(deck || { id: null });
-        setDeleteArmed(false);
-        setTitle(deck?.title || ''); setDescription(deck?.description || ''); setTags((deck?.tags || []).join(', ')); setSelectedIds((deck?.items || []).map(item => String(item.id)));
-    };
-    const saveDeck = async () => {
-        if (!title.trim() || !selectedIds.length || saving) { showToast('Add a title and at least one library entry.', 'error'); return; }
-        setSaving(true);
-        try {
-            const items = selectedIds.map(id => library.find(item => String(item.id) === id)).filter(Boolean).map(item => ({ id: String(item.id), kitsuId: String(item.kitsuId || item.id), title: item.title, imageUrl: item.imageUrl || '', mediaType: item.mediaType || 'anime', score: Number(item.score || 0), totalEpisodes: Number(item.totalEpisodes || 0) }));
-            const payload = { type: 'deck', userId, username, title: title.trim().slice(0, 80), description: description.trim().slice(0, 500), tags: tags.split(',').map(tag => tag.trim().replace(/^#/, '')).filter(Boolean).slice(0, 6), items, updatedAt: Date.now() };
-            if (editing?.id) await updateDoc(doc(db, `artifacts/${appId}/public/data/grids/${editing.id}`), payload); else await addDoc(collection(db, `artifacts/${appId}/public/data/grids`), { ...payload, createdAt: Date.now() });
-            setEditing(null); showToast(editing?.id ? 'Deck updated.' : 'Deck published.');
-        } catch (error) { console.error(error); showToast('Could not save this deck.', 'error'); }
-        setSaving(false);
-    };
-    const copyDeck = async deck => {
-        const url = `${window.location.origin}/decks?deck=${encodeURIComponent(deck.id)}`;
-        try { await navigator.clipboard.writeText(url); showToast('Deck link copied.'); } catch { showToast(url); }
-    };
-    const removeDeck = async () => {
-        if (!editing?.id || !deleteArmed) { setDeleteArmed(true); return; }
-        try { await deleteDoc(doc(db, `artifacts/${appId}/public/data/grids/${editing.id}`)); setEditing(null); showToast('Deck deleted.'); }
-        catch (error) { console.error(error); showToast('Could not delete this deck.', 'error'); }
-    };
-    const addDeckToLibrary = async deck => {
-        if (readOnly || !db || !userId) return;
-        try {
-            let added = 0;
-            for (const item of deck.items) {
-                const id = String(item.kitsuId || item.id || '');
-                if (!id || id.includes('/')) continue;
-                const ref = doc(db, `artifacts/${appId}/public/data/users/${userId}/animeList`, id);
-                const created = await runTransaction(db, async transaction => {
-                    const current = await transaction.get(ref);
-                    if (current.exists()) return false;
-                    transaction.set(ref, {
-                        kitsuId: id, title: item.title || 'Unknown', imageUrl: item.imageUrl || '',
-                        mediaType: item.mediaType || 'anime', totalEpisodes: Math.max(0, Number(item.totalEpisodes) || 0),
-                        status: 'planned', watchedEpisodes: 0, score: 0, notes: '', updatedAt: Date.now(),
-                    });
-                    return true;
-                });
-                if (created) added++;
-            }
-            showToast(added ? `Added ${added} ${added === 1 ? 'title' : 'titles'} to Planned.` : 'Every title in this deck is already in your library.');
-        } catch (error) { console.error(error); showToast('Could not add this deck.', 'error'); }
-    };
-    const visibleDecks = (view === 'mine' ? decks.filter(deck => deck.userId === userId) : decks).filter(deck => {
-        const haystack = [deck.title, deck.description, deck.username, ...(deck.tags || [])].join(' ').toLowerCase();
-        return haystack.includes(deckQuery.trim().toLowerCase());
-    });
-
-    return <div className="space-y-8"><div className="flex flex-col gap-4 border-b border-white/10 pb-6 sm:flex-row sm:items-end sm:justify-between"><div><p className={`text-[10px] font-black uppercase tracking-[0.2em] ${theme.accentText}`}>Community collections</p><h1 className="mt-2 text-3xl font-black text-white sm:text-4xl">Decks</h1><p className="mt-2 max-w-xl text-sm text-gray-500">Publish themed anime and VN collections, share them anywhere, or add someone’s picks to Planned in one tap.</p></div>{!readOnly && <button onClick={() => startEditor()} className={`flex items-center justify-center gap-2 rounded-lg px-4 py-3 text-xs font-black text-white ${theme.button}`}><PlusIcon className="h-4 w-4" /> New deck</button>}</div>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">{!readOnly && <div className="flex gap-2">{[{ id: 'mine', label: 'My decks' }, { id: 'browse', label: 'Explore all' }].map(option => <button key={option.id} onClick={() => setView(option.id)} className={`rounded-lg px-4 py-2 text-xs font-bold ${view === option.id ? 'bg-white text-black' : 'bg-white/5 text-gray-500 hover:text-white'}`}>{option.label}</button>)}</div>}<div className="relative sm:ml-auto"><SearchIcon className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-600" /><input value={deckQuery} onChange={event => setDeckQuery(event.target.value)} placeholder="Search titles, tags, creators…" className="w-full rounded-lg border border-white/10 bg-black/20 py-2.5 pl-9 pr-3 text-xs text-white sm:w-72" /></div></div>
-        {visibleDecks.length ? <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{visibleDecks.map(deck => <article key={deck.id} className="overflow-hidden rounded-xl border border-white/10 bg-white/5 backdrop-blur-md"><button onClick={() => setSelectedDeck(deck)} className="block w-full text-left"><div className="grid h-36 grid-cols-4 bg-black/30">{deck.items.slice(0, 4).map(item => <img key={item.id} src={item.imageUrl} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" />)}</div><div className="p-4"><div className="flex items-start justify-between gap-3"><h2 className="line-clamp-2 font-black text-white">{deck.title}</h2><span className="shrink-0 text-[10px] font-bold text-gray-600">{deck.items.length}</span></div><p className="mt-1 line-clamp-2 text-xs leading-relaxed text-gray-500">{deck.description || 'A curated AniLog collection.'}</p>{deck.tags?.length > 0 && <div className="mt-3 flex flex-wrap gap-1">{deck.tags.slice(0, 3).map(tag => <span key={tag} className="rounded bg-white/5 px-2 py-1 text-[9px] font-bold text-gray-500">#{tag}</span>)}</div>}<p className="mt-3 text-[10px] font-bold text-gray-600">by {deck.username || 'AniLog user'}</p></div></button><div className="flex border-t border-white/5"><button onClick={() => copyDeck(deck)} className="flex flex-1 items-center justify-center gap-2 p-3 text-[10px] font-bold text-gray-400 hover:bg-white/5 hover:text-white"><CopyIcon className="h-3.5 w-3.5" /> Share</button>{deck.userId === userId && <button onClick={() => startEditor(deck)} className="flex-1 border-l border-white/5 p-3 text-[10px] font-bold text-blue-400 hover:bg-white/5">Edit</button>}</div></article>)}</div> : <div className="rounded-xl border border-dashed border-white/10 p-12 text-center"><DeckIcon className="mx-auto h-7 w-7 text-gray-700" /><p className="mt-3 font-bold text-white">{deckQuery ? 'No decks match that search' : 'No decks here yet'}</p><p className="mt-1 text-sm text-gray-500">{deckQuery ? 'Try a broader title, tag, or creator.' : 'Create the first collection worth sharing.'}</p></div>}
-        {editing && <DeckDialog label={editing.id ? 'Edit deck' : 'Create a deck'} onClose={() => setEditing(null)} busy={saving}>
-            <div className="flex items-center justify-between gap-3">
-                <h2 className="text-xl font-black text-white">{editing.id ? 'Edit deck' : 'Create a deck'}</h2>
-                <button type="button" disabled={saving} aria-label="Close deck editor" onClick={() => setEditing(null)} className="grid size-11 shrink-0 place-items-center rounded-lg text-gray-300 hover:bg-white/10"><CloseIcon size={20} /></button>
-            </div>
-            <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                <input aria-label="Deck title" value={title} onChange={event => setTitle(event.target.value)} maxLength={80} placeholder="Deck title" className="min-w-0 rounded-lg border border-white/10 bg-black/30 px-4 py-3 text-sm text-white" />
-                <input aria-label="Tags, comma separated" value={tags} onChange={event => setTags(event.target.value)} placeholder="Tags, comma separated" className="min-w-0 rounded-lg border border-white/10 bg-black/30 px-4 py-3 text-sm text-white" />
-                <textarea aria-label="Deck description" value={description} onChange={event => setDescription(event.target.value)} maxLength={500} placeholder="What makes this collection useful?" className="h-24 min-w-0 rounded-lg border border-white/10 bg-black/30 p-4 text-sm text-white sm:col-span-2" />
-            </div>
-            <div className="mt-5 flex items-center justify-between gap-2">
-                <p className="text-xs font-bold text-gray-400">Choose titles · {selectedIds.length}/40</p>
-                <button type="button" onClick={() => setSelectedIds([])} disabled={!selectedIds.length || saving} className="min-h-11 rounded-lg px-2 text-xs font-bold text-gray-300 hover:bg-white/10 disabled:opacity-40">Clear</button>
-            </div>
-            <div className="mt-3 grid max-h-72 grid-cols-1 gap-2 overflow-y-auto min-[390px]:grid-cols-2 sm:grid-cols-3">
-                {library.map(item => {
-                    const id = String(item.id);
-                    const checked = selectedIds.includes(id);
-                    return <button key={item.id} type="button" aria-pressed={checked} disabled={saving || (!checked && selectedIds.length >= 40)}
-                        onClick={() => setSelectedIds(current => current.includes(id) ? current.filter(value => value !== id) : [...current, id])}
-                        className={`flex min-h-11 min-w-0 items-center gap-2 rounded-lg border p-2 text-left disabled:opacity-40 ${checked ? theme.accentBorder + ' bg-white/10' : 'border-white/10 bg-black/20'}`}>
-                        <MediaPoster src={item.imageUrl} alt="" className="h-12 w-9 shrink-0 rounded object-cover" />
-                        <span className="min-w-0 text-xs font-semibold text-gray-200 [overflow-wrap:anywhere]">{item.title}</span>
-                    </button>;
-                })}
-            </div>
-            <div className="mt-5 flex flex-wrap gap-2">
-                {editing.id && <button type="button" onClick={removeDeck} disabled={saving} className={`min-h-11 rounded-lg border px-4 text-xs font-bold ${deleteArmed ? 'border-red-500 bg-red-500 text-white' : 'border-red-500/20 text-red-400'}`}>{deleteArmed ? 'Confirm delete' : 'Delete'}</button>}
-                <button type="button" onClick={saveDeck} disabled={saving || !title.trim() || !selectedIds.length} className={`min-h-11 flex-1 rounded-lg px-4 text-xs font-bold text-white disabled:opacity-40 ${theme.button}`}>{saving ? 'Saving…' : editing.id ? 'Save changes' : 'Publish deck'}</button>
-            </div>
-        </DeckDialog>}
-        {selectedDeck && !editing && <DeckDialog label={selectedDeck.title} onClose={closeDeck} wide>
-            <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                    <p className={`text-xs font-bold [overflow-wrap:anywhere] ${theme.accentText}`}>Deck by {selectedDeck.username}</p>
-                    <h2 className="mt-2 text-2xl font-black text-white [overflow-wrap:anywhere]">{selectedDeck.title}</h2>
-                    <p className="mt-2 max-w-2xl text-sm text-gray-400 [overflow-wrap:anywhere]">{selectedDeck.description}</p>
-                </div>
-                <button type="button" aria-label="Close deck" onClick={closeDeck} className="grid size-11 shrink-0 place-items-center rounded-lg text-gray-300 hover:bg-white/10"><CloseIcon size={20} /></button>
-            </div>
-            <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4 md:grid-cols-5">
-                {selectedDeck.items.map(item => <div key={item.id} className="min-w-0">
-                    <MediaPoster src={item.imageUrl} alt="" className="aspect-[2/3] w-full rounded-lg object-cover" />
-                    <p className="mt-2 text-xs font-semibold text-white [overflow-wrap:anywhere]">{item.title}</p>
-                </div>)}
-            </div>
-            <div className="mt-6 flex flex-wrap gap-2">
-                <button type="button" onClick={() => copyDeck(selectedDeck)} className="min-h-11 rounded-lg border border-white/10 px-4 text-xs font-bold text-gray-200"><CopyIcon className="mr-2 inline size-4" aria-hidden="true" />Copy link</button>
-                {!readOnly && <button type="button" onClick={() => addDeckToLibrary(selectedDeck)} className={`min-h-11 rounded-lg px-4 text-xs font-bold text-white ${theme.button}`}>Add missing titles to Planned</button>}
-            </div>
-        </DeckDialog>}
-    </div>;
-}
-
 export function StatsPage({ db, userId, username }) {
   const [myList, setMyList] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -2726,7 +2609,7 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
             })} showToast={showToast} />
             <section className="account-panel">
               <h3>Export your data</h3>
-              <p className="text-sm text-gray-400">Download your anime, manga, visual novels, private notes, activity, decks, profile, and display preferences.</p>
+              <p className="text-sm text-gray-400">Download your anime, manga, visual novels, private notes, activity, profile, and display preferences.</p>
               <button type="button" className="anilog-control w-fit" onClick={handleExport} disabled={exporting} aria-busy={exporting}>
                 <DownloadIcon size={17} aria-hidden="true" />{exporting ? 'Preparing export…' : 'Export my data'}
               </button>
@@ -2793,7 +2676,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
     const canEditOwnLog = Boolean(currentUserId) && !readOnly && !visitorPreview;
     const [loadedTarget, setLoadedTarget] = useState(null);
     const [libraryEntries, setList] = useState([]);
-    const [myList, setMyList] = useState([]);
+    const [myList, setMyList] = useState(null);
     const [loading, setLoading] = useState(true);
     const [status, setStatus] = useState("all");
     const [tab, setTab] = useState("overview"); // 'overview', 'library', 'compare'
@@ -2807,6 +2690,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
     const [activityError, setActivityError] = useState('');
     const [compareLoading, setCompareLoading] = useState(false);
     const [compareError, setCompareError] = useState('');
+    const [compareAttempt, setCompareAttempt] = useState(0);
     const [refresh, setRefresh] = useState(0);
     const [friendBusy, setFriendBusy] = useState(false);
     const [searchQuery, setSearchQuery] = useState(""); 
@@ -2827,7 +2711,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
         let isMounted = true;
         setLoadedTarget({ targetUid, currentUserId, readOnly, visitorPreview });
         setList([]);
-        setMyList([]);
+        setMyList(null);
         setLoading(true);
         setLoadError('');
         setActivityData([]);
@@ -2888,18 +2772,24 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
     }, [db, targetUid, currentUserId, readOnly, refresh, visitorPreview, visitor]);
 
     useEffect(() => {
-        setMyList([]);
+        setMyList(null);
         setCompareError('');
         setCompareLoading(false);
         if (tab !== 'compare' || loading || libraryPrivate || loadError || readOnly || !currentUserId || targetUid === currentUserId) return;
         let isMounted = true;
         setCompareLoading(true);
-        getDocs(collection(db, `artifacts/${appId}/public/data/users/${currentUserId}/animeList`)).then(snapshot => {
-            if (isMounted) setMyList(snapshot.docs.map(d => profileEntry({ ...d.data(), id: d.id })));
-        }).catch(() => { if (isMounted) setCompareError('Unable to load comparison.'); })
-            .finally(() => { if (isMounted) setCompareLoading(false); });
-        return () => { isMounted = false; };
-    }, [db, tab, targetUid, currentUserId, readOnly, loading, libraryPrivate, loadError, refresh]);
+        const stop = onSnapshot(collection(db, `artifacts/${appId}/public/data/users/${currentUserId}/animeList`), { includeMetadataChanges: true }, snapshot => {
+            if (!isMounted || snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+            setMyList(snapshot.docs.map(d => profileEntry({ ...d.data(), id: d.id })));
+            setCompareLoading(false);
+        }, () => {
+            if (!isMounted) return;
+            setMyList(null);
+            setCompareError('Unable to load your library for comparison.');
+            setCompareLoading(false);
+        });
+        return () => { isMounted = false; stop(); };
+    }, [db, tab, targetUid, currentUserId, readOnly, loading, libraryPrivate, loadError, refresh, compareAttempt]);
 
     const openEntry = (entry) => {
         const id = profileMediaId(entry);
@@ -2928,7 +2818,11 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
         }
     };
 
-    const { catalogue, state: runtimeState } = useFranchiseCatalogue(libraryPrivate || loadError ? [] : list);
+    const canCompare = !readOnly && Boolean(currentUserId) && targetUid !== currentUserId && !libraryPrivate && !loadError;
+    const compareOpen = tab === 'compare' && canCompare;
+    const legacy = compareOpen && myList ? myList.filter(isLegacyCompareAnime) : [];
+    const matchingLegacy = compareOpen && (legacy.length > 0 || list.some(isLegacyCompareAnime));
+    const { catalogue, state: runtimeState, retry: retryCatalogue } = useFranchiseCatalogue(libraryPrivate || loadError ? [] : [...list, ...legacy]);
     const stats = useMemo(() => {
         const summary = analyze(list, {}, false, { catalogue });
         const completed = summary.statuses.completed;
@@ -2943,32 +2837,9 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
         };
     }, [list, catalogue, runtimeState.loading]);
 
-    const compatibility = useMemo(() => {
-        if (loading || !myList.length || !list.length || targetUid === currentUserId) return null;
-        
-        const myIds = new Set(myList.map(a => a.kitsuId));
-        const shared = list.filter(a => myIds.has(a.kitsuId));
-        
-        let scoreDiffSum = 0;
-        let scoredCount = 0;
-        
-        shared.forEach(friendItem => {
-             const myItem = myList.find(m => m.kitsuId === friendItem.kitsuId);
-             if(friendItem.score > 0 && myItem.score > 0) {
-                 scoreDiffSum += Math.abs(friendItem.score - myItem.score);
-                 scoredCount++;
-             }
-        });
-
-        const avgDiff = scoredCount > 0 ? scoreDiffSum / scoredCount : 0;
-        const tasteScore = Math.max(0, 100 - (avgDiff * 20));
-        
-        return {
-            sharedCount: shared.length,
-            tasteScore: scoredCount > 0 ? tasteScore.toFixed(0) : "N/A",
-            sharedList: shared
-        };
-    }, [list, myList, loading, targetUid, currentUserId]);
+    const comparison = useMemo(() => compareOpen && myList ? compareProfileLibraries(myList, list, catalogue) : null, [compareOpen, myList, list, catalogue]);
+    const selectedOwnLog = selectedAnimeData ? comparison?.titles.find(pair => profileMediaId(pair.theirs) === profileMediaId(selectedAnimeData))?.mine : undefined;
+    const modalEntry = selectedOwnLog || selectedAnimeData;
 
     const { items: filtered, counts } = useMemo(() => profileLibrary(list, mediaFilter, status, searchQuery, sort), [list, mediaFilter, status, searchQuery, sort]);
     const statusLabel = (value) => value === 'watching' ? (mediaFilter === 'anime' ? 'Watching' : mediaFilter === 'all' ? 'Watching / Reading' : 'Reading') : value === 'all' ? 'All statuses' : value;
@@ -2983,7 +2854,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
     {targetUid === currentUserId && !readOnly && <ProfileOwnerTools preview={visitorPreview} busy={loading || identityState.loading || !!identityState.error} onPreview={() => setVisitorPreview(value => !value)} onCustomize={() => setEditingIdentity(true)} onAccount={() => setPage('profile')} onLogout={onLogout} />}
     {showSavedFillerNotice && !loading && !libraryPrivate && <p className="text-sm text-gray-300">Filler totals in this preview come from your saved log.</p>}
     {editingIdentity && !visitor && !loading && !identityState.loading && !identityState.error && <ProfileIdentityEditor db={db} appId={appId} uid={currentUserId} name={targetUsername} initial={identity} revision={identityState.revision} entries={list} libraryPublic={targetLibraryPublic} onClose={() => setEditingIdentity(false)} onSaved={result => { setEditingIdentity(false); showToast(result.cleanupPending ? 'Profile saved. Image cleanup will retry next time.' : 'Profile saved.'); }} />}
-    <PublicProfileHeader identity={identity} name={targetUsername} entries={list} stats={stats} privateLibrary={libraryPrivate} loading={loading} tab={tab} onTab={setTab} onBack={() => setPage('social')} onRefresh={() => setRefresh(value => value + 1)} canFollow={targetUid !== currentUserId && currentUserId && !readOnly} following={isFriend} followBusy={friendBusy} onFollow={handleFriendAction} canCompare={targetUid !== currentUserId && currentUserId && !readOnly} />
+    <PublicProfileHeader identity={identity} name={targetUsername} entries={list} stats={stats} privateLibrary={libraryPrivate} loading={loading} tab={tab} onTab={setTab} onBack={() => setPage('social')} onRefresh={() => setRefresh(value => value + 1)} canFollow={targetUid !== currentUserId && currentUserId && !readOnly} following={isFriend} followBusy={friendBusy} onFollow={handleFriendAction} canCompare={canCompare && !loading} />
     {loadError && <p role="alert" className="text-rose-300">{loadError}</p>}
     {libraryPrivate && <div className="border-y border-white/10 py-12 text-center"><LockIcon className="mx-auto h-6 w-6 text-gray-600" /><p className="mt-3 font-semibold text-white">This library isn’t shared with you</p></div>}
     {tab === 'overview' && <div className="flex flex-col gap-9">
@@ -3033,44 +2904,18 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
                 </div>
             )}
     {tab === 'stats' && !libraryPrivate && !loadError && (loading ? <p role="status" className="py-12 text-gray-400">Loading statistics…</p> : <AnalyticsDashboard key={targetUid} entries={list} userId={targetUid} title={visitor ? `${targetUsername}'s Statistics` : 'Your Stats'} editableGroups={!visitor} onSelect={openEntry} />)}
-    {tab === "compare" && !libraryPrivate && !readOnly && currentUserId && targetUid !== currentUserId && (
-                <div className="space-y-6">
-                    {compareLoading && <p role="status" className="text-gray-400">Loading comparison...</p>}
-                    {compareError && <p role="alert" className="text-red-300">{compareError}</p>}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div className="bg-white/5 p-8 rounded-3xl border border-white/5 text-center">
-                            <p className="text-gray-400 text-xs font-bold uppercase mb-2 tracking-widest">Shared Titles</p>
-                            <p className="text-5xl font-black text-white">{compatibility?.sharedCount || 0}</p>
-                        </div>
-                        <div className="bg-white/5 p-8 rounded-3xl border border-white/5 text-center">
-                            <p className="text-gray-400 text-xs font-bold uppercase mb-2 tracking-widest">Taste Match</p>
-                            <p className={`text-5xl font-black ${Number(compatibility?.tasteScore) > 80 ? "text-green-400" : "text-blue-400"}`}>{compatibility && compatibility.tasteScore !== 'N/A' ? `${compatibility.tasteScore}%` : 'N/A'}</p>
-                        </div>
-                    </div>
-                    
-                    <h4 className="text-white font-bold mb-4 flex items-center gap-2 text-xl"><HeartIcon className="text-red-500" /> Shared Titles</h4>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-4">
-                        {compatibility?.sharedList.length > 0 ? (
-                            compatibility.sharedList.map(a => (
-                                <div key={a.id}>
-                                    <AnimeCard anime={a} onCardClick={() => openEntry(a)} viewMode="grid" />
-                                    {profileMediaType(a) === 'manga' && <p className="mt-1 text-xs text-gray-400">Manga</p>}
-                                    <div className="flex justify-between text-xs px-2 mt-2 font-bold bg-white/5 p-2 rounded-lg">
-                                        <span className="text-gray-400">Them: <span className="text-white">{a.score || '-'}</span></span>
-                                        <span className="text-gray-400">You: <span className="text-white">{myList.find(m => m.kitsuId === a.kitsuId)?.score || '-'}</span></span>
-                                    </div>
-                                </div>
-                            ))
-                        ) : (
-                            <p className="text-gray-500 text-sm col-span-full">{compareLoading ? 'Loading shared titles...' : compareError || 'No shared titles found.'}</p>
-                        )}
-                    </div>
-                </div>
-            )}
+    {compareOpen && (compareError
+        ? <div role="alert" className="stats-panel flex flex-wrap items-center gap-3 text-sm text-rose-200">{compareError}
+            <button type="button" className="anilog-control" onClick={() => setCompareAttempt(value => value + 1)}>Retry comparison</button>
+          </div>
+        : compareLoading || loading || !comparison
+          ? <p role="status" className="py-10 text-sm text-gray-300">Loading comparison…</p>
+          : <ProfileCompare comparison={comparison} friendName={targetUsername || 'Friend'} onSelect={openEntry}
+              checking={matchingLegacy && runtimeState.loading} retryMatching={matchingLegacy && runtimeState.error ? retryCatalogue : undefined} />)}
     {selectedAnimeData && selectedOwnerId === targetUid && !libraryPrivate && (
                 <AnimeDetailsModal
-                    key={selectedAnimeData.kitsuId || selectedAnimeData.id}
-                    anime={selectedAnimeData} 
+                    key={modalEntry.kitsuId || modalEntry.id}
+                    anime={modalEntry}
                     onClose={() => { setSelectedAnimeData(null); setSelectedOwnerId(null); }}
                     db={db} 
                     userId={currentUserId} 

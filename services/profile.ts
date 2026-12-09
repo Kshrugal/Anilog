@@ -1,3 +1,5 @@
+import type { Catalogue } from './franchises';
+
 export const PROFILE_STATUSES = ['all', 'watching', 'completed', 'planned', 'paused', 'dropped'];
 
 export function profileMediaId(entry: any) {
@@ -11,7 +13,7 @@ export function profileMediaId(entry: any) {
 }
 
 export function profileIsVn(entry: any) {
-  return entry.mediaType === 'vn' || entry.showType === 'Visual Novel' || entry.attributes?.showType === 'Visual Novel' || /^v\d+$/i.test(profileMediaId(entry));
+  return entry.mediaType === 'vn' || entry.showType === 'Visual Novel' || entry.attributes?.showType === 'Visual Novel' || /^(?:vndb:)?v\d+$/i.test(profileMediaId(entry));
 }
 
 export function profileMediaType(entry: any): 'anime' | 'manga' | 'vn' {
@@ -47,6 +49,68 @@ function updatedTime(value: any) {
   if (typeof value?.seconds === 'number') return value.seconds * 1000 + (value.nanoseconds || 0) / 1e6;
   if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
   return Date.parse(value) || 0;
+}
+
+export const isLegacyCompareAnime = (entry: any) => profileMediaType(entry) === 'anime'
+  && /^(?:kitsu:)?[1-9]\d*$/.test(profileMediaId(entry))
+  && !/^[1-9]\d*$/.test(String(entry.anilistId || entry.attributes?.anilistId || ''));
+
+type ComparisonEntry = ReturnType<typeof profileEntry>;
+type CompareTitle = { key: string; mine: ComparisonEntry; theirs: ComparisonEntry; myScore: number | null; theirScore: number | null; gap: number | null };
+
+export function compareProfileLibraries(mine: ComparisonEntry[], theirs: ComparisonEntry[], catalogue: Catalogue = {}) {
+  const aliases = new Map<string, string | null>();
+  for (const node of Object.values(catalogue)) {
+    if (node.type !== 'ANIME' || !/^anilist:[1-9]\d*$/.test(node.key)) continue;
+    for (const alias of node.aliases || []) {
+      if (!/^(kitsu|mal):[1-9]\d*$/.test(alias)) continue;
+      if (!aliases.has(alias)) aliases.set(alias, node.key);
+      else if (aliases.get(alias) !== node.key) aliases.set(alias, null);
+    }
+  }
+  function keyFor(entry: ComparisonEntry) {
+    const media = profileMediaType(entry);
+    const id = profileMediaId(entry);
+    if (media === 'vn') return /^(vndb:)?v[1-9]\d*$/i.test(id) ? `vn:${id.toLowerCase().replace(/^vndb:/, '')}` : '';
+    const saved = String(entry.anilistId || entry.attributes?.anilistId || '');
+    if (media === 'manga') {
+      const numeric = /^(?:(?:manga|anilist):)?([1-9]\d*)$/.exec(id)?.[1] || saved;
+      return /^[1-9]\d*$/.test(numeric) ? `manga:${numeric}` : '';
+    }
+    if (/^anilist:[1-9]\d*$/.test(id)) return id;
+    if (/^[1-9]\d*$/.test(saved)) return `anilist:${saved}`;
+    const providerId = /^[1-9]\d*$/.test(id) ? `kitsu:${id}` : id;
+    return /^(kitsu|mal):[1-9]\d*$/.test(providerId) ? aliases.get(providerId) || providerId : '';
+  }
+  const scoreOf = (entry: ComparisonEntry) => {
+    const score = typeof entry.score === 'number' || typeof entry.score === 'string' ? Number(entry.score) : 0;
+    return Number.isFinite(score) && score > 0 && score <= 10 ? score : null;
+  };
+  function index(entries: ComparisonEntry[]) {
+    const indexed = new Map<string, ComparisonEntry>();
+    for (const entry of entries) {
+      const key = keyFor(entry);
+      if (!key) continue;
+      const existing = indexed.get(key);
+      const newer = existing ? updatedTime(entry.updatedAt) - updatedTime(existing.updatedAt) : 0;
+      if (!existing || newer > 0 || (newer === 0 && scoreOf(entry) !== null && scoreOf(existing) === null)) indexed.set(key, entry);
+    }
+    return indexed;
+  }
+  const yours = index(mine);
+  const other = index(theirs);
+  const titles: CompareTitle[] = [];
+  let scoreGap = 0, ratedTogether = 0;
+  for (const [key, otherEntry] of other) {
+    const yourEntry = yours.get(key);
+    if (!yourEntry) continue;
+    const myScore = scoreOf(yourEntry);
+    const theirScore = scoreOf(otherEntry);
+    const gap = myScore !== null && theirScore !== null ? Math.abs(myScore - theirScore) : null;
+    if (gap !== null) { scoreGap += gap; ratedTogether++; }
+    titles.push({ key, mine: yourEntry, theirs: otherEntry, myScore, theirScore, gap });
+  }
+  return { titles, ratedTogether, meanGap: ratedTogether ? scoreGap / ratedTogether : null };
 }
 
 export function profileLibrary(entries: any[], media = 'all', status = 'all', search = '', sort = 'updated') {

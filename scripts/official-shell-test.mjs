@@ -50,7 +50,6 @@ assert.match(app, /<StarField active=\{showAmbient && !reducedMotion\}/);
 assert.match(app, /setShowTrail, setPage, sidebarCollapsed, setSidebarCollapsed, density, setDensity, showQuickTip, setShowQuickTip/);
 assert.match(app, /flex-grow min-w-0 w-full container mx-auto p-4 pb-32 z-10/);
 assert.match(app, /case "schedule": return <SchedulePage/);
-assert.match(app, /case "decks": return <DecksPage/);
 assert.match(app, /viewTargetUser.uid === targetProfileUid/);
 assert.match(app, /decodeURIComponent\(location.pathname.slice\('\/users\/'\.length\)\)/);
 assert.match(app, /return \(\) => \{ active = false; \}/);
@@ -58,20 +57,21 @@ assert.match(app, /const isCurrent = \(\) => active && version === authVersion/)
 assert.match(app, /active = false;\s+unsubscribe\(\)/);
 assert.doesNotMatch(app, /signInAnonymously/);
 assert.match(app, /!guestMode && \(!currentUser \|\| currentUser.isAnonymous\)/);
-assert.match(app, /if \(!db && \['social', 'decks', 'user_profile'\].includes\(page\)\)/);
-for (const page of ['SearchPage', 'SchedulePage', 'DecksPage']) {
+assert.match(app, /if \(!db && \['social', 'user_profile'\].includes\(page\)\)/);
+for (const page of ['SearchPage', 'SchedulePage']) {
   assert.match(app, new RegExp('<' + page + '[^>]+readOnly=\\{guestMode\\}'));
 }
 assert.match(app, /isNotificationsOpen && !guestMode && <NotificationCenter key=\{userId\}/);
-for (const action of ["setPage('schedule')", "setPage('decks')"]) assert.ok(text('CommandPalette').includes(action));
+assert.ok(text('CommandPalette').includes("setPage('schedule')"));
+assert.doesNotMatch(text('CommandPalette'), /decks/i);
 assert.match(app, /case "social": return guestMode\s*\? cataloguePage\s*:\s*<SocialPage/);
-assert.match(text('getPageFromPath'), /pathname === '\/discover'.+return 'search'/);
+assert.match(text('getPageFromPath'), /'\/discover'.+'\/decks'.+return 'search'/);
 assert.match(text('NotificationCenter'), /subscribeCommunityActivity\(db, appId, userId, authors/);
 assert.match(text('fetchMediaDetails'), /AbortSignal.timeout\(15_000\)/);
 assert.match(text('exportUserData'), /URL.revokeObjectURL\(url\)/);
 
 const headerTools = text('HeaderTools');
-for (const label of ['Schedule', 'Decks', 'Notifications']) assert.ok(headerTools.includes(`label: '${label}'`));
+for (const label of ['Schedule', 'Notifications']) assert.ok(headerTools.includes(`label: '${label}'`));
 assert.match(headerTools, /!guestMode \? \[\{ label: 'Notifications'/);
 assert.match(headerTools, /hidden items-center space-x-2 sm:flex/);
 assert.match(headerTools, /relative sm:hidden/);
@@ -97,7 +97,7 @@ const calls = [];
 const compiled = ts.transpile(text('HeaderTools') + '\nHeaderTools;', { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 });
 const component = runInNewContext(compiled, {
   React, motion: { button: 'button' },
-  ScheduleIcon: 'schedule-icon', DecksIcon: 'decks-icon', SearchIcon: 'search-icon', BellIcon: 'bell-icon', MenuIcon: 'menu-icon',
+  ScheduleIcon: 'schedule-icon', SearchIcon: 'search-icon', BellIcon: 'bell-icon', MenuIcon: 'menu-icon',
   useState: () => [open, value => { open = typeof value === 'function' ? value(open) : value; }],
   useRef: () => refs[refIndex++],
   useEffect: effect => { cleanup?.(); cleanup = effect(); },
@@ -118,10 +118,10 @@ const mobileMenu = () => find(render(), element => element.props.id === 'header-
 const trigger = find(render(), element => element.props['aria-label'] === 'More tools')[0];
 trigger.props.onClick();
 assert.equal(open, true);
-for (const [index, expected] of ['schedule', 'decks', 'notifications'].entries()) {
+for (const [index, expected] of ['schedule', 'notifications'].entries()) {
   open = true;
   const actions = find(mobileMenu(), element => element.type === 'button');
-  assert.equal(actions.length, 3);
+  assert.equal(actions.length, 2);
   actions[index].props.onClick();
   assert.equal(open, false, 'menu closes after an action');
   assert.equal(calls.at(-1), expected);
@@ -139,7 +139,7 @@ listeners.get('pointerdown')({ target: 'outside' });
 assert.equal(open, false);
 open = true;
 const guestMenu = find(render(true), element => element.props.id === 'header-tools-menu')[0];
-assert.equal(find(guestMenu, element => element.type === 'button').length, 2, 'guests cannot access notifications');
+assert.equal(find(guestMenu, element => element.type === 'button').length, 1, 'guests cannot access notifications');
 cleanup?.();
 assert.equal(listeners.size, 0, 'menu listeners are cleaned up');
 console.log('Official shell, mobile menu, and preview safety contracts passed (no Git history required).');

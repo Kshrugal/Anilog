@@ -140,18 +140,3 @@ export function analyze(entries: LibraryEntry[], overrides: Record<string, strin
   const median = scores.length ? (scores[Math.floor((scores.length - 1) / 2)] + scores[Math.ceil((scores.length - 1) / 2)]) / 2 : 0;
   return { minutes, episodes, chaptersRead, estimatedTitles, missingVnTime, missingAnimeTime, runtimeKnown, runtimeTotal, times, statuses, buckets, years, genres, undatedCompleted, mean, median, rated: scores.length, completedAnime: countCompletedAnime(completedAnimeListings, options.catalogue), completedAnimeListings: completedAnimeListings.length, completedVns: entries.filter(e => visualNovel(e) && statusOf(e) === 'completed').length, completedManga: entries.filter(e => mangaEntry(e) && statusOf(e) === 'completed').length, legacyCompletedGroups: new Set(completedAnimeListings.map(e => legacyGroup(e.title))).size, groups: [...groups.values()], memberships };
 }
-
-export function remainingAnime(entries: LibraryEntry[], catalogue: Catalogue = {}) {
-  let minutes = 0, unknown = 0;
-  for (const entry of entries.filter(e => !visualNovel(e) && !mangaEntry(e) && ['watching', 'paused', 'planned'].includes(statusOf(e)))) {
-    const { total, duration, film } = runtimeFor(entry, catalogue);
-    if (!total) { unknown++; continue; }
-    const progress = Math.floor(finite(entry.watchedEpisodes));
-    const skipped = film ? [] : parseFillerEpisodes(entry.skippedAnimeFiller) || [];
-    const remaining = Math.max(0, total - progress - countFillerEpisodes(skipped, total, progress));
-    if (!remaining) continue;
-    if (!duration) { unknown++; continue; }
-    minutes += remaining * duration;
-  }
-  return { minutes, unknown };
-}

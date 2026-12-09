@@ -12,14 +12,14 @@ const [app, pages, rules, vite, anilist] = await Promise.all([
 assert.doesNotMatch(app, /ScrambleText/, 'carousel headings must never use the unreliable scramble animation');
 assert.match(app, /NotificationCenter/, 'the header notification control must open a real inbox');
 assert.match(app, /SchedulePage/, 'the weekly airing schedule must remain routed');
-assert.match(app, /DecksPage/, 'community decks must remain routed');
+assert.doesNotMatch(app + pages, /DecksPage|New deck|Explore Community Decks/, 'the removed feature has no app entry points');
 assert.match(pages, /Select multiple/, 'the library must retain bulk-selection controls');
 assert.match(pages, /anilog_saved_views_/, 'saved library views must be persisted');
 assert.match(pages, /vnJournalFields\(journalToSave\)/, 'VN logs must save the journal and its aggregate tracking fields');
 assert.match(pages, /Contains spoilers/, 'social spoiler controls must be retained');
 assert.match(pages, /SocialActions/, 'social reactions and replies must be retained');
 assert.match(pages, /getAniListAiringSchedule/, 'the schedule must load live airing data');
-assert.match(pages, /Publish deck/, 'shareable deck creation must be retained');
+assert.match(pages, /feedHistory.current\?\.loadMore\(\)/, 'the activity feed can load older history');
 assert.match(pages, /setFollowing\(db, appId, currentUserId/, 'profile and inbox share the follow action');
 assert.doesNotMatch(pages, /batch\.update\(theirRef/, 'following must never attempt to write another user profile');
 assert.match(pages, /Stale 14d/, 'library attention filters must remain available');

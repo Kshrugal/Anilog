@@ -76,7 +76,6 @@ import {
   FileText as DocumentTextIcon,
   Bell as BellIcon,
   CalendarDays as ScheduleIcon,
-  Layers3 as DecksIcon,
   Menu as MenuIcon,
   X as CloseIcon,
 } from 'lucide-react';
@@ -122,7 +121,6 @@ const PAGE_PATHS = {
   search: '/search',
   social: '/social',
   schedule: '/schedule',
-  decks: '/decks',
   stats: '/stats',
   profile: '/profile',
 };
@@ -132,14 +130,13 @@ const PAGE_META = {
   search: ['Discover Anime, Manga & Visual Novels — AniLog', 'Search AniList and VNDB to find your next anime, manga, or visual novel.'],
   social: ['Anime Activity & Friends — AniLog', 'Explore community activity and public anime profiles on AniLog.'],
   schedule: ['Anime Airing Schedule — AniLog', 'See the next seven days of anime releases in your local timezone.'],
-  decks: ['Community Anime & VN Decks — AniLog', 'Explore and publish shareable curated anime and visual novel collections.'],
   stats: ['Your Stats — AniLog', 'Explore your library, watch and reading time, ratings, genres, and milestones.'],
   profile: ['Account Settings — AniLog', 'Manage your AniLog appearance, private journal, data, and favorites.'],
   user_profile: ['Community Profile — AniLog', 'View an AniLog community member’s public anime profile and library.'],
 };
 
 const getPageFromPath = (pathname) => {
-  if (pathname === '/discover' || pathname === '/discover/') return 'search';
+  if (['/discover', '/discover/', '/decks', '/decks/'].includes(pathname)) return 'search';
   if (pathname.startsWith('/users/')) return 'user_profile';
   return Object.entries(PAGE_PATHS).find(([, path]) => path === pathname)?.[0] || 'home';
 };
@@ -889,7 +886,6 @@ function CommandPalette({ isOpen, onClose, setPage, setThemeId, userId }) {
             { id: 'stats', label: 'Go to Stats', icon: <StatsIcon />, action: () => setPage('stats') },
             ...(userId ? [{ id: 'social', label: 'Go to Social', icon: <SocialIcon />, action: () => setPage('social') }] : []),
             { id: 'schedule', label: 'Open Airing Schedule', icon: <ScheduleIcon />, action: () => setPage('schedule') },
-            { id: 'decks', label: 'Explore Community Decks', icon: <DecksIcon />, action: () => setPage('decks') },
             { id: 'profile', label: 'Account settings', icon: <ProfileIcon />, action: () => setPage('profile') },
         ];
         
@@ -1070,7 +1066,6 @@ const HomePage = lazy(() => loadPages().then(module => ({ default: module.HomePa
 const SearchPage = lazy(() => loadPages().then(module => ({ default: module.SearchPage })));
 const SocialPage = lazy(() => loadPages().then(module => ({ default: module.SocialPage })));
 const SchedulePage = lazy(() => loadPages().then(module => ({ default: module.SchedulePage })));
-const DecksPage = lazy(() => loadPages().then(module => ({ default: module.DecksPage })));
 const StatsPage = lazy(() => loadPages().then(module => ({ default: module.StatsPage })));
 const ProfilePage = lazy(() => loadPages().then(module => ({ default: module.ProfilePage })));
 const UserProfilePage = lazy(() => loadPages().then(module => ({ default: module.UserProfilePage })));
@@ -1189,7 +1184,6 @@ function HeaderTools({ guestMode, setPage, onCommands, onNotifications, unreadNo
   const triggerRef = useRef(null);
   const tools = [
     { label: 'Schedule', Icon: ScheduleIcon, action: () => setPage('schedule') },
-    { label: 'Decks', Icon: DecksIcon, action: () => setPage('decks') },
     ...(!guestMode ? [{ label: 'Notifications', Icon: BellIcon, action: onNotifications, unread: unreadNotifications }] : []),
   ];
   const unreadDot = <span aria-hidden="true" className="absolute right-1 top-1 h-2 w-2 rounded-full bg-rose-400 ring-2 ring-[#0b0d10]" />;
@@ -1570,7 +1564,7 @@ export default function App() {
   }
 
   const renderPage = () => {
-    if (!db && ['social', 'decks', 'user_profile'].includes(page)) {
+    if (!db && ['social', 'user_profile'].includes(page)) {
       return <div className="py-24 text-center"><h1 className="text-xl font-bold text-white">Community unavailable</h1><p role="status" className="mt-3 text-sm text-gray-400">Discover and Schedule are still available.</p><button onClick={() => setPage('search')} className="mt-5 rounded-lg bg-white px-4 py-2.5 text-sm font-bold text-black">Open Discover</button></div>;
     }
     const cataloguePage = <SearchPage db={db} userId={userId} username={username} onConfetti={triggerConfetti} onSignIn={auth ? leaveGuestMode : undefined} onDismissSharedTitle={guestMode ? enterGuestMode : undefined} readOnly={guestMode} />;
@@ -1586,7 +1580,6 @@ export default function App() {
         ? cataloguePage
         : <SocialPage key={userId} db={db} userId={userId} username={username} showToast={showToast} openUserProfile={openUserProfile} />;
       case "schedule": return <SchedulePage db={db} userId={userId} username={username} readOnly={guestMode} />;
-      case "decks": return <DecksPage db={db} userId={userId} username={username} showToast={showToast} readOnly={guestMode} />;
       case "profile": return guestMode
         ? cataloguePage
         : <ProfilePage key={userId} db={db} userId={userId} username={username} setUsername={setUsername} showToast={showToast} openUserProfile={openUserProfile} />;
@@ -1601,7 +1594,7 @@ export default function App() {
     <ErrorBoundary>
       <MotionConfig reducedMotion={reducedMotion ? 'always' : 'never'}>
       <ThemeContext.Provider value={{ theme, setThemeId, viewMode, setViewMode, showTrail, setShowTrail, setPage, sidebarCollapsed, setSidebarCollapsed, density, setDensity, showQuickTip, setShowQuickTip, showAmbient, setShowAmbient, backdrop, setBackdrop, reduceEffects, setReduceEffects, solidSurfaces, setSolidSurfaces }}>
-      <div className="min-h-screen bg-[#050505] text-gray-100 font-sans flex flex-col relative overflow-hidden selection:bg-white/20" style={{ '--scene-accent': theme.scrollbarThumb } as React.CSSProperties}>
+      <div className="min-h-screen bg-[#050505] text-gray-100 font-sans flex flex-col relative overflow-x-clip selection:bg-white/20" style={{ '--scene-accent': theme.scrollbarThumb } as React.CSSProperties}>
         <ToastContainer toasts={toasts.filter(toast => !toast.action || (!guestMode && toast.action.userId === userId))} removeToast={removeToast} />
         <CommandPalette isOpen={isCmdOpen} onClose={() => setIsCmdOpen(false)} setPage={setPage} setThemeId={setThemeId} userId={guestMode ? null : userId} />
         
@@ -1654,8 +1647,8 @@ export default function App() {
               return (
                   <motion.button 
                       key={navItem}
-                      title={{home:"Home",search:"Discover",social:"Social",schedule:"Schedule",decks:"Decks",stats:"Stats"}[navItem]}
-                      aria-label={{home:"Home",search:"Discover",social:"Social",schedule:"Schedule",decks:"Decks",stats:"Stats"}[navItem]}
+                      title={{home:"Home",search:"Discover",social:"Social",schedule:"Schedule",stats:"Stats"}[navItem]}
+                      aria-label={{home:"Home",search:"Discover",social:"Social",schedule:"Schedule",stats:"Stats"}[navItem]}
                       aria-current={isActive ? "page" : undefined}
                       whileTap={{ scale: 0.96 }}
                       onClick={() => setPage(navItem)} 

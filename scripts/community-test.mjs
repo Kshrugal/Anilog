@@ -6,9 +6,11 @@ import ts from 'typescript';
 const source = await readFile(new URL('../services/community-activity.ts', import.meta.url), 'utf8');
 const code = ts.transpile(source.replace(/^import .*\n/m, '').replace(/^export /gm, ''), { target: ts.ScriptTarget.ES2022 });
 const listeners = [];
+let readHistory;
 const service = runInNewContext(code + '\n({ followedIds, followingPeople, groupProgressActivity, subscribeCommunityActivity });', {
   collection: (_db, path) => path, doc: (_db, path) => path, limit: count => ({ count }), orderBy: (...order) => ({ order }),
-  where: (...filter) => ({ filter }), query: (...args) => args,
+  where: (...filter) => ({ filter }), query: (...args) => args, startAfter: after => ({ after }),
+  getDocsFromServer: request => readHistory(request),
   onSnapshot: (request, ...args) => {
     const [callback, fail] = args.slice(-2);
     const listener = { request, callback, fail, stopped: false };
@@ -57,6 +59,36 @@ assert.ok(listeners.every(listener => listener.stopped));
 service.subscribeCommunityActivity({}, 'demo', '', [], 2, items => assert.equal(items.length, 0), assert.fail);
 assert.equal(listeners.length, 5);
 console.log('Community activity scope, merge order, empty state, and cleanup passed.');
+
+const states = [], historyFeed = [];
+const paging = service.subscribeCommunityActivity({}, 'demo', 'me', ['friend'], 25, items => historyFeed.push(items), assert.fail, state => states.push(state));
+listeners.at(-1).callback(profile(['me']));
+const activeFeed = listeners.at(-1);
+const recent = Array.from({ length: 25 }, (_, offset) => snapshot(`entry-${String(offset).padStart(3, '0')}`, 100 - offset, 0));
+activeFeed.callback(live(...recent));
+assert.equal(historyFeed.at(-1).length, 25);
+assert.equal(states.at(-1), 'idle');
+const olderDoc = snapshot('entry-025', 75, 0);
+readHistory = async request => {
+  assert.equal(request.find(item => item.after).after.id, recent.at(-1).id);
+  assert.equal(request.at(-1).count, 25);
+  return { docs: [olderDoc] };
+};
+await paging.loadMore();
+assert.equal(historyFeed.at(-1).at(-1).id, olderDoc.id);
+assert.equal(states.at(-1), 'end');
+listeners.find(listener => listener.request === 'artifacts/demo/public/data/users/friend' && !listener.stopped).callback(profile([]));
+assert.equal(historyFeed.at(-1).length, 0, 'changing visibility discards all older mutual-only pages');
+const followerFeed = listeners.at(-1);
+followerFeed.callback(live(...recent));
+let resolveHistory;
+readHistory = () => new Promise(resolve => { resolveHistory = resolve; });
+const pending = paging.loadMore();
+followerFeed.callback({ metadata: { fromCache: true }, docs: recent });
+resolveHistory({ docs: [olderDoc] });
+await pending;
+assert.equal(historyFeed.at(-1).length, 0, 'late authorized pages cannot repopulate an invalidated stream');
+paging();
 
 const chapter = (id, context, seconds) => ({ id, context, type: 'progress', userId: 'me', animeKitsuId: 'manga:30013', timestamp: { seconds } });
 const chapterGroup = service.groupProgressActivity([
