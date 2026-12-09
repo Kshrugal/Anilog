@@ -1,15 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { BarChart3, CalendarDays, ChevronDown, ClipboardList, Pencil, RotateCcw, Search, Settings2, Star, Timer, X, Clock3, Layers3, Check, BookOpen, Tv } from 'lucide-react';
+import { BarChart3, CalendarDays, ChevronDown, ClipboardList, Flag, Pencil, RotateCcw, Search, Settings2, Star, Timer, X, Clock3, Layers3, Check, BookOpen, Tv } from 'lucide-react';
 import { analyze, entryId, exactTime, remainingAnime, statusOf, visualNovel, mangaEntry, type LibraryEntry } from '../services/analytics';
 import { useFranchiseCatalogue } from './useFranchiseCatalogue';
 import { RuntimeAudit } from './RuntimeAudit';
+import { StatsHighlights, StatsRatings } from './StatsInsights';
 
 const hours = (minutes: number) => `${(minutes / 60).toLocaleString(undefined, { maximumFractionDigits: 1 })}h`;
 const button = 'px-3 py-2 rounded-lg text-sm transition-colors disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300';
 const input = 'anilog-control';
 const cover = (entry: LibraryEntry) => entry.imageUrl || entry.attributes?.posterImage?.small;
 const views = [
-  ['overview', 'Overview', BarChart3], ['franchises', 'Franchises', Layers3],
+  ['overview', 'Overview', BarChart3], ['highlights', 'Highlights', Flag], ['ratings', 'Ratings', Star], ['franchises', 'Franchises', Layers3],
   ['timeline', 'Timeline', CalendarDays], ['lab', 'Time Lab', Timer], ['runtimes', 'Runtimes', ClipboardList],
 ] as const;
 const formats = ['all', 'anime', 'manga', 'vn'];
@@ -136,6 +137,8 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
       {!timePending && (stats.missingAnimeTime > 0 || stats.missingVnTime > 0) && <p className="text-xs text-amber-200"><button className="min-h-8 underline underline-offset-4" onClick={() => { setShowMissingRuntimes(true); setTab('runtimes'); }}>{countLabel(stats.missingAnimeTime + stats.missingVnTime, 'title')} missing time data</button></p>}
     </>}
     {tab === 'runtimes' && <RuntimeAudit entries={filtered} times={stats.times} onSelect={onSelect} initialFilter={showMissingRuntimes ? 'missing' : 'all'} />}
+    {tab === 'highlights' && <StatsHighlights entries={filtered} stats={stats} catalogue={catalogue} onSelect={onSelect} />}
+    {tab === 'ratings' && <StatsRatings key={format} entries={filtered} onSelect={onSelect} />}
     {(tab === 'overview' || tab === 'franchises') && <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 items-center">
       <div className="flex flex-wrap items-center gap-2"><span className="text-xs text-gray-400">Group by</span>
         <div className="anilog-segments stats-nav-small" role="group" aria-label="Group franchises by">{(['universe', 'franchise'] as const).map(value => <button key={value} aria-pressed={grouping === value} onClick={() => setGrouping(value)}>{value === 'universe' ? 'Universe' : 'Series'}</button>)}</div>

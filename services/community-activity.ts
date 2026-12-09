@@ -1,4 +1,4 @@
-import { collection, doc, limit, onSnapshot, orderBy, query, where, type Firestore } from 'firebase/firestore';
+import { collection, doc, getDocsFromServer, limit, onSnapshot, orderBy, query, startAfter, where, type Firestore, type QueryDocumentSnapshot } from 'firebase/firestore';
 
 export function followedIds(friends: unknown[]) {
   return [...new Set(friends.map(friend => typeof friend === 'string' ? friend : (friend as { uid?: unknown } | null)?.uid)
@@ -78,19 +78,47 @@ export function groupProgressActivity(items: any[]) {
   return grouped.sort(compareActivity);
 }
 
-export function subscribeCommunityActivity(db: Firestore, appId: string, viewerId: string, authorIds: string[], count: number, onItems: (items: any[]) => void, onError: (error: Error) => void) {
+type HistoryState = 'idle' | 'loading' | 'end' | 'error';
+export function subscribeCommunityActivity(db: Firestore, appId: string, viewerId: string, authorIds: string[], count: number, onItems: (items: any[]) => void, onError: (error: Error) => void, onHistory?: (state: HistoryState) => void) {
   const ref = collection(db, `artifacts/${appId}/public/data/activity`);
-  if (!viewerId || !authorIds.length) { onItems([]); return () => {}; }
+  if (!viewerId || !authorIds.length) { onItems([]); return Object.assign(() => {}, { loadMore: async () => {} }); }
   const results = new Map<string, any[]>();
+  const history = new Map<string, Map<string, any>>();
+  const pages = new Map<string, { load: () => Promise<void>; boundary: () => any }>();
+  let visibleCount = count;
+  let groupedItems: any[] = [];
+  let stopped = false;
+  let loading = false;
+  let historyError = false;
+  const reportHistory = () => {
+    if (!stopped) onHistory?.(loading ? 'loading' : historyError ? 'error' : pages.size || groupedItems.length > visibleCount ? 'idle' : 'end');
+  };
   const publish = () => {
-    const unique = new Map([...results.values()].flat().map(item => [item.id, item]));
-    onItems(groupProgressActivity([...unique.values()]).slice(0, count));
+    const unique = new Map([...history.values()].flatMap(items => [...items.entries()]));
+    for (const items of results.values()) for (const item of items) unique.set(item.id, item);
+    groupedItems = groupProgressActivity([...unique.values()]);
+    onItems(groupedItems.slice(0, visibleCount));
   };
   const stops = [...new Set(authorIds)].map(authorId => {
     const own = authorId === viewerId;
     let scope: 'own' | 'followers' | 'mutual' | undefined;
     let stopActivity: (() => void) | undefined;
     let generation = 0;
+    let cursor: QueryDocumentSnapshot | undefined;
+    let live: QueryDocumentSnapshot[] = [];
+    let exhausted = false;
+    let historyEpoch = 0;
+    const toItem = (entry: QueryDocumentSnapshot) => ({ ...entry.data(), id: entry.id });
+    function clearAuthor() {
+      historyEpoch++;
+      pages.delete(authorId);
+      const hadHistory = history.delete(authorId);
+      cursor = undefined;
+      live = [];
+      exhausted = false;
+      if (results.delete(authorId) || hadHistory) publish();
+      reportHistory();
+    }
 
     function listen(nextScope: NonNullable<typeof scope>) {
       if (scope === nextScope) return;
@@ -98,26 +126,63 @@ export function subscribeCommunityActivity(db: Firestore, appId: string, viewerI
       stopActivity?.();
       scope = nextScope;
       // Discard legacy mutual-only items before switching to the follower query.
-      if (results.delete(authorId)) publish();
+      clearAuthor();
+      const constraints = own ? [where('userId', '==', viewerId), orderBy('timestamp', 'desc')]
+        : [where('userId', '==', authorId), where('sharedBy', '==', authorId),
+          ...(nextScope === 'followers' ? [where('audience', '==', FOLLOWER_ACTIVITY_AUDIENCE)] : [])];
+      const liveLimit = own ? Math.max(count, 100) : Math.max(count, 25);
+      async function loadPage() {
+        const after = cursor || live.at(-1);
+        if (!after) return;
+        const epoch = historyEpoch;
+        try {
+          const page = await getDocsFromServer(query(ref, ...constraints, startAfter(after), limit(25)));
+          if (generation !== currentGeneration || epoch !== historyEpoch || stopped) return;
+          const items = history.get(authorId) || new Map();
+          for (const entry of page.docs) items.set(entry.id, toItem(entry));
+          history.set(authorId, items);
+          cursor = page.docs.at(-1) || after;
+          exhausted = page.docs.length < 25;
+          if (exhausted) pages.delete(authorId);
+        } catch (error) {
+          if (generation !== currentGeneration || epoch !== historyEpoch || stopped) return;
+          if (error.code === 'permission-denied') {
+            clearAuthor();
+            if (nextScope === 'mutual') listen('followers');
+          } else historyError = true;
+        }
+      }
       stopActivity = onSnapshot(
-        own ? query(ref, where('userId', '==', viewerId), orderBy('timestamp', 'desc'), limit(Math.max(count, 100)))
-          : query(ref, where('userId', '==', authorId), where('sharedBy', '==', authorId),
-            ...(nextScope === 'followers' ? [where('audience', '==', FOLLOWER_ACTIVITY_AUDIENCE)] : []),
-            limit(Math.max(count, 25))),
+        query(ref, ...constraints, limit(liveLimit)),
         { includeMetadataChanges: true },
         snapshot => {
           if (generation !== currentGeneration) return;
           // Require server authorization before showing another account's activity.
           if (!own && snapshot.metadata.fromCache) {
-            if (results.delete(authorId)) publish();
+            clearAuthor();
             return;
           }
-          results.set(authorId, snapshot.docs.map(entry => ({ ...entry.data(), id: entry.id })));
+          if (onHistory) {
+            const oldest = snapshot.docs.at(-1);
+            const currentIds = new Set(snapshot.docs.map(entry => entry.id));
+            const archived = history.get(authorId) || new Map();
+            for (const entry of live) {
+              if (currentIds.has(entry.id)) archived.delete(entry.id);
+              else if (snapshot.docs.length === liveLimit && oldest
+                && (own ? compareActivity(toItem(entry), toItem(oldest)) > 0 : entry.id > oldest.id)) archived.set(entry.id, toItem(entry));
+              else archived.delete(entry.id);
+            }
+            history.set(authorId, archived);
+            live = snapshot.docs;
+            if (!exhausted && live.length === liveLimit) pages.set(authorId, { load: loadPage, boundary: () => toItem(cursor || live.at(-1)) });
+            else pages.delete(authorId);
+          }
+          results.set(authorId, snapshot.docs.map(toItem));
           publish();
+          reportHistory();
         }, error => {
           if (generation !== currentGeneration) return;
-          results.delete(authorId);
-          publish();
+          clearAuthor();
           if (nextScope === 'mutual' && error.code === 'permission-denied') listen('followers');
           else if (own || error.code !== 'permission-denied') onError(error);
         },
@@ -140,5 +205,21 @@ export function subscribeCommunityActivity(db: Firestore, appId: string, viewerI
     });
     return () => { generation++; stopProfile(); stopActivity?.(); };
   });
-  return () => stops.forEach(stop => stop());
+  const stop = () => { stopped = true; stops.forEach(cancel => cancel()); };
+  return Object.assign(stop, {
+    async loadMore() {
+      if (loading || stopped || (!pages.size && groupedItems.length <= visibleCount)) return;
+      loading = true;
+      if (!historyError) visibleCount += 25;
+      historyError = false;
+      reportHistory();
+      const threshold = groupedItems[visibleCount - 1];
+      const readers = [...pages.values()].filter(page => !threshold || compareActivity(page.boundary(), threshold) < 0);
+      for (let offset = 0; offset < readers.length && !stopped; offset += 8) {
+        await Promise.all(readers.slice(offset, offset + 8).map(page => page.load()));
+      }
+      loading = false;
+      if (!stopped) { publish(); reportHistory(); }
+    },
+  });
 }
