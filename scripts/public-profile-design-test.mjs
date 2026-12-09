@@ -25,6 +25,11 @@ const bioBody = bioTree.statements.filter(n => !ts.isImportDeclaration(n)).map(n
 const { ProfileBio } = new Function('React', `${compile(bioBody)};return {ProfileBio};`)(React);
 const bindings = { React, ProfileBio, IdentityImage: () => null, useState: initial => [initial, () => {}], ...profile, ...iconBindings, AnimeCard: ({ anime }) => React.createElement('div', { 'data-tile': anime.title }, anime.title) };
 const ui = new Function(...Object.keys(bindings), `${compile(uiBody)};return {PublicProfileHeader,PublicProfileOverview,ProfileOwnerTools,ProfileIntroduction};`)(...Object.values(bindings));
+const compareSource = await readFile(new URL('../features/ProfileCompare.tsx', import.meta.url), 'utf8');
+const compareTree = ts.createSourceFile('ProfileCompare.tsx', compareSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const compareBody = compareTree.statements.filter(n => !ts.isImportDeclaration(n)).map(n => n.getText(compareTree).replace(/^export /, '')).join('\n');
+const compareBindings = { React, ...profile, ArrowUpRight: icons.ArrowUpRight, BookOpen: icons.BookOpen, Scale: icons.Scale, Star: icons.Star, useMemo: React.useMemo, useState: React.useState };
+const ProfileCompare = new Function(...Object.keys(compareBindings), `${compile(compareBody)};return ProfileCompare;`)(...Object.values(compareBindings));
 const entries = [
   { id: '1', kitsuId: '1', title: 'Watching fixture', status: 'watching', totalEpisodes: 12, watchedEpisodes: 3, imageUrl: 'https://example.test/anime.jpg' },
   { id: 'v1', kitsuId: 'v1', title: 'Reading fixture', status: 'watching', watchedEpisodes: 5, imageUrl: 'https://example.test/vn.jpg' },
@@ -87,12 +92,12 @@ function renderProfile(state, props = {}) {
   const names = component.body.statements.filter(ts.isVariableStatement).flatMap(s => [...s.declarationList.declarations]).filter(n => ts.isArrayBindingPattern(n.name) && n.initializer?.expression?.getText(ast) === 'useState').map(n => n.name.elements[0].name.text);
   let index = 0;
   const values = { loadedTarget: { targetUid: 'friend', currentUserId: 'me', readOnly: false }, libraryEntries: entries, loading: false, activityLoading: false, ...state };
-  const bound = { React, ...profile, ...analytics, ...identity, ...ui, appId: 'test', IdentityShowcase: () => null, ProfileBio, useProfileIdentity: () => ({ identity: state.identity || identity.defaultIdentity(), revision: 0, loading: false, error: '' }), useState: initial => { const name = names[index++]; return [Object.hasOwn(values, name) ? values[name] : typeof initial === 'function' ? initial() : initial, () => {}]; }, useMemo: callback => callback(), useEffect() {}, useContext: () => ({ theme: {} }), ThemeContext: {},
+  const bound = { React, ...profile, ...analytics, ...identity, ...ui, ProfileCompare, appId: 'test', IdentityShowcase: () => null, ProfileBio, useProfileIdentity: () => ({ identity: state.identity || identity.defaultIdentity(), revision: 0, loading: false, error: '' }), useState: initial => { const name = names[index++]; return [Object.hasOwn(values, name) ? values[name] : typeof initial === 'function' ? initial() : initial, () => {}]; }, useMemo: callback => callback(), useEffect() {}, useContext: () => ({ theme: {} }), ThemeContext: {},
     useFranchiseCatalogue: () => ({ catalogue: {}, state: { loading: false } }),
     AnalyticsDashboard: props => React.createElement('div', { 'data-public-statistics': props.title, 'data-editable': String(props.editableGroups), 'data-counted-minutes': analytics.analyze(props.entries).minutes }),
     ProfileIdentityEditor: () => React.createElement('div', { 'data-profile-editor': 'open' }),
     ActivityHeatmap: () => React.createElement('div'), groupProgressActivity: items => items, LockIcon: icons.Lock, SettingsIcon: icons.Settings, LogoutIcon: icons.LogOut,
-    AnimeDetailsModal: props => React.createElement('div', { 'data-log-owner': props.ownerId, 'data-log-read-only': String(props.readOnly), 'data-shared-progress': props.sharedProgress?.username, 'data-preview-filler': props.visitorPreviewLog?.skippedAnimeFiller }),
+    AnimeDetailsModal: props => React.createElement('div', { 'data-log-owner': props.ownerId, 'data-log-read-only': String(props.readOnly), 'data-shared-progress': props.sharedProgress?.username, 'data-preview-filler': props.visitorPreviewLog?.skippedAnimeFiller, 'data-log-title': props.anime.kitsuId }),
   };
   const Page = new Function(...Object.keys(bound), `${compile(component.getText(ast).replace(/^export /, ''))};return UserProfilePage;`)(...Object.values(bound));
   return renderToStaticMarkup(React.createElement(Page, { db: {}, currentUserId: 'me', targetUser: { uid: 'friend', username: 'Friend' }, readOnly: false, ...props }));
@@ -115,6 +120,18 @@ test('a member can track a title from another profile in their own log', () => {
   assert.match(renderProfile(state), /data-log-owner="me" data-log-read-only="false" data-shared-progress="Friend"/);
   assert.match(renderProfile({ ...state, loadedTarget: { targetUid: 'friend', currentUserId: null, readOnly: true } }, { currentUserId: null, readOnly: true }), /data-log-owner="friend" data-log-read-only="true"/);
   assert.doesNotMatch(renderProfile({ ...state, libraryPrivate: true }), /data-log-owner/);
+});
+test('Compare shows score coverage and opens the matching log from the viewer’s own provider', () => {
+  const theirs = profile.profileEntry({ id: 'anilist:20', title: 'Naruto', score: 9, status: 'completed', totalEpisodes: 220, watchedEpisodes: 220 });
+  const mine = profile.profileEntry({ id: '11', anilistId: 20, title: 'Naruto', score: 8.5, status: 'watching', totalEpisodes: 220, watchedEpisodes: 120 });
+  const state = { tab: 'compare', libraryEntries: [theirs], myList: [mine], selectedAnimeData: theirs, selectedOwnerId: 'friend' };
+  const html = renderProfile(state);
+  assert.match(html, /Rated by both/);
+  assert.match(html, /Average score gap/);
+  assert.match(html, /8.5\/10/);
+  assert.match(html, /120 \/ 220 eps/);
+  assert.match(html, /data-log-title="11"/);
+  assert.doesNotMatch(renderProfile({ ...state, libraryPrivate: true }), /Shared library|Average score gap/);
 });
 test('default bio renders exactly once and a deliberately reordered bio keeps its position', () => {
   const value = identity.defaultIdentity(); value.bio = 'Unique introduction fixture';

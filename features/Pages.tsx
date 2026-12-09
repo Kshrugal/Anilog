@@ -102,6 +102,7 @@ import { LibraryGrid } from './LibraryGrid';
 import { AccountAppearance } from './AccountAppearance';
 import { resumeQueue, libraryStatusCounts, homeStatusLabel, normalizeSavedViews } from '../services/home-library';
 import { PublicProfileHeader, PublicProfileOverview, ProfileOwnerTools } from './PublicProfile';
+import { ProfileCompare } from './ProfileCompare';
 import { analyze, runtimeFor, timeFor, exactTime } from '../services/analytics';
 import { formatFillerEpisodes, parseFillerEpisodes } from '../services/anime-filler';
 import { AnimeFillerEditor } from './AnimeFillerEditor';
@@ -110,7 +111,7 @@ import { useProfileIdentity } from './useProfileIdentity';
 import { ProfileIdentityEditor } from './ProfileIdentityEditor';
 import { ProfileBio } from './ProfileBio';
 import { ACCENTS, type SharedFillerSelection } from '../services/profile-identity';
-import { PROFILE_STATUSES, profileEntry, profileLibrary, profileMediaId, profileMediaType, profileIsVn, profileProgress } from '../services/profile';
+import { PROFILE_STATUSES, compareProfileLibraries, isLegacyCompareAnime, profileEntry, profileLibrary, profileMediaId, profileMediaType, profileIsVn, profileProgress } from '../services/profile';
 import { IdentityShowcase } from './ProfileShowcases';
 
 export function AuthPage({ db, setPage, showToast, onContinueGuest }) {
@@ -2675,7 +2676,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
     const canEditOwnLog = Boolean(currentUserId) && !readOnly && !visitorPreview;
     const [loadedTarget, setLoadedTarget] = useState(null);
     const [libraryEntries, setList] = useState([]);
-    const [myList, setMyList] = useState([]);
+    const [myList, setMyList] = useState(null);
     const [loading, setLoading] = useState(true);
     const [status, setStatus] = useState("all");
     const [tab, setTab] = useState("overview"); // 'overview', 'library', 'compare'
@@ -2689,6 +2690,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
     const [activityError, setActivityError] = useState('');
     const [compareLoading, setCompareLoading] = useState(false);
     const [compareError, setCompareError] = useState('');
+    const [compareAttempt, setCompareAttempt] = useState(0);
     const [refresh, setRefresh] = useState(0);
     const [friendBusy, setFriendBusy] = useState(false);
     const [searchQuery, setSearchQuery] = useState(""); 
@@ -2709,7 +2711,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
         let isMounted = true;
         setLoadedTarget({ targetUid, currentUserId, readOnly, visitorPreview });
         setList([]);
-        setMyList([]);
+        setMyList(null);
         setLoading(true);
         setLoadError('');
         setActivityData([]);
@@ -2770,18 +2772,24 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
     }, [db, targetUid, currentUserId, readOnly, refresh, visitorPreview, visitor]);
 
     useEffect(() => {
-        setMyList([]);
+        setMyList(null);
         setCompareError('');
         setCompareLoading(false);
         if (tab !== 'compare' || loading || libraryPrivate || loadError || readOnly || !currentUserId || targetUid === currentUserId) return;
         let isMounted = true;
         setCompareLoading(true);
-        getDocs(collection(db, `artifacts/${appId}/public/data/users/${currentUserId}/animeList`)).then(snapshot => {
-            if (isMounted) setMyList(snapshot.docs.map(d => profileEntry({ ...d.data(), id: d.id })));
-        }).catch(() => { if (isMounted) setCompareError('Unable to load comparison.'); })
-            .finally(() => { if (isMounted) setCompareLoading(false); });
-        return () => { isMounted = false; };
-    }, [db, tab, targetUid, currentUserId, readOnly, loading, libraryPrivate, loadError, refresh]);
+        const stop = onSnapshot(collection(db, `artifacts/${appId}/public/data/users/${currentUserId}/animeList`), { includeMetadataChanges: true }, snapshot => {
+            if (!isMounted || snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+            setMyList(snapshot.docs.map(d => profileEntry({ ...d.data(), id: d.id })));
+            setCompareLoading(false);
+        }, () => {
+            if (!isMounted) return;
+            setMyList(null);
+            setCompareError('Unable to load your library for comparison.');
+            setCompareLoading(false);
+        });
+        return () => { isMounted = false; stop(); };
+    }, [db, tab, targetUid, currentUserId, readOnly, loading, libraryPrivate, loadError, refresh, compareAttempt]);
 
     const openEntry = (entry) => {
         const id = profileMediaId(entry);
@@ -2810,7 +2818,11 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
         }
     };
 
-    const { catalogue, state: runtimeState } = useFranchiseCatalogue(libraryPrivate || loadError ? [] : list);
+    const canCompare = !readOnly && Boolean(currentUserId) && targetUid !== currentUserId && !libraryPrivate && !loadError;
+    const compareOpen = tab === 'compare' && canCompare;
+    const legacy = compareOpen && myList ? myList.filter(isLegacyCompareAnime) : [];
+    const matchingLegacy = compareOpen && (legacy.length > 0 || list.some(isLegacyCompareAnime));
+    const { catalogue, state: runtimeState, retry: retryCatalogue } = useFranchiseCatalogue(libraryPrivate || loadError ? [] : [...list, ...legacy]);
     const stats = useMemo(() => {
         const summary = analyze(list, {}, false, { catalogue });
         const completed = summary.statuses.completed;
@@ -2825,32 +2837,9 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
         };
     }, [list, catalogue, runtimeState.loading]);
 
-    const compatibility = useMemo(() => {
-        if (loading || !myList.length || !list.length || targetUid === currentUserId) return null;
-        
-        const myIds = new Set(myList.map(a => a.kitsuId));
-        const shared = list.filter(a => myIds.has(a.kitsuId));
-        
-        let scoreDiffSum = 0;
-        let scoredCount = 0;
-        
-        shared.forEach(friendItem => {
-             const myItem = myList.find(m => m.kitsuId === friendItem.kitsuId);
-             if(friendItem.score > 0 && myItem.score > 0) {
-                 scoreDiffSum += Math.abs(friendItem.score - myItem.score);
-                 scoredCount++;
-             }
-        });
-
-        const avgDiff = scoredCount > 0 ? scoreDiffSum / scoredCount : 0;
-        const tasteScore = Math.max(0, 100 - (avgDiff * 20));
-        
-        return {
-            sharedCount: shared.length,
-            tasteScore: scoredCount > 0 ? tasteScore.toFixed(0) : "N/A",
-            sharedList: shared
-        };
-    }, [list, myList, loading, targetUid, currentUserId]);
+    const comparison = useMemo(() => compareOpen && myList ? compareProfileLibraries(myList, list, catalogue) : null, [compareOpen, myList, list, catalogue]);
+    const selectedOwnLog = selectedAnimeData ? comparison?.titles.find(pair => profileMediaId(pair.theirs) === profileMediaId(selectedAnimeData))?.mine : undefined;
+    const modalEntry = selectedOwnLog || selectedAnimeData;
 
     const { items: filtered, counts } = useMemo(() => profileLibrary(list, mediaFilter, status, searchQuery, sort), [list, mediaFilter, status, searchQuery, sort]);
     const statusLabel = (value) => value === 'watching' ? (mediaFilter === 'anime' ? 'Watching' : mediaFilter === 'all' ? 'Watching / Reading' : 'Reading') : value === 'all' ? 'All statuses' : value;
@@ -2865,7 +2854,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
     {targetUid === currentUserId && !readOnly && <ProfileOwnerTools preview={visitorPreview} busy={loading || identityState.loading || !!identityState.error} onPreview={() => setVisitorPreview(value => !value)} onCustomize={() => setEditingIdentity(true)} onAccount={() => setPage('profile')} onLogout={onLogout} />}
     {showSavedFillerNotice && !loading && !libraryPrivate && <p className="text-sm text-gray-300">Filler totals in this preview come from your saved log.</p>}
     {editingIdentity && !visitor && !loading && !identityState.loading && !identityState.error && <ProfileIdentityEditor db={db} appId={appId} uid={currentUserId} name={targetUsername} initial={identity} revision={identityState.revision} entries={list} libraryPublic={targetLibraryPublic} onClose={() => setEditingIdentity(false)} onSaved={result => { setEditingIdentity(false); showToast(result.cleanupPending ? 'Profile saved. Image cleanup will retry next time.' : 'Profile saved.'); }} />}
-    <PublicProfileHeader identity={identity} name={targetUsername} entries={list} stats={stats} privateLibrary={libraryPrivate} loading={loading} tab={tab} onTab={setTab} onBack={() => setPage('social')} onRefresh={() => setRefresh(value => value + 1)} canFollow={targetUid !== currentUserId && currentUserId && !readOnly} following={isFriend} followBusy={friendBusy} onFollow={handleFriendAction} canCompare={targetUid !== currentUserId && currentUserId && !readOnly} />
+    <PublicProfileHeader identity={identity} name={targetUsername} entries={list} stats={stats} privateLibrary={libraryPrivate} loading={loading} tab={tab} onTab={setTab} onBack={() => setPage('social')} onRefresh={() => setRefresh(value => value + 1)} canFollow={targetUid !== currentUserId && currentUserId && !readOnly} following={isFriend} followBusy={friendBusy} onFollow={handleFriendAction} canCompare={canCompare && !loading} />
     {loadError && <p role="alert" className="text-rose-300">{loadError}</p>}
     {libraryPrivate && <div className="border-y border-white/10 py-12 text-center"><LockIcon className="mx-auto h-6 w-6 text-gray-600" /><p className="mt-3 font-semibold text-white">This library isn’t shared with you</p></div>}
     {tab === 'overview' && <div className="flex flex-col gap-9">
@@ -2915,44 +2904,18 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
                 </div>
             )}
     {tab === 'stats' && !libraryPrivate && !loadError && (loading ? <p role="status" className="py-12 text-gray-400">Loading statistics…</p> : <AnalyticsDashboard key={targetUid} entries={list} userId={targetUid} title={visitor ? `${targetUsername}'s Statistics` : 'Your Stats'} editableGroups={!visitor} onSelect={openEntry} />)}
-    {tab === "compare" && !libraryPrivate && !readOnly && currentUserId && targetUid !== currentUserId && (
-                <div className="space-y-6">
-                    {compareLoading && <p role="status" className="text-gray-400">Loading comparison...</p>}
-                    {compareError && <p role="alert" className="text-red-300">{compareError}</p>}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div className="bg-white/5 p-8 rounded-3xl border border-white/5 text-center">
-                            <p className="text-gray-400 text-xs font-bold uppercase mb-2 tracking-widest">Shared Titles</p>
-                            <p className="text-5xl font-black text-white">{compatibility?.sharedCount || 0}</p>
-                        </div>
-                        <div className="bg-white/5 p-8 rounded-3xl border border-white/5 text-center">
-                            <p className="text-gray-400 text-xs font-bold uppercase mb-2 tracking-widest">Taste Match</p>
-                            <p className={`text-5xl font-black ${Number(compatibility?.tasteScore) > 80 ? "text-green-400" : "text-blue-400"}`}>{compatibility && compatibility.tasteScore !== 'N/A' ? `${compatibility.tasteScore}%` : 'N/A'}</p>
-                        </div>
-                    </div>
-                    
-                    <h4 className="text-white font-bold mb-4 flex items-center gap-2 text-xl"><HeartIcon className="text-red-500" /> Shared Titles</h4>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-4">
-                        {compatibility?.sharedList.length > 0 ? (
-                            compatibility.sharedList.map(a => (
-                                <div key={a.id}>
-                                    <AnimeCard anime={a} onCardClick={() => openEntry(a)} viewMode="grid" />
-                                    {profileMediaType(a) === 'manga' && <p className="mt-1 text-xs text-gray-400">Manga</p>}
-                                    <div className="flex justify-between text-xs px-2 mt-2 font-bold bg-white/5 p-2 rounded-lg">
-                                        <span className="text-gray-400">Them: <span className="text-white">{a.score || '-'}</span></span>
-                                        <span className="text-gray-400">You: <span className="text-white">{myList.find(m => m.kitsuId === a.kitsuId)?.score || '-'}</span></span>
-                                    </div>
-                                </div>
-                            ))
-                        ) : (
-                            <p className="text-gray-500 text-sm col-span-full">{compareLoading ? 'Loading shared titles...' : compareError || 'No shared titles found.'}</p>
-                        )}
-                    </div>
-                </div>
-            )}
+    {compareOpen && (compareError
+        ? <div role="alert" className="stats-panel flex flex-wrap items-center gap-3 text-sm text-rose-200">{compareError}
+            <button type="button" className="anilog-control" onClick={() => setCompareAttempt(value => value + 1)}>Retry comparison</button>
+          </div>
+        : compareLoading || loading || !comparison
+          ? <p role="status" className="py-10 text-sm text-gray-300">Loading comparison…</p>
+          : <ProfileCompare comparison={comparison} friendName={targetUsername || 'Friend'} onSelect={openEntry}
+              checking={matchingLegacy && runtimeState.loading} retryMatching={matchingLegacy && runtimeState.error ? retryCatalogue : undefined} />)}
     {selectedAnimeData && selectedOwnerId === targetUid && !libraryPrivate && (
                 <AnimeDetailsModal
-                    key={selectedAnimeData.kitsuId || selectedAnimeData.id}
-                    anime={selectedAnimeData} 
+                    key={modalEntry.kitsuId || modalEntry.id}
+                    anime={modalEntry}
                     onClose={() => { setSelectedAnimeData(null); setSelectedOwnerId(null); }}
                     db={db} 
                     userId={currentUserId} 

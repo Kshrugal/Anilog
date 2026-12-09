@@ -15,7 +15,7 @@ const analyticsUrl = `data:text/javascript;base64,${Buffer.from(analyticsSource)
 const helpers = await import(analyticsUrl);
 const insightSource = await readFile(new URL('../services/stats-insights.ts', import.meta.url), 'utf8');
 const insights = await import(`data:text/javascript;base64,${Buffer.from(compile(insightSource).replace("from './analytics'", `from '${analyticsUrl}'`)).toString('base64')}`);
-const { analyze, timeFor, suggestedGroup, remainingAnime } = helpers;
+const { analyze, timeFor, suggestedGroup } = helpers;
 const entries = [
   { id: '1', title: 'Story', status: 'completed', totalEpisodes: '12', watchedEpisodes: '99', durationMinutes: 20, score: 8.5, completedAt: '2026-11-01', repeatCount: 2 },
   { id: '2', title: 'Story Season 2', status: 'completed', totalEpisodes: 12, score: 9.4 },
@@ -73,8 +73,7 @@ test('valid completion dates only; custom groups cannot change title counts or m
   assert.equal(JSON.stringify(entries), before);
   assert.equal(suggestedGroup('Story II'), 'Story'); assert.equal(suggestedGroup('星'), '星');
 });
-test('backlog excludes VNs and finished/dropped titles; missing totals stay unknown', () => {
-  assert.deepEqual(remainingAnime([...entries, { status: 'watching' }]), { minutes: 0, unknown: 2 });
+test('empty analytics stay finite', () => {
   const empty = analyze([]); assert.equal(empty.mean, 0); assert.equal(empty.median, 0); assert.equal(empty.minutes, 0);
 });
 test('manga context cannot inflate completed anime, episode counts, or anime queue time', () => {
@@ -82,7 +81,6 @@ test('manga context cannot inflate completed anime, episode counts, or anime que
   const result = analyze([manga]);
   assert.equal(result.completedAnime, 0); assert.equal(result.completedManga, 1); assert.equal(result.episodes, 0); assert.equal(result.minutes, 0);
   assert.equal(result.chaptersRead, 700);
-  assert.equal(remainingAnime([{ ...manga, status: 'watching' }]).minutes, 0);
 });
 const dashboardSource = await readFile(new URL('../features/Analytics.tsx', import.meta.url), 'utf8');
 const tree = ts.createSourceFile('Analytics.tsx', dashboardSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -91,22 +89,20 @@ const body = tree.statements.slice(declarations).map(n => n.getText(tree).replac
 const insightUI = await readFile(new URL('../features/StatsInsights.tsx', import.meta.url), 'utf8');
 const insightTree = ts.createSourceFile('StatsInsights.tsx', insightUI, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const insightBody = insightTree.statements.filter(node => !ts.isImportDeclaration(node)).map(node => node.getText(insightTree).replace(/^export /, '')).join('\n');
-const insightBindings = { React, ...helpers, ...insights, ArrowUpRight: icons.ArrowUpRight, Clock3: icons.Clock3,
-  CalendarDays: icons.CalendarDays, Flag: icons.Flag, Star: icons.Star, useMemo: React.useMemo, useState: React.useState };
-const insightViews = new Function(...Object.keys(insightBindings), `${compile(insightBody)}\nreturn {StatsHighlights,StatsRatings};`)(...Object.values(insightBindings));
+const insightBindings = { React, ...helpers, ...insights, ArrowUpRight: icons.ArrowUpRight, Star: icons.Star, useMemo: React.useMemo, useState: React.useState };
+const insightViews = new Function(...Object.keys(insightBindings), `${compile(insightBody)}\nreturn {StatsRatings};`)(...Object.values(insightBindings));
 function render(tab, format = 'all', data = entries, { editableGroups = true, preferences } = {}) {
   let index = 0;
   const state = { 1: tab, ...(format ? { 3: format } : {}) };
   const iconBindings = Object.fromEntries(dashboardSource.match(/import \{([^}]+)\} from 'lucide-react'/)[1].split(',').map(name => name.trim()).map(name => [name, icons[name]]));
   const binding = { React, ...helpers, ...iconBindings, useFranchiseCatalogue: () => ({ catalogue: {}, state: { loading: false, done: 0, total: data.length }, retry() {} }), useEffect() {}, useMemo: callback => callback(), useState: initial => [Object.hasOwn(state, index) ? state[index++] : (index++, typeof initial === 'function' ? initial() : initial), () => {}], localStorage: { getItem: key => key === 'anilog:stats-view:test' ? JSON.stringify(preferences) : '{}' } };
   const js = compile(body).replace(/export \{\};?/, '');
-  binding.RuntimeAudit = () => React.createElement('div', null, 'Runtime audit');
   Object.assign(binding, insightViews);
   const Dashboard = new Function(...Object.keys(binding), `${js}\nreturn AnalyticsDashboard;`)(...Object.values(binding));
   return renderToStaticMarkup(React.createElement(Dashboard, { entries: data, userId: 'test', editableGroups, onSelect() {} }));
 }
 test('all analytics tabs render real fixture and empty states without invalid numbers', () => {
-  for (const tab of ['overview', 'highlights', 'ratings', 'franchises', 'timeline', 'lab', 'runtimes']) for (const data of [entries, []]) {
+  for (const tab of ['overview', 'ratings', 'franchises', 'timeline']) for (const data of [entries, []]) {
     const html = render(tab, 'all', data); assert.ok(!/NaN|Infinity/.test(html)); assert.match(html, /Counting &amp; estimates/);
   }
   assert.match(render('overview'), /stats-score-chart/);
@@ -114,29 +110,20 @@ test('all analytics tabs render real fixture and empty states without invalid nu
   assert.match(render('overview'), /stats-time-tile/);
   assert.match(render('overview'), /class="stats-media"/);
   assert.match(render('franchises'), /Edit group for Story/);
-  assert.match(render('lab'), /Daily minutes/);
   assert.match(render('timeline'), /Completion year/);
   assert.match(render('timeline'), /datetime="2026-11-01"/i);
 });
-test('highlights use real finish dates and filler-adjusted time for started titles', () => {
-  const nearFinish = { id: 'short-finish', title: 'Nearly done', status: 'paused', watchedEpisodes: 8, totalEpisodes: 10, durationMinutes: 24, skippedAnimeFiller: '9' };
-  const pool = [...entries, nearFinish];
-  const data = insights.libraryHighlights(pool, analyze(pool), {});
-  assert.deepEqual(data.busiest, ['2026-11', 1]);
-  assert.equal(data.milestones[0].entry.title, 'Story');
-  assert.equal(data.nearFinish.find(row => row.entry.id === nearFinish.id).minutes, 24);
-  assert.match(render('highlights', 'all', pool), /24m estimated left/);
-  assert.match(render('highlights', 'all', pool), /Completion milestones/);
-  assert.match(render('ratings'), /Unrated finishes/);
+test('removed stats tabs have no navigation links and rating shelves remain available', () => {
+  const html = render('ratings');
+  assert.match(html, /Unrated finishes/);
+  assert.doesNotMatch(html, /Highlights|Time Lab|Runtimes|Runtime audit/);
   assert.equal(insights.ratingBreakdown(entries).find(row => row.media === 'Visual novels').unratedCompleted, 1);
 });
-test('saved Stats preferences are opt-in and own-account only; reading filters explain the anime forecast', () => {
+test('saved Stats preferences are opt-in and own-account only', () => {
   const preferences = { remember: true, format: 'manga', daily: 75, repeats: true };
-  const owner = render('lab', null, entries, { preferences });
-  assert.match(owner, /View anime queue/);
+  const owner = render('overview', null, entries, { preferences });
   assert.match(owner, /Rewatches included/);
-  const visitor = render('lab', null, entries, { preferences, editableGroups: false });
-  assert.match(visitor, /aria-label="Daily minutes"[^>]*value="45"/);
+  const visitor = render('overview', null, entries, { preferences, editableGroups: false });
   assert.doesNotMatch(visitor, /Remember my Stats preferences|Rewatches included/);
   assert.doesNotMatch(render('franchises', 'all', entries, { editableGroups: false }), /Edit group for/);
 });

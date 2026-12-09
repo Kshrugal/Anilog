@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import React from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
-import * as icons from 'lucide-react';
 import ts from 'typescript';
 const compile = text => ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.React } }).outputText;
 const toUrl = text => `data:text/javascript;base64,${Buffer.from(compile(text)).toString('base64')}`;
@@ -12,7 +9,7 @@ const fillerUrl = toUrl(await readFile(new URL('../services/anime-filler.ts', im
 const helpers = await import(toUrl((await readFile(new URL('../services/analytics.ts', import.meta.url), 'utf8'))
   .replace("from './franchises'", `from '${franchises}'`).replace("from './anime-filler'", `from '${fillerUrl}'`)));
 const { animeFillerGuide, parseFillerEpisodes, countFillerEpisodes, formatFillerEpisodes } = await import(fillerUrl);
-const { analyze, timeFor, runtimeFor, exactTime, remainingAnime } = helpers;
+const { analyze, timeFor, runtimeFor, exactTime } = helpers;
 const filmIds = [2593, 3782, 3783, 4280, 4282, 5204, 5205, 6954, 14807, 20697];
 const durations = [50, 61, 58, 46, 114, 59, 121, 33, 89, 32];
 const catalogue = Object.fromEntries(filmIds.map((id, i) => [`anilist:${id}`, { key: `anilist:${id}`, title: `Garden listing ${i + 1}`, durationMinutes: durations[i], episodeCount: 1, format: i === 7 ? 'OVA' : 'MOVIE', status: 'FINISHED', runtimeSource: 'AniList' }]));
@@ -60,7 +57,6 @@ test('partial skips respect logged progress, future episodes and explicit rewatc
   assert.equal(timeFor(entry).episodes, 25);
   assert.equal(timeFor({ ...entry, watchedEpisodes: 27 }).episodes, 26);
   assert.equal(timeFor({ ...entry, watchedEpisodes: 103 }).episodes, 98);
-  assert.equal(remainingAnime([{ ...entry, watchedEpisodes: 103 }]).minutes, (220 - 103 - 3) * 23);
   assert.equal(timeFor({ ...entry, status: 'completed' }, true).episodes, 212 + 440);
   assert.equal(timeFor({ ...entry, status: 'completed', skipFillerOnRewatches: true }, true).episodes, 212 * 3);
   assert.equal(timeFor({ ...entry, status: 'completed', skipFillerOnRewatches: true }).episodes, 212);
@@ -72,7 +68,6 @@ test('custom ranges normalize without double counting and reject invalid episode
   for (const invalid of ['0', '2-1', '13', '1.5', '1,,2', '1e2', '1,']) assert.equal(parseFillerEpisodes(invalid, 12), null);
   const entry = { id: 'custom-anime', status: 'watching', watchedEpisodes: 10, totalEpisodes: 12, durationMinutes: 22, skippedAnimeFiller: '4-7, 7, 12' };
   assert.equal(timeFor(entry).minutes, 6 * 22);
-  assert.equal(remainingAnime([entry]).minutes, 22);
   assert.equal(timeFor({ ...entry, skippedAnimeFiller: '5-4' }).minutes, 10 * 22);
 });
 test('unknown runtimes stay unknown; no movie or show receives an invented duration', () => {
@@ -96,29 +91,11 @@ test('rewatches are optional full known cycles; VN percentages never become gues
   assert.equal(timeFor({ kitsuId: 'v7', mediaType: 'vn', status: 'completed', watchedEpisodes: 100 }).unknown, true);
   assert.equal(timeFor({ kitsuId: 'v7', mediaType: 'vn', status: 'watching', watchedEpisodes: 5, vnPlaytimeHours: 70 }).minutes, 4200);
 });
-test('backlog, profile analytics and source links use the same runtime metadata', () => {
-  assert.equal(remainingAnime([{ ...entries[0], status: 'planned', watchedEpisodes: 0 }], catalogue).minutes, 50);
+test('profile analytics and source links use the same runtime metadata', () => {
   const alias = { 'anilist:2593': { ...catalogue['anilist:2593'], aliases: ['kitsu:100'] } };
   assert.equal(runtimeFor({ kitsuId: '100' }, alias).sourceUrl, 'https://anilist.co/anime/2593');
   assert.equal(analyze(entries, {}, false, { catalogue }).minutes, entries.reduce((sum, e) => sum + timeFor(e, false, catalogue).minutes, 0));
 });
-const audit = await readFile(new URL('../features/RuntimeAudit.tsx', import.meta.url), 'utf8');
-const ast = ts.createSourceFile('RuntimeAudit.tsx', audit, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-const body = ast.statements.filter(n => !ts.isImportDeclaration(n)).map(n => n.getText(ast).replace(/^export /, '')).join('\n');
-function renderAudit({ search = '', filter = 'all', page = 0 } = {}) {
-  let index = 0; const states = [search, filter, page];
-  const bindings = { React, ...helpers, useState: () => [states[index++], () => {}], useMemo: callback => callback(), Search: icons.Search, ChevronLeft: icons.ChevronLeft, ChevronRight: icons.ChevronRight, ExternalLink: icons.ExternalLink };
-  const Component = new Function(...Object.keys(bindings), `${compile(body)};return RuntimeAudit;`)(...Object.values(bindings));
-  return renderToStaticMarkup(React.createElement(Component, { entries, times: analyze(entries, {}, false, { catalogue }).times, onSelect() {} }));
-}
-test('audit exposes exact minutes, per-title calculations, sources and missing-data filters', () => {
-  const html = renderAudit();
-  assert.match(html, /2h 1m/); assert.match(html, /50m/); assert.match(html, /1 × 121 min/); assert.match(html, /https:\/\/anilist.co\/anime\/5205/);
-  assert.match(renderAudit({ filter: 'missing' }), /No matching listings/);
-  assert.match(renderAudit({ search: 'Garden listing 7' }), /2h 1m/);
-  assert.doesNotMatch(html, /0\.4h/);
-});
-
 const pagesSource = await readFile(new URL('../features/Pages.tsx', import.meta.url), 'utf8');
 const pages = ts.createSourceFile('Pages.tsx', pagesSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const profilePage = pages.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === 'ProfilePage');

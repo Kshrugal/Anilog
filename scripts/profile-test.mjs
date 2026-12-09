@@ -92,6 +92,11 @@ function boundary(overrides = {}) {
     doc: (_db, path) => path, collection: (_db, path) => path, query: path => path, where: () => {}, orderBy: () => {}, limit: () => {},
     getDoc: async path => { reads.push(path); return snapshot({ libraryPublic: true }); },
     getDocs: async path => { reads.push(path); if (path.endsWith('/activity')) throw new Error('Missing composite index'); return { docs: [{ id: 'v1', data: () => ({ title: 'Saved', status: 'reading' }) }] }; },
+    onSnapshot: (path, _options, receive) => {
+      reads.push(path);
+      receive({ metadata: { fromCache: false, hasPendingWrites: false }, docs: [{ id: 'v1', data: () => ({ title: 'Saved', status: 'reading' }) }] });
+      return () => {};
+    },
     console: { error() {} }, showToast() {},
   };
   for (const match of component.getText(pages).matchAll(/\b(set[A-Z]\w*)\(/g)) {
@@ -114,6 +119,32 @@ test('visitor overview never requests private activity or the viewer library', a
   assert.equal(state.setList[0].kitsuId, 'v1');
   assert.equal(reads.some(path => path.endsWith('/activity')), false);
   assert.equal(reads.some(path => path.endsWith('/me/animeList')), false);
+});
+
+test('comparison joins verified provider aliases without folding seasons, adaptations, or duplicate scores together', () => {
+  const me = [
+    { id: '11', title: 'Naruto', anilistId: 20, score: '8.5', updatedAt: 5 },
+    { id: 'anilist:20', title: 'Naruto', score: 5, updatedAt: 1 },
+    { id: 'kitsu:1555', title: 'Naruto: Shippuden', score: 9 },
+    { id: 'v2002', title: 'STEINS;GATE', score: 0 },
+    { id: 'anilist:500', title: 'Same name', score: 10 },
+  ].map(profileEntry);
+  const friend = [
+    { id: 'anilist:20', title: 'Naruto', score: 8 },
+    { id: 'anilist:1735', title: 'Naruto: Shippuden', score: 7 },
+    { id: 'vndb:v2002', title: 'STEINS;GATE', score: 9 },
+    { id: 'manga:20', title: 'Naruto', score: 10 },
+    { id: 'anilist:501', title: 'Same name', score: 10 },
+  ].map(profileEntry);
+  const catalogue = { 'anilist:1735': { key: 'anilist:1735', type: 'ANIME', aliases: ['kitsu:1555'] } };
+  const result = helpers.compareProfileLibraries(me, friend, catalogue);
+  assert.equal(result.titles.length, 3);
+  assert.equal(result.ratedTogether, 2);
+  assert.equal(result.meanGap, 1.25);
+  assert.equal(result.titles[0].mine.kitsuId, '11', 'the newest duplicate supplies the score and edit target');
+  assert.equal(result.titles[0].myScore, 8.5);
+  assert.equal(result.titles[2].gap, null);
+  assert.equal(helpers.compareProfileLibraries([{ id: 'anilist:1', score: 11 }].map(profileEntry), [{ id: 'anilist:1', score: 7 }].map(profileEntry)).meanGap, null);
 });
 
 test('private profile never requests library, guests never request own profile or comparison', async () => {

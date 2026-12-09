@@ -224,7 +224,7 @@ select.anilog-control option { color:#f4f4f5; background:#191d26; }
 .stats-controls { display:flex; flex-wrap:wrap; gap:8px; }
 .stats-controls .anilog-search-field { flex:1 1 160px; }
 @media(max-width:380px) { .stats-controls > select { width:100%; } }
-.stats-franchise,.stats-runtime-row { border:1px solid var(--stats-border); border-radius:9px; background:#ffffff04; min-width:0; }
+.stats-franchise { border:1px solid var(--stats-border); border-radius:9px; background:#ffffff04; min-width:0; }
 .stats-franchise-heading { display:flex; align-items:center; gap:8px; padding:10px; border-radius:8px; cursor:pointer; list-style:none; }
 .stats-franchise[open] .stats-franchise-chevron { transform:rotate(180deg); }
 .stats-year-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,135px),1fr)); gap:8px; }
@@ -232,14 +232,6 @@ select.anilog-control option { color:#f4f4f5; background:#191d26; }
 .stats-year:hover { background:#ffffff09; }
 .stats-year[aria-pressed=true] { border-color:var(--stats-accent); background:#ffffff0a; }
 .stats-year .stats-progress { margin-top:4px; }
-.stats-runtime-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(200px,36%); gap:4px 12px; align-items:start; padding:10px 12px; }
-.stats-runtime-values { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; font-variant-numeric:tabular-nums; }
-.stats-runtime-values > div { padding:4px 6px; border-radius:6px; background:#ffffff07; }
-.stats-runtime-values dt { color:#d1d5db; font-size:11px; }
-.stats-runtime-values dd { color:#f4f4f5; margin-top:1px; font-size:13px; font-weight:600; }
-.stats-runtime-details { grid-column:1/-1; color:#c5cad3; font-size:12px; }
-.stats-runtime-details summary { width:fit-content; min-height:36px; align-content:center; cursor:pointer; }
-@media(max-width:520px) { .stats-runtime-row { grid-template-columns:minmax(0,1fr); } }
 .catalogue-filter-trigger { display:grid; grid-template-columns:16px minmax(0,1fr) 15px; align-items:center; gap:7px; width:100%; height:var(--control-height); padding:0 10px; text-align:left; }
 .catalogue-filter-trigger svg { color:#bec8d7; }
 .catalogue-filter-trigger[aria-expanded=true] { background-color:#ffffff10; border-color:#ffffff40; }
