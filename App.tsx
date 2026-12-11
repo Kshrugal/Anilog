@@ -127,7 +127,7 @@ const PAGE_PATHS = {
 
 const PAGE_META = {
   home: ['AniLog — Anime, Manga & Visual Novel Tracker', 'Track your anime, manga, and visual novel progress, ratings, notes, and favorites.'],
-  search: ['Discover Anime, Manga & Visual Novels — AniLog', 'Search AniList and VNDB to find your next anime, manga, or visual novel.'],
+  search: ['Discover Anime, Manga, Visual Novels & Games — AniLog', 'Find anime, manga, visual novels, and games to track on AniLog.'],
   social: ['Anime Activity & Friends — AniLog', 'Explore community activity and public anime profiles on AniLog.'],
   schedule: ['Anime Airing Schedule — AniLog', 'See the next seven days of anime releases in your local timezone.'],
   stats: ['Your Stats — AniLog', 'Explore your library, watch and reading time, ratings, genres, and milestones.'],
@@ -782,7 +782,7 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
                 style={{ rotateX, rotateY, transformStyle: "preserve-3d" }}
                 className="anilog-poster-frame relative aspect-[2/3] rounded-xl overflow-hidden mb-3 shadow-lg border border-white/5 bg-gray-900"
             >
-                <MediaPoster src={image} className="anilog-poster-motion w-full h-full object-cover" alt={title} />
+                <MediaPoster src={image} kind={anime.mediaType === 'game' ? 'game' : undefined} className="anilog-poster-motion w-full h-full object-cover" alt={title} />
                 
                 <motion.div style={{ background: sheenGradient }} className="anilog-poster-sheen absolute inset-0 pointer-events-none z-20" />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent opacity-60 z-10"></div>
@@ -1567,7 +1567,7 @@ export default function App() {
     if (!db && ['social', 'user_profile'].includes(page)) {
       return <div className="py-24 text-center"><h1 className="text-xl font-bold text-white">Community unavailable</h1><p role="status" className="mt-3 text-sm text-gray-400">Discover and Schedule are still available.</p><button onClick={() => setPage('search')} className="mt-5 rounded-lg bg-white px-4 py-2.5 text-sm font-bold text-black">Open Discover</button></div>;
     }
-    const cataloguePage = <SearchPage db={db} userId={userId} username={username} onConfetti={triggerConfetti} onSignIn={auth ? leaveGuestMode : undefined} onDismissSharedTitle={guestMode ? enterGuestMode : undefined} readOnly={guestMode} />;
+    const cataloguePage = <SearchPage db={db} userId={userId} username={username} showToast={showToast} onConfetti={triggerConfetti} onSignIn={auth ? leaveGuestMode : undefined} onDismissSharedTitle={guestMode ? enterGuestMode : undefined} readOnly={guestMode} />;
     switch (page) {
       case "home": return guestMode
         ? cataloguePage

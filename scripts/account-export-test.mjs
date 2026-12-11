@@ -15,6 +15,7 @@ const entry = (id, data) => ({ id, data: () => data });
 const load = runInNewContext(body + '\nloadAccountExport;', {
   getAuth: () => auth, collection: (_, path) => path, doc: (_, path) => path,
   query: (path, filter) => ({ path, filter }), where: (...args) => args,
+  gameLibraryQuery: (_, appId, uid) => `artifacts/${appId}/privateUsers/${uid}/journal?games`,
   normalizeIdentity: ({ showcases }) => ({ showcases }),
   getDocFromServer: async path => { reads.push(path); return entry('owner', { revision: 3 }); },
   getDocsFromServer: async ref => {
@@ -22,6 +23,7 @@ const load = runInNewContext(body + '\nloadAccountExport;', {
     if (signOutOnRead) auth.currentUser = null;
     if (offline) throw new Error('Offline');
     if (ref === 'showcases') return { docs: [entry('anime', { revision, items: ['favorite'] })] };
+    if (ref.endsWith?.('/journal?games')) return { docs: [entry('game:steam:1902690', { mediaType: 'game', playtimeMinutes: 135 })] };
     if (typeof ref === 'string') return { docs: [entry('title', { notes: 'private note' }),
       entry('manga:30013', { mediaType: 'manga', watchedEpisodes: 16, totalEpisodes: 0, status: 'watching' })] };
     assert.deepEqual(Array.from(ref.filter), ['userId', '==', 'owner']);
@@ -36,6 +38,7 @@ await assert.rejects(load(db, 'demo', 'owner'), /Sign in again/);
 assert.equal(reads.length, 0);
 auth.currentUser = owner;
 const result = await load(db, 'demo', 'owner');
+assert.equal(result.games[0].playtimeMinutes, 135);
 assert.equal(result.library[0].notes, 'private note');
 assert.equal(result.library[0].id, 'title');
 assert.equal(result.library[1].id, 'manga:30013');

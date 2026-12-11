@@ -40,6 +40,17 @@ try {
     await denied(setDoc(doc(context.firestore(), identityPath), identity));
   }
   await allowed(getDoc(doc(owner.firestore(), `${userPath}/animeList/anilist:20`)));
+  const gameJournal = 'artifacts/demo-anilog/privateUsers/owner/journal';
+  const gameId = 'game:steam:1902690';
+  const game = { mediaType: 'game', status: 'playing', title: 'Fate/Samurai Remnant', playtimeMinutes: 165 };
+  await allowed(setDoc(doc(owner.firestore(), `${gameJournal}/${gameId}`), game));
+  assert.equal((await allowed(getDocs(query(collection(owner.firestore(), gameJournal), where('mediaType', '==', 'game'))))).size, 1);
+  for (const context of [guest, stranger]) {
+    await denied(getDocs(query(collection(context.firestore(), gameJournal), where('mediaType', '==', 'game'))));
+    await denied(getDoc(doc(context.firestore(), `${gameJournal}/${gameId}`)));
+  }
+  await denied(updateDoc(doc(stranger.firestore(), `${gameJournal}/${gameId}`), { playtimeMinutes: 0 }));
+  await allowed(deleteDoc(doc(owner.firestore(), `${gameJournal}/${gameId}`)));
   const legacy = env.authenticatedContext('legacy').firestore();
   await allowed(updateDoc(doc(legacy, `${root}/users/legacy`), { libraryPublic: true }));
   await denied(updateDoc(doc(legacy, `${root}/users/legacy`), { top10: ['changed'] }));
