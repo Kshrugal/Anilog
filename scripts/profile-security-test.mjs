@@ -52,9 +52,10 @@ try {
   await denied(updateDoc(doc(stranger.firestore(), `${gameJournal}/${gameId}`), { playtimeMinutes: 0 }));
   await allowed(deleteDoc(doc(owner.firestore(), `${gameJournal}/${gameId}`)));
   const projectionPath = `${userPath}/sharedGames/${gameId}`;
-  const sharedGame = { ...game, updatedAt: 1, score: 8.5 };
+  const sharedGame = { ...game, updatedAt: 1, score: 8.5, completedAt: '2026-12-01' };
   await denied(setDoc(doc(stranger.firestore(), projectionPath), sharedGame));
   await denied(setDoc(doc(owner.firestore(), projectionPath), { ...sharedGame, notes: 'PRIVATE' }));
+  await denied(setDoc(doc(owner.firestore(), projectionPath), { ...sharedGame, completedAt: '2026-99-01' }));
   await allowed(setDoc(doc(owner.firestore(), projectionPath), sharedGame));
   assert.equal((await allowed(getDoc(doc(guest.firestore(), projectionPath)))).data().playtimeMinutes, 165);
   await allowed(updateDoc(doc(owner.firestore(), userPath), { libraryPublic: false }));

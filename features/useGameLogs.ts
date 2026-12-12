@@ -15,10 +15,11 @@ export function useGameLogs(db: Firestore, appId: string, uid: string | null, sh
       if (shared && snapshot.metadata.fromCache) return;
       const entries = snapshot.docs.map(item => {
         const log = item.data() as GameLog;
-        return { ...gameTitle(item.id, log.title), ...log, id: item.id, kitsuId: item.id };
+        const catalogue = gameTitle(item.id, log.title);
+        return { ...log, ...catalogue, id: item.id, kitsuId: item.id, franchise: catalogue.franchise, universe: catalogue.universe };
       });
       setResult({ uid, shared, entries });
     }, () => setResult({ uid, shared, entries: empty, unavailable: true }));
   }, [appId, db, shared, uid]);
-  return result?.uid === uid && result.shared === shared ? result : { entries: empty, unavailable: false };
+  return result?.uid === uid && result.shared === shared ? { entries: result.entries, unavailable: Boolean(result.unavailable), loading: false } : { entries: empty, unavailable: false, loading: Boolean(db && uid) };
 }

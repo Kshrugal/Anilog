@@ -1,5 +1,5 @@
 export type Relation = { key: string; type: string; official?: boolean };
-export type CatalogueNode = { key: string; title: string; type?: string; format?: string; durationMinutes?: number; episodeCount?: number; status?: string; airedEpisodes?: number; runtimeSource?: string; runtimeSourceUrl?: string; runtimeChecked?: boolean; titles?: string[]; aliases?: string[]; relations?: Relation[]; creators?: { id?: string; name: string; role: string }[]; developers?: { id: string; name: string }[]; year?: number; fetchedAt?: number; cachedAt?: number };
+export type CatalogueNode = { key: string; title: string; type?: string; format?: string; durationMinutes?: number; episodeCount?: number; status?: string; airedEpisodes?: number; runtimeSource?: string; runtimeSourceUrl?: string; runtimeChecked?: boolean; titles?: string[]; aliases?: string[]; relations?: Relation[]; creators?: { id?: string; name: string; role: string }[]; developers?: { id: string; name: string }[]; year?: number; fetchedAt?: number; cachedAt?: number; gameFranchise?: string; gameUniverse?: string };
 export type Catalogue = Record<string, CatalogueNode>;
 export type Membership = { franchise: string; franchiseKey: string; universe: string; universeKey: string; basis: string; source: string; confidence: 'catalogue' | 'reviewed' | 'title' | 'unresolved'; creators: string[] };
 type Family = { id: string; name: string; aliases: string[]; universe?: string; source?: string };
@@ -29,7 +29,15 @@ const families: Family[] = [
   { id: 'bunny-girl', name: 'Rascal Does Not Dream', aliases: ['rascal does not dream', 'seishun buta yarou'] },
 ];
 const reviewedIds: Record<string, string> = { 'anilist:20': 'naruto', 'anilist:1735': 'naruto', 'anilist:30011': 'naruto', 'anilist:269': 'bleach', 'anilist:30012': 'bleach', 'anilist:116674': 'bleach', v11: 'fate', v7: 'tsukihime', v17909: 'tsukihime' };
-const nodeFamily = (node: CatalogueNode) => families.find(f => f.id === reviewedIds[node.key]) || familyFor([node.title, ...(node.titles || [])]);
+function nodeFamily(node: CatalogueNode): Family | null {
+  if (node.type === 'GAME') {
+    if (!node.gameFranchise) return null;
+    const existing = families.find(family => family.name === node.gameFranchise) || familyFor([node.gameFranchise]);
+    return existing || { id: `game:${normalizeIdentity(node.gameFranchise)}`, name: node.gameFranchise,
+      aliases: [], universe: node.gameUniverse };
+  }
+  return families.find(f => f.id === reviewedIds[node.key]) || familyFor([node.title, ...(node.titles || [])]);
+}
 
 export const normalizeIdentity = (title: unknown) => String(title || '').normalize('NFKC').normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase().replace(/['’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const identityRules = families.map(family => ({ family, aliases: family.aliases.map(normalizeIdentity) }));
@@ -43,6 +51,7 @@ export function familyFor(titles: string[]) {
 
 export function mediaKey(entry: Record<string, any>) {
   const id = String(entry.kitsuId || entry.vnId || entry.id || '');
+  if (id.startsWith('game:')) return id;
   if (/^manga:\d+$/.test(id)) return `anilist:${id.slice(6)}`;
   if (/^(anilist:|v\d|kitsu:|mal:)/.test(id)) return id;
   if (entry.provider === 'anilist' && /^\d+$/.test(id)) return `anilist:${id}`;
@@ -58,7 +67,7 @@ export function titleFallback(title: unknown) {
 const franchiseRelations = new Set(['PREQUEL', 'SEQUEL', 'PARENT', 'SIDE_STORY', 'SUMMARY', 'SPIN_OFF', 'SOURCE', 'ADAPTATION', 'COMPILATION', 'ALTERNATIVE']);
 const vnRelations: Record<string, string> = { preq: 'PREQUEL', seq: 'SEQUEL', side: 'SIDE_STORY', par: 'PARENT', orig: 'SOURCE', ser: 'SEQUEL', fan: 'SIDE_STORY', alt: 'ALTERNATIVE', set: 'SAME_UNIVERSE' };
 export const relationKind = (relation: Relation) => vnRelations[relation.type] || relation.type.toUpperCase();
-export const sourceUrl = (key: string, type = 'ANIME') => key.startsWith('anilist:') ? `https://anilist.co/${type === 'MANGA' ? 'manga' : 'anime'}/${key.slice(8)}` : /^v\d+$/.test(key) ? `https://vndb.org/${key}` : key.startsWith('kitsu:') ? `https://kitsu.app/anime/${key.slice(6)}` : '';
+export const sourceUrl = (key: string, type = 'ANIME') => /^game:steam:[1-9]\d*$/.test(key) ? `https://store.steampowered.com/app/${key.slice(11)}/` : key.startsWith('anilist:') ? `https://anilist.co/${type === 'MANGA' ? 'manga' : 'anime'}/${key.slice(8)}` : /^v\d+$/.test(key) ? `https://vndb.org/${key}` : key.startsWith('kitsu:') ? `https://kitsu.app/anime/${key.slice(6)}` : '';
 
 class Components {
   parent = new Map<string, string>();
@@ -74,7 +83,9 @@ export function resolveMemberships(entries: Record<string, any>[], catalogue: Ca
     const key = identity.get(mediaKey(entry)) || mediaKey(entry);
     const savedTitles = [entry.title, entry.canonicalTitle, ...Object.values(entry.titles || entry.attributes?.titles || {})].filter((v): v is string => typeof v === 'string' && !!v);
     const saved = nodes[key];
-    nodes[key] = { ...saved, key, title: saved?.title || savedTitles[0] || 'Untitled', titles: [...(saved?.titles || []), ...savedTitles], creators: saved?.creators || entry.creators || [], developers: saved?.developers || entry.developers || [] };
+    const game = key.startsWith('game:') || entry.mediaType === 'game';
+    const gameMetadata = game ? { type: 'GAME', gameFranchise: entry.franchise, gameUniverse: entry.universe } : {};
+    nodes[key] = { ...saved, ...gameMetadata, key, title: saved?.title || savedTitles[0] || 'Untitled', titles: [...(saved?.titles || []), ...savedTitles], creators: saved?.creators || entry.creators || [], developers: saved?.developers || entry.developers || [] };
   }
   const franchise = new Components(), universe = new Components();
   const matched = new Map<string, Family>();
@@ -164,13 +175,14 @@ export function resolveMemberships(entries: Record<string, any>[], catalogue: Ca
     const ownFamily = matched.get(key);
     const umbrella = universeMembers.map(n => matched.get(n.key)?.universe).find(Boolean) || (universe.root(key) === universe.root('universe:TYPE-MOON') ? 'TYPE-MOON' : null);
     const linked = members.length > 1 || evidence.has(key);
-    const franchiseName = family?.name || (linked ? canonical(members) : titleFallback(node.title));
+    const franchiseName = family?.name || (linked ? canonical(members) : node.type === 'GAME' ? node.title : titleFallback(node.title));
+    const standaloneKey = node.type === 'GAME' ? key : `title:${entry.mediaType || (/^v\d/.test(raw) ? 'vn' : 'anime')}:${normalizeIdentity(franchiseName)}`;
     const sharedCreators = (node.creators || []).filter(c => /^(original (creator|story)|author|story(?:\s*&\s*art)?|scenario)$/i.test(c.role)).map(c => c.name);
     const basis = evidence.get(key)?.length ? `Catalogue ${[...new Set(evidence.get(key))].join(', ')} relationship` : ownFamily ? `Reviewed ${ownFamily.name} title identity` : umbrella === 'TYPE-MOON' ? 'Exact TYPE-MOON developer identity' : linked ? 'Connected catalogue relationship path' : franchiseName !== node.title ? 'Title suffix fallback; not catalogue-confirmed' : 'No confirmed franchise relationship';
     results[String(entry.kitsuId || entry.id || '')] = {
-      franchise: franchiseName, franchiseKey: family ? `family:${family.id}` : linked ? franchise.root(key) : `title:${entry.mediaType || (/^v\d/.test(raw) ? 'vn' : 'anime')}:${normalizeIdentity(franchiseName)}`,
+      franchise: franchiseName, franchiseKey: family ? `family:${family.id}` : linked ? franchise.root(key) : standaloneKey,
       universe: umbrella || (universeMembers.length > members.length ? canonical(universeMembers) : franchiseName),
-      universeKey: umbrella ? `universe:${umbrella}` : universeMembers.length > members.length ? universe.root(key) : family ? `family:${family.id}` : linked ? franchise.root(key) : `title:${entry.mediaType || (/^v\d/.test(raw) ? 'vn' : 'anime')}:${normalizeIdentity(franchiseName)}`,
+      universeKey: umbrella ? `universe:${umbrella}` : universeMembers.length > members.length ? universe.root(key) : family ? `family:${family.id}` : linked ? franchise.root(key) : standaloneKey,
       basis, source: ownFamily?.source || sourceUrl(key, node.type || (entry.mediaType === 'manga' ? 'MANGA' : 'ANIME')), confidence: evidence.has(key) ? 'catalogue' : ownFamily || umbrella ? 'reviewed' : linked ? 'catalogue' : franchiseName !== node.title ? 'title' : 'unresolved', creators: sharedCreators,
     };
   }

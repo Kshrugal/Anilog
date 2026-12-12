@@ -17,6 +17,7 @@ export type GameLog = {
   platform: string;
   notes: string;
   updatedAt: number;
+  completedAt?: string;
   shareOnProfile?: boolean;
 };
 
@@ -79,8 +80,8 @@ export async function saveGameLog(db: Firestore, appId: string, uid: string, id:
     else transaction.delete(ref);
 
     if (next?.shareOnProfile) {
-      const { title, mediaType, status, score, playtimeMinutes } = next;
-      transaction.set(published, { title, mediaType, status, score, playtimeMinutes, updatedAt });
+      const { title, mediaType, status, score, playtimeMinutes, completedAt } = next;
+      transaction.set(published, { title, mediaType, status, score, playtimeMinutes, updatedAt, ...(completedAt ? { completedAt } : {}) });
     } else if (current?.shareOnProfile) transaction.delete(published);
 
     if (activityRef) transaction.set(activityRef, {

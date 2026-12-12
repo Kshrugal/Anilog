@@ -6,9 +6,16 @@ export const entryId = (entry: LibraryEntry) => String(entry.kitsuId || entry.id
 export const visualNovel = (entry: LibraryEntry) => (entry.mediaType || entry.attributes?.mediaType) === 'vn'
   || (entry.showType || entry.attributes?.showType) === 'Visual Novel' || entry.provider === 'vndb' || /^v\d+$/i.test(entryId(entry));
 export const mangaEntry = (entry: LibraryEntry) => ['manga', 'novel'].includes(entry.mediaType || entry.attributes?.mediaType) || entry.type === 'MANGA' || entry.attributes?.type === 'MANGA' || entryId(entry).startsWith('manga:');
+export const gameEntry = (entry: LibraryEntry) => entry.mediaType === 'game' || entryId(entry).startsWith('game:');
+export const analyticsMedia = (entry: LibraryEntry) => gameEntry(entry) ? 'game' : mangaEntry(entry) ? 'manga' : visualNovel(entry) ? 'vn' : 'anime';
+export const validCompletionDate = (value: unknown): value is string => {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+};
 export const statusOf = (entry: LibraryEntry) => {
   const status = typeof entry.status === 'string' ? entry.status.trim().toLowerCase() : '';
-  return ({ planning: 'planned', on_hold: 'paused', reading: 'watching' })[status] || status || 'planned';
+  return ({ planning: 'planned', on_hold: 'paused', reading: 'watching', playing: 'watching', replaying: 'watching' })[status] || status || 'planned';
 };
 
 // Retained exactly to make the previous official counter reproducible.
@@ -27,7 +34,7 @@ export function runtimeFor(entry: LibraryEntry, catalogue: Catalogue = {}) {
   const providerDuration = finite(metadata?.durationMinutes);
   const savedDuration = finite(entry.durationMinutes || entry.attributes?.episodeLength);
   const listedTotal = Math.floor(finite(metadata?.episodeCount) || finite(entry.totalEpisodes || entry.episodeCount || entry.attributes?.episodeCount) || (film ? 1 : 0));
-  const fillerGuide = film || mangaEntry(entry) || visualNovel(entry) ? undefined : animeFillerGuide(metadata?.key || key, listedTotal);
+  const fillerGuide = film || analyticsMedia(entry) !== 'anime' ? undefined : animeFillerGuide(metadata?.key || key, listedTotal);
   const duration = providerDuration || savedDuration || fillerGuide?.duration || 0;
   const total = listedTotal || fillerGuide?.total || 0;
   const source = providerDuration ? metadata.runtimeSource || 'Catalogue' : savedDuration ? 'Saved metadata' : fillerGuide ? 'AniList' : '';
@@ -38,6 +45,13 @@ export function runtimeFor(entry: LibraryEntry, catalogue: Catalogue = {}) {
 }
 
 export function timeFor(entry: LibraryEntry, repeats = false, catalogue: Catalogue = {}) {
+  if (gameEntry(entry)) {
+    const minutes = Number.isSafeInteger(entry.playtimeMinutes) && entry.playtimeMinutes > 0 ? entry.playtimeMinutes : 0;
+    return { duration: 0, total: 0, film: false, sourceUrl: '', fullMinutes: null, status: '',
+      airedEpisodes: undefined, fillerGuide: undefined, minutes, episodes: 0, skippedFillerEpisodes: 0,
+      estimated: false, unknown: !minutes && statusOf(entry) !== 'planned', missingDuration: false,
+      source: minutes ? 'Logged playtime' : '', basis: minutes ? 'Logged playtime' : 'No playtime logged' };
+  }
   const runtime = runtimeFor(entry, catalogue);
   if (mangaEntry(entry) || visualNovel(entry)) {
     const minutes = finite(mangaEntry(entry) ? entry.readingTimeHours : entry.vnPlaytimeHours) * 60;
@@ -90,26 +104,32 @@ function countCompletedAnime(entries: LibraryEntry[], catalogue: Catalogue = {})
 
 export function analyze(entries: LibraryEntry[], overrides: Record<string, string> = {}, repeats = false, options: { catalogue?: Catalogue; grouping?: 'franchise' | 'universe' } = {}) {
   const memberships = resolveMemberships(entries, options.catalogue);
-  const groups = new Map<string, { id: string; name: string; entries: LibraryEntry[]; minutes: number; unknownTimeCount: number; completed: number; scores: number[]; franchises: string[] }>();
+  const groups = new Map<string, { id: string; name: string; entries: LibraryEntry[]; minutes: number; unknownTimeCount: number; completed: number; scores: number[]; franchises: string[]; minutesByMedia: Partial<Record<ReturnType<typeof analyticsMedia>, number>> }>();
   const times: Record<string, ReturnType<typeof timeFor>> = {};
   const statuses: Record<string, number> = { watching: 0, completed: 0, planned: 0, paused: 0, dropped: 0 };
   const buckets = Array.from({ length: 10 }, () => [] as LibraryEntry[]);
   const years: Record<string, { entries: LibraryEntry[]; minutes: number }> = {};
   const genres: Record<string, { count: number; minutes: number }> = {};
-  let minutes = 0, episodes = 0, chaptersRead = 0, estimatedTitles = 0, missingVnTime = 0, missingAnimeTime = 0, runtimeKnown = 0, runtimeTotal = 0;
-  const completedAnimeListings = entries.filter(e => !visualNovel(e) && !mangaEntry(e) && statusOf(e) === 'completed');
+  let minutes = 0, gameMinutes = 0, completedGames = 0, missingGameTime = 0, episodes = 0, chaptersRead = 0, estimatedTitles = 0, missingVnTime = 0, missingAnimeTime = 0, runtimeKnown = 0, runtimeTotal = 0;
+  const completedAnimeListings = entries.filter(e => analyticsMedia(e) === 'anime' && statusOf(e) === 'completed');
   const scores: number[] = [];
   let undatedCompleted = 0;
   for (const entry of entries) {
+    const media = analyticsMedia(entry);
     const time = timeFor(entry, repeats, options.catalogue);
     times[entryId(entry)] = time;
     minutes += time.minutes;
     episodes += time.episodes;
     if (mangaEntry(entry)) chaptersRead += Math.floor(finite(entry.watchedEpisodes));
     estimatedTitles += Number(time.estimated);
-    if (!visualNovel(entry) && !mangaEntry(entry)) { runtimeTotal++; runtimeKnown += Number(time.duration > 0); missingAnimeTime += Number(time.unknown); }
+    if (media === 'anime') { runtimeTotal++; runtimeKnown += Number(time.duration > 0); missingAnimeTime += Number(time.unknown); }
     missingVnTime += Number(visualNovel(entry) && !finite(entry.vnPlaytimeHours) && statusOf(entry) !== 'planned');
     const status = statusOf(entry);
+    if (media === 'game') {
+      gameMinutes += time.minutes;
+      completedGames += Number(status === 'completed');
+      missingGameTime += Number(time.unknown);
+    }
     statuses[status] = (statuses[status] || 0) + 1;
     const score = finite(entry.score);
     if (score > 0 && score <= 10) { scores.push(score); buckets[Math.max(0, Math.ceil(score) - 1)].push(entry); }
@@ -118,8 +138,9 @@ export function analyze(entries: LibraryEntry[], overrides: Record<string, strin
     const universe = options.grouping !== 'franchise';
     const name = custom || (universe ? membership.universe : membership.franchise);
     const key = custom ? `custom:${custom.toLocaleLowerCase()}` : universe ? membership.universeKey : membership.franchiseKey;
-    const group = groups.get(key) || { id: key, name, entries: [], minutes: 0, unknownTimeCount: 0, completed: 0, scores: [], franchises: [] };
+    const group = groups.get(key) || { id: key, name, entries: [], minutes: 0, unknownTimeCount: 0, completed: 0, scores: [], franchises: [], minutesByMedia: {} };
     if (!group.franchises.includes(membership.franchise)) group.franchises.push(membership.franchise);
+    group.minutesByMedia[media] = (group.minutesByMedia[media] || 0) + time.minutes;
     group.entries.push(entry); group.minutes += time.minutes; group.unknownTimeCount += Number(time.unknown); group.completed += Number(status === 'completed');
     if (score > 0 && score <= 10) group.scores.push(score);
     groups.set(key, group);
@@ -128,8 +149,7 @@ export function analyze(entries: LibraryEntry[], overrides: Record<string, strin
       row.count++; row.minutes += time.minutes; genres[genre] = row;
     }
     if (status === 'completed') {
-      const date = typeof entry.completedAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(entry.completedAt) ? new Date(`${entry.completedAt}T00:00:00Z`) : null;
-      if (date && Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === entry.completedAt) {
+      if (validCompletionDate(entry.completedAt)) {
         const year = entry.completedAt.slice(0, 4);
         const row = years[year] || { entries: [], minutes: 0 }; row.entries.push(entry); row.minutes += time.minutes; years[year] = row;
       } else undatedCompleted++;
@@ -138,5 +158,5 @@ export function analyze(entries: LibraryEntry[], overrides: Record<string, strin
   scores.sort((a, b) => a - b);
   const mean = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : 0;
   const median = scores.length ? (scores[Math.floor((scores.length - 1) / 2)] + scores[Math.ceil((scores.length - 1) / 2)]) / 2 : 0;
-  return { minutes, episodes, chaptersRead, estimatedTitles, missingVnTime, missingAnimeTime, runtimeKnown, runtimeTotal, times, statuses, buckets, years, genres, undatedCompleted, mean, median, rated: scores.length, completedAnime: countCompletedAnime(completedAnimeListings, options.catalogue), completedAnimeListings: completedAnimeListings.length, completedVns: entries.filter(e => visualNovel(e) && statusOf(e) === 'completed').length, completedManga: entries.filter(e => mangaEntry(e) && statusOf(e) === 'completed').length, legacyCompletedGroups: new Set(completedAnimeListings.map(e => legacyGroup(e.title))).size, groups: [...groups.values()], memberships };
+  return { minutes, gameMinutes, completedGames, missingGameTime, episodes, chaptersRead, estimatedTitles, missingVnTime, missingAnimeTime, runtimeKnown, runtimeTotal, times, statuses, buckets, years, genres, undatedCompleted, mean, median, rated: scores.length, completedAnime: countCompletedAnime(completedAnimeListings, options.catalogue), completedAnimeListings: completedAnimeListings.length, completedVns: entries.filter(e => visualNovel(e) && statusOf(e) === 'completed').length, completedManga: entries.filter(e => mangaEntry(e) && statusOf(e) === 'completed').length, legacyCompletedGroups: new Set(completedAnimeListings.map(e => legacyGroup(e.title))).size, groups: [...groups.values()], memberships };
 }

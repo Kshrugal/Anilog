@@ -127,3 +127,37 @@ test('saved Stats preferences are opt-in and own-account only', () => {
   assert.doesNotMatch(visitor, /Remember my Stats preferences|Rewatches included/);
   assert.doesNotMatch(render('franchises', 'all', entries, { editableGroups: false }), /Edit group for/);
 });
+
+
+test('game time is exact and rolls into TYPE-MOON without affecting anime totals', () => {
+  const anime = { id: 'anilist:10087', title: 'Fate/Zero', status: 'completed', totalEpisodes: 12, durationMinutes: 24 };
+  const vn = { id: 'v11', title: 'Fate/stay night', mediaType: 'vn', status: 'completed', vnPlaytimeHours: 10 };
+  const game = { id: 'game:steam:1902690', title: 'Fate/Samurai Remnant', mediaType: 'game', franchise: 'Fate', universe: 'TYPE-MOON',
+    status: 'completed', completedAt: '2026-12-01', playtimeMinutes: 125, score: 8.5, repeatCount: 2, watchedEpisodes: 500 };
+  const replay = { id: 'game:steam:1372280', title: 'MELTY BLOOD: TYPE LUMINA', mediaType: 'game', franchise: 'MELTY BLOOD', universe: 'TYPE-MOON', status: 'replaying', playtimeMinutes: 45 };
+  const manual = { id: 'game:custom:123', title: 'Fate/Zero Part 2', mediaType: 'game', status: 'completed', playtimeMinutes: -10 };
+  const result = analyze([anime, vn, game, replay, manual], {}, true);
+  const group = result.groups.find(group => group.name === 'TYPE-MOON');
+  assert.equal(group.minutes, 12 * 24 + 600 + 170);
+  assert.deepEqual(group.minutesByMedia, { anime: 288, vn: 600, game: 170 });
+  assert.equal(result.gameMinutes, 170);
+  assert.equal(result.completedAnime, 1);
+  assert.equal(result.episodes, 12);
+  assert.equal(result.completedGames, 2);
+  assert.equal(result.missingGameTime, 1);
+  assert.equal(result.statuses.watching, 1);
+  assert.equal(result.years['2026'].minutes, 125);
+  assert.equal(result.undatedCompleted, 3);
+  assert.equal(result.memberships[manual.id].universe, manual.title);
+  assert.equal(result.memberships[game.id].franchise, 'Fate');
+  assert.equal(result.memberships[game.id].franchiseKey, result.memberships[vn.id].franchiseKey);
+  assert.equal(result.memberships[replay.id].franchise, 'Tsukihime');
+  assert.equal(insights.ratingBreakdown([game])[0].media, 'Games');
+  assert.equal(insights.ratingBreakdown([game])[0].mean, 8.5);
+});
+
+test('a saved game completion date requires a real calendar date', () => {
+  assert.equal(helpers.validCompletionDate('2024-02-29'), true);
+  assert.equal(helpers.validCompletionDate('2025-02-29'), false);
+  assert.equal(helpers.validCompletionDate('0000-01-01'), false);
+});

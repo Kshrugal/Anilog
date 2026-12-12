@@ -5,12 +5,14 @@ import { ExternalLink, X } from 'lucide-react';
 import type { Firestore } from 'firebase/firestore';
 import { ThemeContext } from '../App';
 import { gameActivity, gameLog, gameSharingAvailable, gameStatuses, loadGameLog, saveGameLog, type GameLog } from '../services/game-library';
+import { validCompletionDate } from '../services/analytics';
 import { gameTime } from '../services/profile';
 import type { GameTitle } from '../services/game-catalogue';
 import { MediaPoster } from './MediaPoster';
 import { useDialogFocus } from './useDialogFocus';
 
 const ratings = Array.from({ length: 20 }, (_, index) => (index + 1) / 2);
+const localDate = (date: Date) => [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
 const hoursText = (minutes: number) => String(Number((minutes / 60).toFixed(2)));
 
 export function GameDetails({ game, db, appId, uid, username, shared, onClose, onSignIn, onSaved }: {
@@ -19,7 +21,7 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
   const { theme, reduceEffects } = useContext(ThemeContext);
   const reduceMotion = useReducedMotion() || reduceEffects;
   const custom = game.id.startsWith('game:custom:');
-  const [form, setForm] = useState({ title: game.title, status: 'planned', hours: '', score: 0, platform: '', notes: '' });
+  const [form, setForm] = useState({ title: game.title, status: 'planned', hours: '', score: 0, platform: '', notes: '', completedAt: '' });
   const [canShare, setCanShare] = useState<boolean | null>(null);
   const [shareOnProfile, setShareOnProfile] = useState(false);
   const [postActivity, setPostActivity] = useState(false);
@@ -47,8 +49,8 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
       setSaved(log);
       setShareOnProfile(Boolean(log?.shareOnProfile));
       setForm(log ? { title: log.title, status: log.status, hours: hoursText(log.playtimeMinutes),
-        score: log.score, platform: log.platform, notes: log.notes }
-        : { title: game.title, status: 'planned', hours: '', score: 0, platform: '', notes: '' });
+        score: log.score, platform: log.platform, notes: log.notes, completedAt: validCompletionDate(log.completedAt) ? log.completedAt : '' }
+        : { title: game.title, status: 'planned', hours: '', score: 0, platform: '', notes: '', completedAt: '' });
       setLoading(false);
     }).catch(() => {
       if (active) { setLoadError(true); setLoading(false); }
@@ -67,7 +69,10 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
     setError('');
     try {
       const data = remove ? null : gameLog(custom ? form.title : game.title, form.status, form.hours, form.score, form.platform, form.notes);
-      await saveGameLog(db, appId, uid, game.id, saved, data ? { ...data, shareOnProfile } : null, {
+      if (data && form.completedAt && !validCompletionDate(form.completedAt)) throw new Error('Enter a valid completion date.');
+      await saveGameLog(db, appId, uid, game.id, saved, data ? {
+        ...data, shareOnProfile, ...(form.completedAt ? { completedAt: form.completedAt } : {}),
+      } : null, {
         imageUrl: game.imageUrl, username, postActivity,
       });
       onSaved(remove);
@@ -129,7 +134,11 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
                   <input className="anilog-control w-full" required maxLength={160} value={form.title} onChange={event => update('title', event.target.value)} />
                 </label>}
                 <label className="grid gap-1.5 text-sm">Status
-                  <select className="anilog-control w-full" value={form.status} onChange={event => update('status', event.target.value)}>
+                  <select className="anilog-control w-full" value={form.status} onChange={event => {
+                    const value = event.target.value;
+                    update('status', value);
+                    if (value === 'completed' && !form.completedAt) update('completedAt', localDate(new Date()));
+                  }}>
                     {Object.entries(gameStatuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                   </select>
                 </label>
@@ -145,6 +154,9 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
                 <label className="grid gap-1.5 text-sm">Platform
                   <input maxLength={60} placeholder="PC, Switch, PlayStation…" className="anilog-control w-full" value={form.platform} onChange={event => update('platform', event.target.value)} />
                 </label>
+                {(form.status === 'completed' || (form.status === 'replaying' && form.completedAt)) && <label className="grid gap-1.5 text-sm sm:col-span-2">Completion date
+                  <input type="date" className="anilog-control w-full sm:w-fit" value={form.completedAt} onChange={event => update('completedAt', event.target.value)} />
+                </label>}
                 <label className="grid gap-1.5 text-sm sm:col-span-2">Private notes
                   <textarea rows={3} maxLength={2000} className="anilog-control w-full resize-y" value={form.notes} onChange={event => update('notes', event.target.value)} />
                 </label>

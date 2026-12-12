@@ -1239,7 +1239,7 @@ export default function App() {
   const [guestPreference, setGuestMode] = useState(() => !auth || sessionStorage.getItem('anilog_guest') === 'true');
   const [signInTitle, setSignInTitle] = useState('');
   const guestMode = guestPreference || (!loading && Boolean(sharedTitle) && signInTitle !== sharedTitle && (!currentUser || currentUser.isAnonymous));
-  const ownGames = useGameLogs(db, appId, !guestMode && ['home', 'user_profile'].includes(page) ? userId : null);
+  const ownGames = useGameLogs(db, appId, !guestMode && ['home', 'stats', 'user_profile'].includes(page) ? userId : null);
   const { error: publicLibraryError, filler: ownFillerPreview } = usePublicLibrary(db, appId, guestMode ? null : userId);
   const ownIdentity = useProfileIdentity(db, appId, guestMode ? null : userId);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -1579,7 +1579,7 @@ export default function App() {
       case "search": return cataloguePage;
       case "stats": return guestMode
         ? cataloguePage
-        : <StatsPage db={db} userId={userId} username={username} />;
+        : <StatsPage key={userId} db={db} userId={userId} username={username} gameState={ownGames} showToast={showToast} />;
       case "social": return guestMode
         ? cataloguePage
         : <SocialPage key={userId} db={db} userId={userId} username={username} showToast={showToast} openUserProfile={openUserProfile} />;
