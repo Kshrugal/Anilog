@@ -19,6 +19,7 @@ export function SteamPanel({ db, appId, uid, status }: Props) {
   const [library, setLibrary] = useState<{ games: SteamGame[]; link: string; expires: number; skipped: number } | null>(null);
   const [unplayed, setUnplayed] = useState(false);
   const [query, setQuery] = useState('');
+  const [sort, setSort] = useState('playtime');
   const [limit, setLimit] = useState(30);
   const [excluded, setExcluded] = useState<Set<number>>(new Set());
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
@@ -28,6 +29,20 @@ export function SteamPanel({ db, appId, uid, status }: Props) {
   const eligible = review?.games.filter(game => unplayed || game.minutes > 0) || [];
   const chosen = eligible.filter(game => !excluded.has(game.appId));
   const matching = eligible.filter(game => !query.trim() || game.title.toLowerCase().includes(query.trim().toLowerCase()));
+  if (sort === 'title') matching.sort((a, b) => a.title.localeCompare(b.title));
+  const allMatchesChosen = matching.every(game => !excluded.has(game.appId));
+  const anyMatchChosen = matching.some(game => !excluded.has(game.appId));
+
+  function selectMatches(include: boolean) {
+    setExcluded(current => {
+      const next = new Set(current);
+      for (const game of matching) {
+        if (include) next.delete(game.appId);
+        else next.add(game.appId);
+      }
+      return next;
+    });
+  }
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -129,7 +144,15 @@ export function SteamPanel({ db, appId, uid, status }: Props) {
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" checked={unplayed} onChange={event => { setUnplayed(event.target.checked); setLimit(30); }} disabled={busy} /> Include unplayed games
       </label>
-      <input type="search" aria-label="Search Steam import" placeholder="Search Steam games" value={query} onChange={event => { setQuery(event.target.value); setLimit(30); }} className="anilog-control w-full" />
+      <div className="flex flex-wrap gap-2"><input type="search" aria-label="Search Steam import" placeholder="Search Steam games" value={query} onChange={event => { setQuery(event.target.value); setLimit(30); }} className="anilog-control min-w-40 flex-1" />
+        <select aria-label="Sort Steam import" value={sort} onChange={event => { setSort(event.target.value); setLimit(30); }} className={actionClass}>
+          <option value="playtime">Most played</option><option value="title">Title A–Z</option>
+        </select>
+      </div>
+      {!!matching.length && <div className="flex flex-wrap gap-2">
+        <button type="button" className={actionClass} disabled={busy || allMatchesChosen} onClick={() => selectMatches(true)}>Select matches</button>
+        <button type="button" className={actionClass} disabled={busy || !anyMatchChosen} onClick={() => selectMatches(false)}>Clear matches</button>
+      </div>}
       {review.skipped > 0 && <p className="text-xs text-gray-400">{review.skipped} known visual {review.skipped === 1 ? 'novel was' : 'novels were'} excluded.</p>}
       <div className="max-h-72 divide-y divide-white/10 overflow-y-auto">
         {matching.slice(0, limit).map(game => <label key={game.appId} className="flex min-h-11 items-center gap-2 py-1 text-sm">

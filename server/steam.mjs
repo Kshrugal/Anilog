@@ -53,6 +53,19 @@ export function steamGames(payload) {
   return [...games.values()];
 }
 
+function achievementSummary(payload) {
+  const stats = payload?.playerstats;
+  if (stats?.success !== true) throw new RequestError(422, 'Steam did not share achievements for this game. Check your Steam Game details visibility.');
+  const achievements = new Map();
+  for (const row of Array.isArray(stats.achievements) ? stats.achievements : []) {
+    if (typeof row?.apiname !== 'string' || !row.apiname || (row.achieved !== 0 && row.achieved !== 1)) continue;
+    achievements.set(row.apiname, row.achieved);
+  }
+  let unlocked = 0;
+  for (const value of achievements.values()) unlocked += value;
+  return { unlocked, total: achievements.size };
+}
+
 export function createSteamHandler({ origin, projectId, appId, connectionDoc = 'steam-connection', apiKey, fetcher = fetch, now = Date.now } = {}) {
   const enabled = Boolean(origin && projectId && appId && apiKey);
   const hmac = value => createHmac('sha256', apiKey).update('anilog steam session v1\0').update(value).digest();
@@ -103,11 +116,14 @@ export function createSteamHandler({ origin, projectId, appId, connectionDoc = '
   }
 
   const attempts = new Map();
-  function limit(uid) {
+  function limit(uid, path) {
     const current = now();
     for (const [user, expiry] of attempts) if (expiry <= current) attempts.delete(user);
-    if (attempts.has(uid) || attempts.size >= 300) throw new RequestError(429, 'Steam was checked recently. Try again in a minute.');
-    attempts.set(uid, current + minute);
+    const key = JSON.stringify([uid, path]);
+    if (attempts.has(key) || attempts.size >= 300) {
+      throw new RequestError(429, path === 'library' ? 'Steam was checked recently. Try again in a minute.' : 'Wait a few seconds before loading more achievements.');
+    }
+    attempts.set(key, current + (path === 'library' ? minute : 5000));
   }
   const redirectSettings = (res, status, cookies) => {
     res.writeHead(303, { Location: `/profile?steam=${status}`, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'Set-Cookie': cookies });
@@ -148,7 +164,7 @@ export function createSteamHandler({ origin, projectId, appId, connectionDoc = '
       if (!enabled) throw new RequestError(503, 'Steam linking is awaiting configuration.');
       if (req.headers.host !== new URL(origin).host) throw new RequestError(403, 'Open AniLog at its configured address to use Steam.');
       if (path === 'callback' && req.method === 'GET') return await callback(req, res, url);
-      if (!['connect', 'finish', 'library'].includes(path)) throw new RequestError(404, 'Steam endpoint not found.');
+      if (!['connect', 'finish', 'library', 'achievements'].includes(path)) throw new RequestError(404, 'Steam endpoint not found.');
       if (req.method !== 'POST' || req.headers.origin !== origin) throw new RequestError(403, 'Open AniLog to use Steam.');
       const uid = await authenticate(req);
       if (path === 'connect') {
@@ -168,10 +184,11 @@ export function createSteamHandler({ origin, projectId, appId, connectionDoc = '
         res.setHeader('Set-Cookie', `anilog_steam_proof=; Max-Age=0; ${cookieOptions}`);
         return jsonResponse(res, 200, { steamId: proof.steamId, link: seal({ purpose: 'link', uid, steamId: proof.steamId, nonce: proof.nonce, origin }) });
       }
-      const { link } = await readJson(req);
+      const { link, appId: gameId } = await readJson(req) || {};
       const connection = unseal(link, 'link');
       if (connection?.uid !== uid || !/^\d{17}$/.test(connection.steamId)) throw new RequestError(403, 'Reconnect your Steam account to refresh playtime.');
-      limit(uid);
+      if (path === 'achievements' && (!Number.isInteger(gameId) || gameId <= 0 || gameId > 4294967295)) throw new RequestError(400, 'Select a Steam game.');
+      limit(uid, path);
       const record = ['artifacts', appId, 'privateUsers', uid, 'journal', connectionDoc].map(encodeURIComponent).join('/');
       const linkedRecord = await fetcher(`https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/${record}`, {
         headers: { Authorization: req.headers.authorization },
@@ -180,6 +197,16 @@ export function createSteamHandler({ origin, projectId, appId, connectionDoc = '
       if (linkedRecord.status === 404 || linkedRecord.status === 403) throw new RequestError(403, 'This Steam account is no longer linked.');
       if (!linkedRecord.ok) throw new RequestError(502, 'Could not check your Steam connection. Try again.');
       if ((await linkedRecord.json()).fields?.link?.stringValue !== link) throw new RequestError(403, 'This Steam account is no longer linked.');
+      if (path === 'achievements') {
+        const endpoint = new URL('https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements/v1/');
+        endpoint.search = new URLSearchParams({ key: apiKey, steamid: connection.steamId, appid: String(gameId) }).toString();
+        const response = await fetcher(endpoint, { signal: AbortSignal.timeout(10000), redirect: 'error' });
+        if (response.status === 400 || response.status === 403 || response.status === 404) {
+          throw new RequestError(422, 'Steam did not share achievements for this game. It may have none, or your Game details may be private.');
+        }
+        if (!response.ok) throw new RequestError(502, 'Steam couldn’t load achievements. Try again later.');
+        return jsonResponse(res, 200, achievementSummary(await response.json()));
+      }
       const endpoint = new URL('https://api.steampowered.com/IPlayerService/GetOwnedGames/v0001/');
       endpoint.search = new URLSearchParams({ key: apiKey, steamid: connection.steamId, include_appinfo: '1', include_played_free_games: '1', format: 'json' }).toString();
       const owned = await fetcher(endpoint, { signal: AbortSignal.timeout(12000), redirect: 'error' });

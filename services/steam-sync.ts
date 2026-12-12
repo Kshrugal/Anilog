@@ -1,5 +1,5 @@
 import { getAuth } from 'firebase/auth';
-import { collection, doc, getDocsFromServer, query, runTransaction, where, type Firestore } from 'firebase/firestore';
+import { collection, doc, getDocFromServer, getDocsFromServer, query, runTransaction, where, type Firestore } from 'firebase/firestore';
 import { gameTitle } from './game-catalogue';
 import { sharedGames, type GameLog } from './game-library';
 import { mergeSteamPlaytime, totalSteamPlaytime } from './steam-playtime';
@@ -26,7 +26,7 @@ export function steamAvailable() {
   return availability;
 }
 
-export async function steamRequest<T>(db: Firestore, uid: string, endpoint: 'connect' | 'finish' | 'library', payload = {}) {
+export async function steamRequest<T>(db: Firestore, uid: string, endpoint: 'connect' | 'finish' | 'library' | 'achievements', payload = {}) {
   const account = getAuth(db.app).currentUser;
   if (!account || account.isAnonymous || account.uid !== uid) throw new Error('Sign in again to use Steam.');
   const response = await fetch(`/api/steam/${endpoint}`, {
@@ -37,6 +37,13 @@ export async function steamRequest<T>(db: Firestore, uid: string, endpoint: 'con
   if (getAuth(db.app).currentUser !== account) throw new Error('Your AniLog account changed. Try again.');
   if (!response.ok || !data) throw new Error(data?.error || 'Could not reach Steam. Try again.');
   return data as T;
+}
+
+export async function loadSteamAchievements(db: Firestore, appId: string, uid: string, gameId: number, steamId: string) {
+  const snapshot = await getDocFromServer(steamConnectionRef(db, appId, uid));
+  const connection = snapshot.data() as SteamConnection | undefined;
+  if (!connection || connection.steamId !== steamId) throw new Error('Connect the Steam account used for this game in Settings.');
+  return steamRequest<{ unlocked: number; total: number }>(db, uid, 'achievements', { link: connection.link, appId: gameId });
 }
 
 // Steam's ownership response does not classify media. Skip known VN releases so

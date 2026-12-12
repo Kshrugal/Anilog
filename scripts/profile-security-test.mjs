@@ -160,6 +160,13 @@ try {
   await allowed(updateDoc(doc(owner.firestore(), userPath), { libraryVisibility: 'friends', libraryPublic: false }));
   await allowed(projected(friend));
   await denied(projected(stranger));
+  // Games follow the same audience and never expose the private Steam source.
+  await denied(setDoc(doc(owner.firestore(), projectionPath), { ...sharedGame, steamPlaytime: { minutes: 165 } }));
+  await allowed(setDoc(doc(owner.firestore(), projectionPath), sharedGame));
+  await allowed(getDocs(collection(friend.firestore(), `${userPath}/sharedGames`)));
+  await denied(getDocs(collection(stranger.firestore(), `${userPath}/sharedGames`)));
+  await denied(getDoc(doc(guest.firestore(), projectionPath)));
+  await allowed(deleteDoc(doc(owner.firestore(), projectionPath)));
   await denied(setDoc(doc(owner.firestore(), `${activity}/invalid`), { ...record, type: 'progress' }));
   await denied(updateDoc(doc(owner.firestore(), post), { sharedBy: 'friend' }));
   await denied(updateDoc(doc(owner.firestore(), post), { userId: 'friend' }));

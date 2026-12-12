@@ -45,6 +45,13 @@ const fetcher = async (url, options) => {
   assert.equal(request.hostname, 'api.steampowered.com');
   assert.equal(request.searchParams.get('key'), testKey);
   assert.equal(request.searchParams.get('steamid'), steamId);
+  if (request.pathname.includes('/GetPlayerAchievements/')) {
+    assert.equal(request.searchParams.get('appid'), '1902690');
+    return json({ playerstats: { success: true, achievements: [
+      { apiname: 'one', achieved: 1 }, { apiname: 'two', achieved: 0, name: 'Locked spoiler' },
+      { apiname: 'one', achieved: 1 }, { apiname: 'invalid', achieved: 2 },
+    ] } });
+  }
   assert.equal(request.searchParams.get('include_played_free_games'), '1');
   upstreamRequests++;
   return json({ response: privateLibrary ? {} : { games: [{ appid: 1902690, name: 'Fate/Samurai Remnant', playtime_forever: 135 }] } });
@@ -81,6 +88,11 @@ try {
   assert.equal((await request('/api/steam/library', { uid: 'other', body: { link: savedLink } })).status, 403);
   const response = await request('/api/steam/library', { body: { link: savedLink } });
   assert.deepEqual((await response.json()).games, [{ appId: 1902690, title: 'Fate/Samurai Remnant', minutes: 135 }]);
+  const achievements = { link: savedLink, appId: 1902690 };
+  assert.equal((await request('/api/steam/achievements', { uid: 'other', body: achievements })).status, 403);
+  assert.equal((await request('/api/steam/achievements', { body: { ...achievements, appId: -1 } })).status, 400);
+  assert.deepEqual(await (await request('/api/steam/achievements', { body: achievements })).json(), { unlocked: 1, total: 2 });
+  assert.equal((await request('/api/steam/achievements', { body: achievements })).status, 429);
   assert.equal((await request('/api/steam/library', { body: { link: savedLink } })).status, 429);
   time += 60001;
   privateLibrary = true;

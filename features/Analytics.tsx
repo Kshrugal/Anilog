@@ -31,6 +31,7 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
   const { catalogue, state: catalogueState, retry: retryCatalogue } = useFranchiseCatalogue(entries);
   const [format, setFormat] = useState<string>(formats.includes(savedPreferences?.format) ? savedPreferences.format : 'all');
   const [repeats, setRepeats] = useState(savedPreferences?.repeats === true);
+  const [gameStatus, setGameStatus] = useState('all');
   const [bucket, setBucket] = useState<number | null>(null);
   const [year, setYear] = useState('all');
   const [metric, setMetric] = useState('time');
@@ -63,6 +64,7 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
   function changeFormat(next: string) {
     setFormat(next);
     setBucket(null);
+    setGameStatus('all');
     setYear('all');
   }
   const filtered = useMemo(() => entries.filter(e => format === 'all' || analyticsMedia(e) === format), [entries, format]);
@@ -75,8 +77,18 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
   const yearRows = Object.entries(stats.years).sort((a, b) => b[0].localeCompare(a[0]));
   const maxYear = Math.max(1, ...yearRows.map(([, row]) => row.entries.length));
   const timeGroups = [...stats.groups].filter(group => group.minutes > 0).sort((a, b) => b.minutes - a.minutes).slice(0, 4);
-  const mostPlayed = format === 'game' ? [...filtered].filter(entry => stats.times[entryId(entry)].minutes > 0)
-    .sort((a, b) => stats.times[entryId(b)].minutes - stats.times[entryId(a)].minutes || String(a.title).localeCompare(String(b.title))).slice(0, 6) : [];
+  const playedGames = useMemo(() => format === 'game' ? filtered.filter(entry => stats.times[entryId(entry)].minutes > 0)
+    .sort((a, b) => stats.times[entryId(b)].minutes - stats.times[entryId(a)].minutes || String(a.title).localeCompare(String(b.title))) : [], [filtered, format, stats]);
+  const playtimeByStatus = useMemo(() => playedGames.reduce<Record<string, number>>((totals, entry) => {
+    const status = statusOf(entry);
+    totals[status] = (totals[status] || 0) + stats.times[entryId(entry)].minutes;
+    return totals;
+  }, {}), [playedGames, stats]);
+  const middle = (playedGames.length - 1) / 2;
+  const medianPlaytime = playedGames.length
+    ? (stats.times[entryId(playedGames[Math.floor(middle)])].minutes + stats.times[entryId(playedGames[Math.ceil(middle)])].minutes) / 2
+    : 0;
+  const mostPlayed = playedGames.filter(entry => gameStatus === 'all' || statusOf(entry) === gameStatus).slice(0, 6);
   const summaryMetrics = [
     ...(format === 'all' || format === 'anime' ? [{ label: 'Completed anime', value: stats.completedAnime, Icon: Tv }] : []),
     ...(format === 'all' || format === 'manga' ? [{ label: 'Completed manga', value: stats.completedManga, Icon: BookOpen }] : []),
@@ -85,6 +97,7 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
       ? [{ label: 'Completed games', value: stats.completedGames, Icon: Gamepad2 },
         { label: 'Game playtime', value: exactTime(stats.gameMinutes), Icon: Clock3 }] : []),
     ...(format !== 'game' ? [{ label: 'Known time', value: timePending ? 'Updating…' : hours(stats.minutes), Icon: Clock3 }] : []),
+    ...(format === 'game' && playedGames.length ? [{ label: 'Median logged playtime', value: exactTime(medianPlaytime), Icon: BarChart3 }] : []),
     { label: 'Mean score', value: stats.rated ? stats.mean.toFixed(2) : '—', Icon: Star },
   ];
   const saveGroup = (reset = false) => {
@@ -178,9 +191,15 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
           <span className="stats-time-caption"><strong>{hours(g.minutes)}</strong><span>{g.name}</span></span>
         </button>)}</div> : <p className="text-sm text-gray-400">No known time for this selection.</p>}
       </section>
-      {mostPlayed.length > 0 && <section className="stats-panel">
-        <div className="stats-panel-heading mb-3"><h2>Most played games</h2></div>
-        {titleList(mostPlayed, false, true)}
+      {playedGames.length > 0 && <section className="stats-panel space-y-3">
+        <div className="stats-panel-heading"><h2>Most played games</h2><span>{countLabel(playedGames.length, 'game')} with playtime</span></div>
+        <div className="anilog-segments stats-nav-small" role="group" aria-label="Filter playtime by status">
+          {[['all', 'All', stats.gameMinutes], ...Object.entries(playtimeByStatus).map(([status, minutes]) => [
+            status, status === 'watching' ? 'Playing' : status[0].toUpperCase() + status.slice(1), minutes,
+          ])].map(([value, label, minutes]) => <button key={value} type="button" aria-pressed={gameStatus === value}
+            onClick={() => setGameStatus(String(value))}>{label} <span className="tabular-nums opacity-70">{exactTime(Number(minutes))}</span></button>)}
+        </div>
+        {mostPlayed.length ? titleList(mostPlayed, false, true) : <p className="text-sm text-gray-400">No playtime logged for this status.</p>}
       </section>}
       {genreRows.length > 0 && <section className="stats-panel">
         <div className="stats-panel-heading mb-4"><h2>Time by genre</h2></div>

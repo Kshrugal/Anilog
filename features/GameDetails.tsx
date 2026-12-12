@@ -9,6 +9,7 @@ import { validCompletionDate } from '../services/analytics';
 import { totalSteamPlaytime, type SteamPlaytimeMode } from '../services/steam-playtime';
 import { gameTime } from '../services/profile';
 import type { GameTitle } from '../services/game-catalogue';
+import { SteamAchievements } from './SteamAchievements';
 import { MediaPoster } from './MediaPoster';
 import { useDialogFocus } from './useDialogFocus';
 
@@ -190,11 +191,13 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
                   {canShare ? <label className="flex items-center gap-2 text-sm">
                     <input type="checkbox" checked={shareOnProfile} onChange={event => setShareOnProfile(event.target.checked)} /> Show this game on my profile
                   </label> : canShare === false && <p className="text-xs text-gray-400">Game profile sharing is unavailable on this environment.</p>}
+                  {shareOnProfile && <p className="text-xs text-gray-400">This game follows your library visibility.</p>}
                   {hasActivity && <label className="flex items-center gap-2 text-sm">
                     <input type="checkbox" checked={postActivity} onChange={event => setPostActivity(event.target.checked)} /> Post this update to followers
                   </label>}
                 </div>
               </fieldset>}
+            {uid && steam && game.steamAppId && <SteamAchievements key={steam.steamId} db={db} appId={appId} uid={uid} gameId={game.steamAppId} steamId={steam.steamId} />}
             {error && <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-rose-200">{error}
               {error.startsWith('This game changed') && <button type="button" className="anilog-control" onClick={reload}>Reload log</button>}
             </div>}

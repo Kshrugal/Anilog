@@ -11,8 +11,11 @@ export function useGameLogs(db: Firestore, appId: string, uid: string | null, sh
   useEffect(() => {
     if (!db || !uid) return;
     const ref = shared ? sharedGames(db, appId, uid) : gameLibraryQuery(db, appId, uid);
+    let loaded = false;
     return onSnapshot(ref, { includeMetadataChanges: shared }, snapshot => {
       if (shared && snapshot.metadata.fromCache) return;
+      if (loaded && !snapshot.docChanges().length) return;
+      loaded = true;
       const entries = snapshot.docs.map(item => {
         const log = item.data() as GameLog;
         const catalogue = gameTitle(item.id, log.title);
