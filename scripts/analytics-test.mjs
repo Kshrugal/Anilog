@@ -25,6 +25,14 @@ const entries = [
   { id: 'v2', title: 'Other Novel', status: 'completed', watchedEpisodes: 100 },
   { id: '5', title: 'Future', status: 'planning', totalEpisodes: 12, watchedEpisodes: 0 },
 ];
+test('game backlog separates saved plans and paused games and counts completion among started games', () => {
+  const game = (id, status, playtimeMinutes = 0) => ({ id: `game:${id}`, status, playtimeMinutes });
+  const unplayed = game('planned', 'planned');
+  const played = game('return', 'planned', 25);
+  const paused = game('paused', 'paused', 150);
+  const result = helpers.gameBacklog([...entries, unplayed, played, paused, game('complete', 'completed'), game('active', 'playing')]);
+  assert.deepEqual(result, { planned: [unplayed, played], paused: [paused], started: 4, completed: 1 });
+});
 test('separate listing counts and reproducible legacy grouping, without non-Latin merging in explorer', () => {
   const result = analyze(entries);
   assert.equal(result.completedAnime, 3); assert.equal(result.completedVns, 1);

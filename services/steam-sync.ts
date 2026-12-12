@@ -11,6 +11,7 @@ export type SteamConnection = {
   autoSync: boolean;
   imported: boolean;
   lastSyncAt?: number;
+  libraryFingerprint?: string | null;
   retryAfter?: number;
   lease?: { id: string; expires: number };
 };
@@ -51,6 +52,12 @@ export async function loadSteamAchievements(db: Firestore, appId: string, uid: s
 const knownVisualNovels = new Set([2396980, 412830, 324160, 303310, 2052410]);
 export const steamImportGames = (games: SteamGame[]) => games.filter(game => !knownVisualNovels.has(game.appId));
 
+async function steamLibraryFingerprint(games: SteamGame[]) {
+  const playtime = games.map(({ appId, minutes }) => [appId, minutes]).sort(([a], [b]) => a - b);
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(playtime)));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 export async function syncSteamGames(db: Firestore, appId: string, uid: string, connection: SteamConnection, mode: 'auto' | 'manual', selected?: SteamGame[]) {
   const connectionRef = steamConnectionRef(db, appId, uid);
   const lease = { id: crypto.randomUUID(), expires: Date.now() + 5 * 60_000 };
@@ -62,16 +69,25 @@ export async function syncSteamGames(db: Firestore, appId: string, uid: string, 
       return false;
     }
     if (mode === 'auto' && (!current.autoSync || !current.imported || (current.retryAfter || 0) > now || now - (current.lastSyncAt || 0) < steamSyncInterval)) return false;
-    transaction.update(connectionRef, { lease });
-    return true;
+    // A reviewed import can be older than Steam's current snapshot, even if it only partly succeeds.
+    transaction.update(connectionRef, selected ? { lease, libraryFingerprint: null } : { lease });
+    return current;
   });
   if (!activeLease) return null;
 
   let completed = false;
+  let fingerprint: string | null = null;
   try {
+    const games = steamImportGames(selected ?? (await steamRequest<{ games: SteamGame[] }>(db, uid, 'library', { link: connection.link })).games);
+    if (!selected) {
+      fingerprint = await steamLibraryFingerprint(games);
+      if (fingerprint === activeLease.libraryFingerprint) {
+        completed = true;
+        return 0;
+      }
+    }
     const journal = collection(db, root(appId, uid));
-    const byApp = new Map((selected || steamImportGames((await steamRequest<{ games: SteamGame[] }>(db, uid, 'library', { link: connection.link })).games))
-      .map(game => [`game:steam:${game.appId}`, game]));
+    const byApp = new Map(games.map(game => [`game:steam:${game.appId}`, game]));
     const current = await getDocsFromServer(selected
       ? query(journal, where('mediaType', '==', 'game'))
       : query(journal, where('steamPlaytime.steamId', '==', connection.steamId)));
@@ -119,7 +135,7 @@ export async function syncSteamGames(db: Firestore, appId: string, uid: string, 
       const current = (await transaction.get(connectionRef)).data() as SteamConnection | undefined;
       if (current?.lease?.id !== lease.id) return;
       transaction.update(connectionRef, completed
-        ? { lease: null, lastSyncAt: Date.now(), retryAfter: 0, imported: true }
+        ? { lease: null, lastSyncAt: Date.now(), retryAfter: 0, imported: true, libraryFingerprint: fingerprint }
         : { lease: null, retryAfter: Date.now() + 60 * 60_000 });
     });
   }

@@ -18,6 +18,22 @@ export const statusOf = (entry: LibraryEntry) => {
   return ({ planning: 'planned', on_hold: 'paused', reading: 'watching', playing: 'watching', replaying: 'watching' })[status] || status || 'planned';
 };
 
+export function gameBacklog(entries: LibraryEntry[]) {
+  const planned: LibraryEntry[] = [];
+  const paused: LibraryEntry[] = [];
+  let started = 0;
+  let completed = 0;
+  for (const entry of entries) {
+    if (!gameEntry(entry)) continue;
+    const status = statusOf(entry);
+    if (status === 'planned') planned.push(entry);
+    if (status === 'paused') paused.push(entry);
+    if (status === 'completed') completed++;
+    if (status !== 'planned' || timeFor(entry).minutes > 0) started++;
+  }
+  return { planned, paused, started, completed };
+}
+
 // Retained exactly to make the previous official counter reproducible.
 export function legacyGroup(title = '') {
   return String(title || '').toLowerCase().replace(/season \d+/g, '').replace(/\d+(st|nd|rd|th) season/g, '').replace(/the final season/g, '').replace(/part \d+/g, '').replace(/cour \d+/g, '').replace(/ ii/g, '').replace(/ iii/g, '').replace(/:\s*$/, '').replace(/[^a-z0-9]/g, '').trim();

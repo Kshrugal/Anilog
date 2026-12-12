@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { BarChart3, CalendarDays, ChevronDown, Pencil, RotateCcw, Search, Settings2, Star, X, Clock3, Layers3, Check, BookOpen, Tv, Gamepad2 } from 'lucide-react';
-import { analyticsMedia, analyze, entryId, exactTime, statusOf, type LibraryEntry } from '../services/analytics';
+import { analyticsMedia, analyze, entryId, exactTime, gameBacklog, statusOf, type LibraryEntry } from '../services/analytics';
 import { useFranchiseCatalogue } from './useFranchiseCatalogue';
 import { StatsRatings } from './StatsInsights';
 
@@ -16,6 +16,57 @@ const mediaLabels = { anime: 'Anime', manga: 'Manga', vn: 'Visual novels', game:
 const formats = ['all', ...Object.keys(mediaLabels)];
 const completionDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 const countLabel = (count: number, unit: string) => `${count.toLocaleString()} ${unit}${count === 1 ? '' : 's'}`;
+const backlogPageSize = 6;
+
+function GameBacklog({ entries, minutesFor, renderEntries }: {
+  entries: LibraryEntry[];
+  minutesFor: (entry: LibraryEntry) => number;
+  renderEntries: (entries: LibraryEntry[]) => React.ReactNode;
+}) {
+  const backlog = useMemo(() => gameBacklog(entries), [entries]);
+  const [status, setStatus] = useState<'planned' | 'paused' | null>(null);
+  const [query, setQuery] = useState('');
+  const [order, setOrder] = useState<'title' | 'playtime' | null>(null);
+  const [page, setPage] = useState(0);
+  const active = status ?? (backlog.planned.length || !backlog.paused.length ? 'planned' : 'paused');
+  const sort = order ?? (active === 'planned' ? 'title' : 'playtime');
+  const term = query.trim().toLocaleLowerCase();
+  const titles = backlog[active].filter(entry => String(entry.title).toLocaleLowerCase().includes(term)).sort((a, b) =>
+    (sort === 'playtime' ? minutesFor(b) - minutesFor(a) : 0) || String(a.title).localeCompare(String(b.title)));
+  const lastPage = Math.max(0, Math.ceil(titles.length / backlogPageSize) - 1);
+  const currentPage = Math.min(page, lastPage);
+  const first = currentPage * backlogPageSize;
+  const completion = backlog.started ? 100 * backlog.completed / backlog.started : 0;
+
+  return <section className="stats-panel space-y-3" aria-label="Game backlog">
+    <div className="stats-panel-heading"><h2>Game backlog</h2><span>{backlog.started ? `${backlog.completed.toLocaleString()} of ${backlog.started.toLocaleString()} started games completed` : 'No started games yet'}</span></div>
+    {backlog.started > 0 && <div className="stats-progress" role="progressbar" aria-label="Started games completed" aria-valuenow={Math.round(completion)}>
+      <span style={{ width: `${completion}%` }} />
+    </div>}
+    <div className="anilog-segments stats-nav-small" role="group" aria-label="Backlog status">
+      {(['planned', 'paused'] as const).map(value => <button key={value} type="button" aria-pressed={active === value}
+        onClick={() => { setStatus(value); setPage(0); }}>{value === 'planned' ? 'Planned' : 'Paused'} <span className="tabular-nums opacity-70">{backlog[value].length.toLocaleString()}</span></button>)}
+    </div>
+    <div className="stats-controls">
+      <label className="anilog-search-field"><Search size={16} aria-hidden="true" />
+        <input className={input} type="search" aria-label="Search game backlog" placeholder="Search backlog" value={query}
+          onChange={event => { setQuery(event.target.value); setPage(0); }} />
+      </label>
+      <select className={input} aria-label="Sort game backlog" value={sort} onChange={event => { setOrder(event.target.value === 'playtime' ? 'playtime' : 'title'); setPage(0); }}>
+        <option value="title">Title A–Z</option><option value="playtime">Most played</option>
+      </select>
+    </div>
+    {titles.length ? renderEntries(titles.slice(first, first + backlogPageSize))
+      : <p className="py-2 text-sm text-gray-400" role="status">{term ? 'No games match this search.' : `No ${active} games.`}</p>}
+    {lastPage > 0 && <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
+      <span className="text-xs tabular-nums text-gray-400" role="status">{first + 1}–{Math.min(first + backlogPageSize, titles.length)} of {titles.length.toLocaleString()}</span>
+      <div className="flex gap-2">
+        <button type="button" className={input} aria-label="Previous backlog page" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</button>
+        <button type="button" className={input} aria-label="Next backlog page" disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>Next</button>
+      </div>
+    </div>}
+  </section>;
+}
 
 export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your Stats', editableGroups = true }: { entries: LibraryEntry[]; userId: string; onSelect: (entry: LibraryEntry) => void; title?: string; editableGroups?: boolean }) {
   const preferencesKey = `anilog:stats-view:${userId}`;
@@ -201,6 +252,8 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
         </div>
         {mostPlayed.length ? titleList(mostPlayed, false, true) : <p className="text-sm text-gray-400">No playtime logged for this status.</p>}
       </section>}
+      {format === 'game' && filtered.length > 0 && <GameBacklog entries={filtered} minutesFor={entry => stats.times[entryId(entry)].minutes}
+        renderEntries={items => titleList(items, false, true)} />}
       {genreRows.length > 0 && <section className="stats-panel">
         <div className="stats-panel-heading mb-4"><h2>Time by genre</h2></div>
         <div className="grid gap-x-8 gap-y-4 sm:grid-cols-2">{genreRows.map(([name, row]) => <div key={name} className="space-y-1.5">

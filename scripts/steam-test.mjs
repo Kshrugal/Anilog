@@ -120,15 +120,20 @@ const docs = new Map([
   ['journal/game:steam:1902690', { mediaType: 'game', title: 'Fate/Samurai Remnant', status: 'completed', completedAt: '2026-12-01', score: 9, notes: 'Keep this', platform: 'Switch', updatedAt: 1, playtimeMinutes: 200 }],
 ]);
 const writes = [];
+let journalQueries = 0;
+let steamRows = [{ appId: 1902690, title: 'Fate/Samurai Remnant', minutes: 180 }, { appId: 601150, title: 'Devil May Cry 5', minutes: 240 }];
 const snap = ref => ({ ref, id: ref.split('/').at(-1), data: () => docs.get(ref) });
 const store = (ref, payload) => { writes.push(ref); docs.set(ref, { ...docs.get(ref), ...payload }); };
 const service = runInNewContext((await load('steam-playtime')) + '\n' + (await load('steam-sync')) + '\n({ syncSteamGames, steamImportGames, mergeSteamPlaytime, totalSteamPlaytime });', {
-  Date, crypto, AbortSignal, fetch: async () => json({ games: [{ appId: 1902690, title: 'Fate/Samurai Remnant', minutes: 180 }, { appId: 601150, title: 'Devil May Cry 5', minutes: 240 }] }),
+  Date, crypto, TextEncoder, AbortSignal, fetch: async () => json({ games: steamRows }),
   getAuth: () => fakeAuth, gameTitle: (id, title) => ({ id, title }), sharedGames: () => 'sharedGames',
   collection: () => 'journal', doc: (_, path, id) => id ? 'journal/' + id : _ + '/' + path,
   query: (ref, filter) => ({ ref, filter }), where: (...args) => args,
-  getDocsFromServer: async request => ({ docs: [...docs.keys()].filter(ref =>
-    ref.startsWith('journal/game:') && (request.filter[0] === 'mediaType' || docs.get(ref).steamPlaytime?.steamId === request.filter[2])).map(snap) }),
+  getDocsFromServer: async request => {
+    journalQueries++;
+    return { docs: [...docs.keys()].filter(ref =>
+      ref.startsWith('journal/game:') && (request.filter[0] === 'mediaType' || docs.get(ref).steamPlaytime?.steamId === request.filter[2])).map(snap) };
+  },
   runTransaction: async (_, transaction) => transaction({ get: async ref => snap(ref), set: store, update: store }),
 });
 const fakeAuth = { currentUser: { uid: 'owner', getIdToken: async () => 'test-token' } };
@@ -154,6 +159,18 @@ record = docs.get('journal/game:steam:1902690');
 assert.equal(record.playtimeMinutes, 200);
 assert.equal(record.steamPlaytime.minutes, 180);
 assert.equal(service.totalSteamPlaytime({ ...record.steamPlaytime, mode: 'additional', manualMinutes: 60 }), 240);
+const journalQueriesAfterSync = journalQueries;
+steamRows = [...steamRows].reverse();
+assert.equal(await sync(), 0);
+assert.equal(journalQueries, journalQueriesAfterSync, 'unchanged playtime skips saved-game reads even if Steam reorders its response');
+assert.equal(await sync(selected), 1);
+assert.equal(docs.get('journal/steam-connection-preview').libraryFingerprint, null, 'importing a review invalidates the previous snapshot');
+assert.equal(await sync(), 1, 'sync corrects a game imported from a stale review');
+assert.equal(docs.get('journal/game:steam:1902690').steamPlaytime.minutes, 180);
+steamRows = steamRows.map(row => row.appId === 1902690 ? { ...row, minutes: 185 } : row);
+assert.equal(await sync(), 1);
+assert.equal(docs.get('journal/game:steam:1902690').steamPlaytime.minutes, 185);
+assert.equal(docs.get('journal/game:steam:1902690').playtimeMinutes, 200, 'syncs preserve a manual override');
 assert.ok(writes.every(path => path.startsWith('journal/')));
 assert.equal(service.steamImportGames([{ appId: 2396980 }, { appId: 1902690 }]).length, 1);
 console.log('Steam sign-in, access checks, silent import, repeat sync, and manual playtime checks passed.');
