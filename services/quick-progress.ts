@@ -3,7 +3,7 @@ import { FOLLOWER_ACTIVITY_AUDIENCE, recentActivityId } from './community-activi
 import { profileMediaType } from './profile';
 import { nextProgress, progressActivityContext } from './tracking';
 
-export function progressActivityData(userId: string, username: string, title: string, mediaId: string, imageUrl: string, mediaType: ReturnType<typeof profileMediaType>, progress: number, previous?: number) {
+export function progressActivityData(userId: string, username: string, title: string, mediaId: string, imageUrl: string, mediaType: Exclude<ReturnType<typeof profileMediaType>, 'game'>, progress: number, previous?: number) {
   return {
     userId,
     username: username || 'AniLog member',
@@ -32,6 +32,7 @@ export async function saveQuickProgress(db: Firestore, appId: string, userId: st
 
     const mediaId = current.kitsuId || fallbackMediaId || entryId;
     const mediaType = profileMediaType({ ...current, kitsuId: mediaId });
+    if (mediaType === 'game') return null;
     const next = nextProgress({ ...current, mediaType });
     if (!next) return null;
     const previousUpdate = Number(current.updatedAt?.toMillis?.() ?? current.updatedAt);

@@ -132,6 +132,23 @@ service cloud.firestore {
               && request.resource.data.libraryPublic == (request.resource.data.libraryVisibility == 'public')));
         allow delete: if isOwner(userId);
         
+        // Opt-in game entries are governed by the same audience as the media library.
+        match /sharedGames/{gameId} {
+          function validGame(data) {
+            return gameId.matches('^game:(steam:[1-9][0-9]*|catalogue:[a-z0-9-]+|custom:[a-f0-9-]{36})$')
+              && data.keys().hasOnly(['title', 'mediaType', 'status', 'score', 'playtimeMinutes', 'updatedAt'])
+              && data.mediaType == 'game'
+              && data.title is string && data.title.size() > 0 && data.title.size() <= 160
+              && data.status in ['playing', 'completed', 'planned', 'paused', 'dropped', 'replaying']
+              && data.score is number && data.score >= 0 && data.score <= 10
+              && data.playtimeMinutes is int && data.playtimeMinutes >= 0 && data.playtimeMinutes <= 6000000
+              && data.updatedAt is int && data.updatedAt > 0;
+          }
+          allow read: if isOwner(userId) || canViewLibrary(appId, userId);
+          allow create, update: if isOwner(userId) && signedIn() && validGame(request.resource.data);
+          allow delete: if isOwner(userId);
+        }
+
         // Anime list subcollection
         match /animeList/{animeId} {
           allow read: if isOwner(userId);

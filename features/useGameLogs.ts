@@ -1,0 +1,24 @@
+import { useEffect, useState } from 'react';
+import { onSnapshot, type Firestore } from 'firebase/firestore';
+import { gameLibraryQuery, sharedGames, type GameLog } from '../services/game-library';
+import { gameTitle } from '../services/game-catalogue';
+
+export type GameEntry = ReturnType<typeof gameTitle> & GameLog & { kitsuId: string };
+const empty: GameEntry[] = [];
+
+export function useGameLogs(db: Firestore, appId: string, uid: string | null, shared = false) {
+  const [result, setResult] = useState<{ uid: string; shared: boolean; entries: GameEntry[]; unavailable?: boolean } | null>(null);
+  useEffect(() => {
+    if (!db || !uid) return;
+    const ref = shared ? sharedGames(db, appId, uid) : gameLibraryQuery(db, appId, uid);
+    return onSnapshot(ref, { includeMetadataChanges: shared }, snapshot => {
+      if (shared && snapshot.metadata.fromCache) return;
+      const entries = snapshot.docs.map(item => {
+        const log = item.data() as GameLog;
+        return { ...gameTitle(item.id, log.title), ...log, id: item.id, kitsuId: item.id };
+      });
+      setResult({ uid, shared, entries });
+    }, () => setResult({ uid, shared, entries: empty, unavailable: true }));
+  }, [appId, db, shared, uid]);
+  return result?.uid === uid && result.shared === shared ? result : { entries: empty, unavailable: false };
+}

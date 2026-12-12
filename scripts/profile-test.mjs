@@ -87,6 +87,8 @@ function boundary(overrides = {}) {
   const state = {};
   const reads = [];
   const bindings = {
+    useGameLogs: () => ({ entries: [] }),
+    combinedLibrary: overrides.list || [],
     ...helpers, followedIds: list => list.map(friend => friend.uid || friend), db: {}, appId: 'test', targetUid: 'friend', targetUsername: 'Friend', currentUserId: 'me', readOnly: false, visitorPreview: false, visitor: true,
     tab: 'overview', loading: false, libraryPrivate: false, loadError: '', friendBusy: false, isFriend: false,
     doc: (_db, path) => path, collection: (_db, path) => path, query: path => path, where: () => {}, orderBy: () => {}, limit: () => {},
@@ -191,6 +193,17 @@ test('comparison loads own library only when requested; canceled target fetch ca
   assert.equal(stale.state.setStatus, 'all');
   assert.equal(stale.state.setSearchQuery, '');
   for (const effect of effects) assert.equal(effect.expression.arguments[1].getText(pages).includes('targetUser,'), false);
+});
+
+test('game comparison uses catalogue IDs and shows actual playtime and half-point scores', () => {
+  const game = { id: 'game:steam:1902690', title: 'Fate/Samurai Remnant', status: 'playing', score: 8.5, playtimeMinutes: 95 };
+  const theirs = { ...game, status: 'replaying', score: 9, playtimeMinutes: 240 };
+  const custom = { ...game, id: 'game:custom:00000000-0000-0000-0000-000000000000' };
+  assert.equal(profileProgress(game), '1h 35m played');
+  assert.equal(profileLibrary([game, theirs], 'game', 'watching').items.length, 2);
+  const results = helpers.compareProfileLibraries([profileEntry(game), profileEntry(custom)], [profileEntry(theirs), profileEntry(custom)]);
+  assert.equal(results.titles.length, 1);
+  assert.equal(results.meanGap, 0.5);
 });
 
 test('saved selection opens synchronously with target ownership; catalogue-only entries uses immediate fallback', () => {

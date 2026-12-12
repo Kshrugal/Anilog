@@ -4,7 +4,8 @@ import { motion, useReducedMotion } from 'framer-motion';
 import { ExternalLink, X } from 'lucide-react';
 import type { Firestore } from 'firebase/firestore';
 import { ThemeContext } from '../App';
-import { gameLog, gameStatuses, loadGameLog, saveGameLog, type GameLog } from '../services/game-library';
+import { gameActivity, gameLog, gameSharingAvailable, gameStatuses, loadGameLog, saveGameLog, type GameLog } from '../services/game-library';
+import { gameTime } from '../services/profile';
 import type { GameTitle } from '../services/game-catalogue';
 import { MediaPoster } from './MediaPoster';
 import { useDialogFocus } from './useDialogFocus';
@@ -12,13 +13,16 @@ import { useDialogFocus } from './useDialogFocus';
 const ratings = Array.from({ length: 20 }, (_, index) => (index + 1) / 2);
 const hoursText = (minutes: number) => String(Number((minutes / 60).toFixed(2)));
 
-export function GameDetails({ game, db, appId, uid, onClose, onSignIn, onSaved }: {
-  game: GameTitle; db: Firestore; appId: string; uid?: string; onClose: () => void; onSignIn?: () => void; onSaved: (removed: boolean) => void;
+export function GameDetails({ game, db, appId, uid, username, shared, onClose, onSignIn, onSaved }: {
+  game: GameTitle; db: Firestore; appId: string; uid?: string; username?: string; shared?: { username: string; status: string; playtimeMinutes: number; score: number }; onClose: () => void; onSignIn?: () => void; onSaved: (removed: boolean) => void;
 }) {
   const { theme, reduceEffects } = useContext(ThemeContext);
   const reduceMotion = useReducedMotion() || reduceEffects;
   const custom = game.id.startsWith('game:custom:');
   const [form, setForm] = useState({ title: game.title, status: 'planned', hours: '', score: 0, platform: '', notes: '' });
+  const [canShare, setCanShare] = useState<boolean | null>(null);
+  const [shareOnProfile, setShareOnProfile] = useState(false);
+  const [postActivity, setPostActivity] = useState(false);
   const [saved, setSaved] = useState<GameLog | null>(null);
   const [loading, setLoading] = useState(Boolean(uid && game.title));
   const [attempt, setAttempt] = useState(0);
@@ -34,11 +38,14 @@ export function GameDetails({ game, db, appId, uid, onClose, onSignIn, onSaved }
   };
 
   useEffect(() => {
-    if (!uid || !game.title) return;
+    if (!uid) return;
     let active = true;
+    void gameSharingAvailable(db, appId, uid, game.id).then(available => { if (active) setCanShare(available); });
+    if (!game.title) return () => { active = false; };
     loadGameLog(db, appId, uid, game.id).then(log => {
       if (!active) return;
       setSaved(log);
+      setShareOnProfile(Boolean(log?.shareOnProfile));
       setForm(log ? { title: log.title, status: log.status, hours: hoursText(log.playtimeMinutes),
         score: log.score, platform: log.platform, notes: log.notes }
         : { title: game.title, status: 'planned', hours: '', score: 0, platform: '', notes: '' });
@@ -60,7 +67,9 @@ export function GameDetails({ game, db, appId, uid, onClose, onSignIn, onSaved }
     setError('');
     try {
       const data = remove ? null : gameLog(custom ? form.title : game.title, form.status, form.hours, form.score, form.platform, form.notes);
-      await saveGameLog(db, appId, uid, game.id, saved, data);
+      await saveGameLog(db, appId, uid, game.id, saved, data ? { ...data, shareOnProfile } : null, {
+        imageUrl: game.imageUrl, username, postActivity,
+      });
       onSaved(remove);
     } catch (failure) {
       setError(failure instanceof Error && failure.message.startsWith('This game changed') ? failure.message :
@@ -78,6 +87,9 @@ export function GameDetails({ game, db, appId, uid, onClose, onSignIn, onSaved }
     setAttempt(value => value + 1);
   }
 
+  const hasActivity = Boolean(gameActivity(saved, {
+    ...saved, status: form.status, playtimeMinutes: Math.round(Number(form.hours) * 60), score: form.score,
+  } as GameLog));
   const title = game.title || 'Add a game';
   return createPortal(<div className="media-detail-overlay">
     <motion.div className="media-detail-scene" initial={reduceMotion ? false : { opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.16 }}>
@@ -105,6 +117,10 @@ export function GameDetails({ game, db, appId, uid, onClose, onSignIn, onSaved }
             </header>
             {game.synopsis && <p className="max-w-prose text-sm leading-relaxed text-gray-300">{game.synopsis}</p>}
             {game.steamAppId && <a href={`https://store.steampowered.com/app/${game.steamAppId}/`} target="_blank" rel="noreferrer" className="anilog-control w-fit md:hidden">View on Steam <ExternalLink size={14} /></a>}
+            {shared && <div className="anilog-surface flex flex-wrap items-baseline justify-between gap-2 rounded-xl px-4 py-3">
+              <h3 className="text-sm font-semibold">{shared.username}’s game log</h3>
+              <p className="text-xs text-gray-300">{gameStatuses[shared.status]} · {gameTime(shared.playtimeMinutes)} played{shared.score > 0 && ` · ${shared.score}/10`}</p>
+            </div>}
             {loading ? <p role="status" className="text-sm text-gray-300">Loading your game log…</p> : loadError
               ? <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-rose-200">Could not load your game log. <button type="button" className="anilog-control" onClick={reload}>Retry</button></div>
               : uid && <fieldset disabled={busy} className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
@@ -132,6 +148,14 @@ export function GameDetails({ game, db, appId, uid, onClose, onSignIn, onSaved }
                 <label className="grid gap-1.5 text-sm sm:col-span-2">Private notes
                   <textarea rows={3} maxLength={2000} className="anilog-control w-full resize-y" value={form.notes} onChange={event => update('notes', event.target.value)} />
                 </label>
+                <div className="grid gap-2 border-t border-white/10 pt-3 sm:col-span-2">
+                  {canShare ? <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={shareOnProfile} onChange={event => setShareOnProfile(event.target.checked)} /> Show this game on my profile
+                  </label> : canShare === false && <p className="text-xs text-gray-400">Game profile sharing is unavailable on this environment.</p>}
+                  {hasActivity && <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={postActivity} onChange={event => setPostActivity(event.target.checked)} /> Post this update to followers
+                  </label>}
+                </div>
               </fieldset>}
             {error && <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-rose-200">{error}
               {error.startsWith('This game changed') && <button type="button" className="anilog-control" onClick={reload}>Reload log</button>}
@@ -147,7 +171,7 @@ export function GameDetails({ game, db, appId, uid, onClose, onSignIn, onSaved }
                 {saved && <button type="button" className="anilog-control !text-rose-200" disabled={busy} onClick={() => setRemoving(true)}>Remove</button>}
                 <button type="submit" className="anilog-control ml-auto !bg-white !text-black" disabled={busy}>{busy ? 'Saving…' : saved ? 'Update log' : 'Add to my games'}</button>
               </>}
-            </> : !uid && <button type="button" onClick={onSignIn} className="anilog-control">Sign in to track</button>}
+            </> : !uid && onSignIn && <button type="button" onClick={onSignIn} className="anilog-control">Sign in to track</button>}
           </div>
         </form>
       </motion.div>

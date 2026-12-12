@@ -51,6 +51,17 @@ try {
   }
   await denied(updateDoc(doc(stranger.firestore(), `${gameJournal}/${gameId}`), { playtimeMinutes: 0 }));
   await allowed(deleteDoc(doc(owner.firestore(), `${gameJournal}/${gameId}`)));
+  const projectionPath = `${userPath}/sharedGames/${gameId}`;
+  const sharedGame = { ...game, updatedAt: 1, score: 8.5 };
+  await denied(setDoc(doc(stranger.firestore(), projectionPath), sharedGame));
+  await denied(setDoc(doc(owner.firestore(), projectionPath), { ...sharedGame, notes: 'PRIVATE' }));
+  await allowed(setDoc(doc(owner.firestore(), projectionPath), sharedGame));
+  assert.equal((await allowed(getDoc(doc(guest.firestore(), projectionPath)))).data().playtimeMinutes, 165);
+  await allowed(updateDoc(doc(owner.firestore(), userPath), { libraryPublic: false }));
+  await denied(getDoc(doc(guest.firestore(), projectionPath)));
+  await denied(getDocs(collection(stranger.firestore(), `${userPath}/sharedGames`)));
+  await allowed(updateDoc(doc(owner.firestore(), userPath), { libraryPublic: true }));
+  await allowed(deleteDoc(doc(owner.firestore(), projectionPath)));
   const legacy = env.authenticatedContext('legacy').firestore();
   await allowed(updateDoc(doc(legacy, `${root}/users/legacy`), { libraryPublic: true }));
   await denied(updateDoc(doc(legacy, `${root}/users/legacy`), { top10: ['changed'] }));

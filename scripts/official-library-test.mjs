@@ -141,7 +141,7 @@ test('Home activity shows relative timestamps, a selected filter and a link to t
 });
 
 test('Home retains all secondary filters and Journal respects the filtered library', () => {
-  const defaults = { myList: list, statusFilter: 'watching', mediaFilter: 'all', localQuery: '', collectionFilter: 'all', tagFilter: 'all', sortBy: 'updated', useMemo: callback => callback() };
+  const defaults = { personalLibrary: list, statusFilter: 'watching', mediaFilter: 'all', localQuery: '', collectionFilter: 'all', tagFilter: 'all', sortBy: 'updated', useMemo: callback => callback() };
   for (const collectionFilter of ['favorites', 'priority', 'stale', 'all']) {
     assert.deepEqual(initializer('HomePage', 'filteredList', { ...defaults, collectionFilter }).map(item => item.id), ['a']);
   }

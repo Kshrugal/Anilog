@@ -4,7 +4,8 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 
 const source = await readFile(new URL('../services/community-activity.ts', import.meta.url), 'utf8');
-const code = ts.transpile(source.replace(/^import .*\n/m, '').replace(/^export /gm, ''), { target: ts.ScriptTarget.ES2022 });
+const profileSource = await readFile(new URL('../services/profile.ts', import.meta.url), 'utf8');
+const code = ts.transpile((profileSource + '\n' + source).replace(/^import .*\n/gm, '').replace(/^export /gm, ''), { target: ts.ScriptTarget.ES2022 });
 const listeners = [];
 let readHistory;
 const service = runInNewContext(code + '\n({ followedIds, followingPeople, groupProgressActivity, subscribeCommunityActivity });', {
@@ -24,6 +25,14 @@ const following = service.followingPeople({ followingIds: ['a', 'missing-in-lega
 assert.deepEqual(Array.from(following, person => [person.uid, person.username]), [['a', 'Alice'], ['missing-in-legacy', 'AniLog member']]);
 assert.deepEqual(Array.from(service.followingPeople({ friends: legacyFriends }), person => person.uid), ['a', 'stale']);
 assert.equal(service.followingPeople({ followingIds: [], friends: legacyFriends }).length, 0);
+const gameProgress = (id, seconds, context) => ({ id, type: 'progress', userId: 'friend', animeKitsuId: 'game:steam:1902690', context, timestamp: { seconds } });
+const gameEvents = service.groupProgressActivity([
+  gameProgress('a', 100, 'played 1h of'), gameProgress('b', 200, 'played 30m of'),
+  gameProgress('c', 300, 'played 5m of'), gameProgress('d', 87000, 'played 15m of'),
+]);
+assert.equal(gameEvents.length, 2);
+assert.equal(gameEvents[1].context, 'played 1h 35m of');
+assert.deepEqual(Array.from(gameEvents[1].progressUpdates, update => update.value), [60, 30, 5]);
 const published = [];
 const stop = service.subscribeCommunityActivity({}, 'demo', 'me', ['me', 'friend'], 2, items => published.push(items), assert.fail);
 assert.equal(listeners.length, 2);

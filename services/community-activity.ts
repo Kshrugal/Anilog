@@ -1,3 +1,4 @@
+import { gameTime, isGameId } from './profile';
 import { collection, doc, getDocsFromServer, limit, onSnapshot, orderBy, query, startAfter, where, type Firestore, type QueryDocumentSnapshot } from 'firebase/firestore';
 
 export function followedIds(friends: unknown[]) {
@@ -31,6 +32,11 @@ function compareActivity(a, b) {
 
 function progressUpdate(item) {
   if (item.type !== 'progress' || item.noteContent || item.spoiler) return null;
+  if (String(item.animeKitsuId).startsWith('game:') && isGameId(String(item.animeKitsuId))) {
+    const match = /^played (?:(\d+)h(?: (\d+)m)?|(\d+)m) of$/.exec(item.context);
+    const minutes = match ? Number(match[1] || 0) * 60 + Number(match[2] || match[3] || 0) : 0;
+    return Number.isSafeInteger(minutes) && minutes > 0 && minutes <= 6_000_000 ? { kind: 'game', value: minutes, start: minutes } : null;
+  }
   const episode = Number(/^watched (?:episode|ep) ([1-9]\d*)(?: of)?$/.exec(item.context)?.[1]);
   if (Number.isSafeInteger(episode)) return { kind: 'episode', value: episode, start: episode };
   const chapter = /^read (?:chapter ([1-9]\d*)|chapters ([1-9]\d*)[–-]([1-9]\d*)) of$/.exec(item.context);
@@ -56,20 +62,21 @@ export function groupProgressActivity(items: any[]) {
     const { kind, value, start } = update;
     const key = JSON.stringify([item.userId, String(item.animeKitsuId), kind, item.sharedBy ?? null, item.audience ?? null]);
     const previous = sessions.get(key);
-    const continues = previous && (kind === 'reading' ? value > previous.value : start === previous.value + 1);
+    const continues = previous && (kind === 'game' || (kind === 'reading' ? value > previous.value : start === previous.value + 1));
     if (continues && time - previous.time <= PROGRESS_SESSION_GAP_MS) {
       const first = grouped[previous.index];
+      const sessionValue = kind === 'game' ? previous.value + value : value;
       const progressUpdates = [...(first.progressUpdates || [{ id: first.id, value: previous.value, ...(kind === 'chapter' ? { start: previous.start } : {}) }]),
         { id: item.id, value, ...(kind === 'chapter' ? { start } : {}) }];
       grouped[previous.index] = {
         ...item,
         id: first.id,
-        context: kind === 'reading' ? `read up to ${value}% of` :
+        context: kind === 'game' ? `played ${gameTime(sessionValue)} of` : kind === 'reading' ? `read up to ${value}% of` :
           kind === 'chapter' ? `read chapters ${previous.start}–${value} of` : `watched episodes ${previous.start}–${value} of`,
         progressKind: kind,
         progressUpdates,
       };
-      sessions.set(key, { ...previous, value, time });
+      sessions.set(key, { ...previous, value: sessionValue, time });
     } else {
       sessions.set(key, { value, start, time, index: grouped.length });
       grouped.push(item);
