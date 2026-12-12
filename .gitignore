@@ -67,3 +67,5 @@ gha-creds-*.json
 
 # dist
 dist
+
+/server/firebase-config.json

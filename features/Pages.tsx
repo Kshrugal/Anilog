@@ -113,6 +113,8 @@ import { ProfileBio } from './ProfileBio';
 import { ACCENTS, type SharedFillerSelection } from '../services/profile-identity';
 import { PROFILE_STATUSES, compareProfileLibraries, gameTime, isGameId, isLegacyCompareAnime, profileEntry, profileLibrary, profileMediaId, profileMediaType, profileIsVn, profileProgress } from '../services/profile';
 import { IdentityShowcase } from './ProfileShowcases';
+import { SteamPanel } from './SteamPanel';
+import type { useSteamConnection } from './useSteamConnection';
 import { GameDetails } from './GameDetails';
 import { GameLibrary, gameGrid } from './GameLibrary';
 import { gameCatalogue, gameTitle, searchGames, type GameTitle } from '../services/game-catalogue';
@@ -2469,7 +2471,7 @@ function LibraryResetPanel({ db, userId, username, onReset, showToast }) {
   );
 }
 
-export function ProfilePage({ db, userId, username, setUsername, showToast, openUserProfile }) {
+export function ProfilePage({ db, userId, username, setUsername, showToast, openUserProfile, steamStatus = null as ReturnType<typeof useSteamConnection> }) {
   const { theme, viewMode, density, showTrail, showAmbient, backdrop, reduceEffects, solidSurfaces } = useContext(ThemeContext);
   const [newUsername, setNewUsername] = useState(username);
   const [activityData, setActivityData] = useState([]); 
@@ -2484,8 +2486,9 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
   
   const [profileSelection, setProfileSelection] = useState(null);
   const [activeTab, setActiveTab] = useState('settings');
-  const [settingsSection, setSettingsSection] = useState('appearance');
-  const [dataRequested, setDataRequested] = useState(false);
+  const [settingsParams] = useSearchParams();
+  const [settingsSection, setSettingsSection] = useState(() => settingsParams.has('steam') ? 'data' : 'appearance');
+  const [dataRequested, setDataRequested] = useState(() => settingsParams.has('steam'));
   const [libraryRequested, setLibraryRequested] = useState(false);
   const [activityError, setActivityError] = useState(false);
   const [nameSaving, setNameSaving] = useState(false);
@@ -2672,6 +2675,7 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
               const importedIds = new Set(entries.map(entry => String(entry.kitsuId)));
               return [...current.filter(item => !importedIds.has(String(item.kitsuId || item.id))), ...entries];
             })} showToast={showToast} />
+            <SteamPanel db={db} appId={appId} uid={userId} status={steamStatus} />
             <section className="account-panel">
               <h3>Export your data</h3>
               <p className="text-sm text-gray-400">Download your anime, manga, visual novels, private notes, activity, profile, and display preferences.</p>

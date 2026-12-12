@@ -17,6 +17,7 @@ import { profileMediaType, profileProgress } from './services/profile';
 import { sharedTitleId } from './services/title-links';
 import { MediaPoster } from './features/MediaPoster';
 import { fetchVnDetails } from "./services/vndb";
+import { useSteamConnection } from './features/useSteamConnection';
 import { useGameLogs } from './features/useGameLogs';
 import { usePublicLibrary } from './features/usePublicLibrary';
 import { usePrivateAppearance } from './features/usePrivateAppearance';
@@ -1239,6 +1240,7 @@ export default function App() {
   const [guestPreference, setGuestMode] = useState(() => !auth || sessionStorage.getItem('anilog_guest') === 'true');
   const [signInTitle, setSignInTitle] = useState('');
   const guestMode = guestPreference || (!loading && Boolean(sharedTitle) && signInTitle !== sharedTitle && (!currentUser || currentUser.isAnonymous));
+  const steamStatus = useSteamConnection(db, appId, guestMode ? null : userId);
   const ownGames = useGameLogs(db, appId, !guestMode && ['home', 'stats', 'user_profile'].includes(page) ? userId : null);
   const { error: publicLibraryError, filler: ownFillerPreview } = usePublicLibrary(db, appId, guestMode ? null : userId);
   const ownIdentity = useProfileIdentity(db, appId, guestMode ? null : userId);
@@ -1561,7 +1563,7 @@ export default function App() {
       <>
         <PreviewBanner />
         <Suspense fallback={<PageLoadingFallback />}>
-          <AuthPage db={db} setPage={nextPage => { setSignInTitle(''); if (!sharedTitle) setPage(nextPage); }} showToast={showToast} onContinueGuest={enterGuestMode} />
+          <AuthPage db={db} setPage={nextPage => { setSignInTitle(''); if (!sharedTitle && !(page === 'profile' && new URLSearchParams(location.search).has('steam'))) setPage(nextPage); }} showToast={showToast} onContinueGuest={enterGuestMode} />
         </Suspense>
       </>
     );
@@ -1586,7 +1588,7 @@ export default function App() {
       case "schedule": return <SchedulePage db={db} userId={userId} username={username} readOnly={guestMode} />;
       case "profile": return guestMode
         ? cataloguePage
-        : <ProfilePage key={userId} db={db} userId={userId} username={username} setUsername={setUsername} showToast={showToast} openUserProfile={openUserProfile} />;
+        : <ProfilePage key={userId} db={db} userId={userId} username={username} setUsername={setUsername} showToast={showToast} steamStatus={steamStatus} openUserProfile={openUserProfile} />;
       case "user_profile": return viewTargetUser && viewTargetUser.uid === targetProfileUid
         ? <UserProfilePage key={targetProfileUid} db={db} currentUserId={userId} currentUsername={username} targetUser={viewTargetUser} showToast={showToast} setPage={setPage} onLogout={handleLogout} readOnly={guestMode} customize={location.state?.customize === true} gameLogs={ownGames.entries} ownFillerPreview={targetProfileUid === userId ? ownFillerPreview : null} />
         : <div className="py-24 text-center text-gray-500">Loading profile…</div>;

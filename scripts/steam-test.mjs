@@ -1,0 +1,147 @@
+import assert from 'node:assert/strict';
+import { generateKeyPairSync, sign } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
+import { createAniLogServer } from '../server/index.mjs';
+import { createSteamHandler, steamGames } from '../server/steam.mjs';
+
+const testKey = 'fixture-key';
+const projectId = 'steam-fixture';
+const appId = 'fixture-app';
+const steamId = '76561198000000001';
+const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+let time = Date.parse('2026-12-11T12:00:00Z');
+const json = value => new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } });
+const toSegment = data => Buffer.from(JSON.stringify(data)).toString('base64url');
+function idToken(uid, provider = 'password') {
+  const now = Math.floor(time / 1000);
+  const data = toSegment({ alg: 'RS256', kid: 'abc123' }) + '.' +
+    toSegment({ aud: projectId, iss: `https://securetoken.google.com/${projectId}`, sub: uid, firebase: { sign_in_provider: provider },
+      iat: now, auth_time: now, exp: now + 1800 });
+  return `${data}.${sign('RSA-SHA256', Buffer.from(data), privateKey).toString('base64url')}`;
+}
+
+let handler;
+const server = createAniLogServer({ steam: (...args) => handler(...args) });
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const origin = `http://127.0.0.1:${server.address().port}`;
+let savedLink = '';
+let privateLibrary = false;
+let upstreamRequests = 0;
+const fetcher = async (url, options) => {
+  const request = new URL(url);
+  if (request.hostname === 'www.googleapis.com') return json({ abc123: publicKey.export({ type: 'spki', format: 'pem' }) });
+  if (request.hostname === 'steamcommunity.com') {
+    assert.equal(request.href, 'https://steamcommunity.com/openid/login');
+    assert.equal(options.body.get('openid.mode'), 'check_authentication');
+    return new Response('ns:http://specs.openid.net/auth/2.0\nis_valid:true\n');
+  }
+  if (request.hostname === 'firestore.googleapis.com') {
+    assert.ok(request.pathname.endsWith('/artifacts/fixture-app/privateUsers/owner/journal/steam-connection-preview'));
+    assert.match(options.headers.Authorization, /^Bearer /);
+    return json({ fields: { link: { stringValue: savedLink } } });
+  }
+  assert.equal(request.hostname, 'api.steampowered.com');
+  assert.equal(request.searchParams.get('key'), testKey);
+  assert.equal(request.searchParams.get('steamid'), steamId);
+  assert.equal(request.searchParams.get('include_played_free_games'), '1');
+  upstreamRequests++;
+  return json({ response: privateLibrary ? {} : { games: [{ appid: 1902690, name: 'Fate/Samurai Remnant', playtime_forever: 135 }] } });
+};
+handler = createSteamHandler({ origin, projectId, appId, connectionDoc: 'steam-connection-preview', apiKey: testKey, fetcher, now: () => time });
+
+const request = (path, { uid = 'owner', token = idToken(uid), headers = {}, body, method = 'POST' } = {}) =>
+  fetch(new URL(path, origin), { redirect: 'manual', method, headers: { Authorization: `Bearer ${token}`, Origin: origin, ...headers },
+    body: body ? JSON.stringify(body) : undefined });
+try {
+  assert.equal((await request('/api/steam/connect', { token: idToken('guest', 'anonymous') })).status, 401);
+  assert.equal((await request('/api/steam/connect', { headers: { Origin: 'https://example.test' } })).status, 403);
+  const connect = await request('/api/steam/connect');
+  assert.equal(connect.status, 200);
+  const stateCookie = connect.headers.getSetCookie()[0].split(';')[0];
+  assert.match(connect.headers.getSetCookie()[0], /HttpOnly; Secure; SameSite=Lax/);
+  const destination = new URL((await connect.json()).url);
+  const callback = new URL(destination.searchParams.get('openid.return_to'));
+  const claimed = `https://steamcommunity.com/openid/id/${steamId}`;
+  for (const [key, value] of Object.entries({
+    ns: 'http://specs.openid.net/auth/2.0', mode: 'id_res', claimed_id: claimed, identity: claimed, op_endpoint: destination.origin + destination.pathname,
+    return_to: callback.href, response_nonce: new Date(time).toISOString().replace('.000', '') + 'steam-fixture',
+    signed: 'claimed_id,identity,op_endpoint,return_to,response_nonce',
+  })) callback.searchParams.set('openid.' + key, value);
+  assert.equal((await request(callback.href, { method: 'GET' })).headers.get('location'), '/profile?steam=error');
+  const redirect = await request(callback.href, { method: 'GET', headers: { Cookie: stateCookie } });
+  assert.equal(redirect.headers.get('location'), '/profile?steam=linked');
+  const proof = redirect.headers.getSetCookie().find(value => value.startsWith('anilog_steam_proof=')).split(';')[0];
+  assert.equal((await request('/api/steam/finish', { uid: 'other', headers: { Cookie: proof } })).status, 400);
+  const linkResponse = await request('/api/steam/finish', { headers: { Cookie: proof } });
+  const link = await linkResponse.json();
+  assert.equal(link.steamId, steamId);
+  savedLink = link.link;
+  assert.equal((await request('/api/steam/library', { uid: 'other', body: { link: savedLink } })).status, 403);
+  const response = await request('/api/steam/library', { body: { link: savedLink } });
+  assert.deepEqual((await response.json()).games, [{ appId: 1902690, title: 'Fate/Samurai Remnant', minutes: 135 }]);
+  assert.equal((await request('/api/steam/library', { body: { link: savedLink } })).status, 429);
+  time += 60001;
+  privateLibrary = true;
+  assert.equal((await request('/api/steam/library', { body: { link: savedLink } })).status, 422);
+  assert.equal(upstreamRequests, 2);
+  time += 60001;
+  const revoked = savedLink;
+  savedLink = '';
+  assert.equal((await request('/api/steam/library', { body: { link: revoked } })).status, 403);
+  assert.equal(upstreamRequests, 2);
+  handler = createSteamHandler();
+  assert.deepEqual(await (await request('/api/steam/status', { method: 'GET' })).json(), { enabled: false });
+  assert.equal((await request('/api/steam/connect')).status, 503);
+  assert.deepEqual(steamGames({ response: { game_count: 0 } }), []);
+  assert.deepEqual(steamGames({ response: { games: [{ appid: 10, name: 'First', playtime_forever: 1 }, { appid: 10, name: 'Latest', playtime_forever: 2 }, { appid: 5, playtime_forever: 100 }] } }), [{ appId: 10, title: 'Latest', minutes: 2 }]);
+} finally {
+  await new Promise(resolve => server.close(resolve));
+}
+
+const load = async filename => ts.transpile((await readFile(new URL(`../services/${filename}.ts`, import.meta.url), 'utf8'))
+  .replace(/^import .*\n/gm, '').replace(/^export /gm, '').replace('import.meta.env.VITE_DEPLOY_ENV', "'preview'"),
+{ target: ts.ScriptTarget.ES2022 });
+const docs = new Map([
+  ['journal/steam-connection-preview', { steamId, link: 'test-link', autoSync: true, imported: false }],
+  ['journal/game:steam:1902690', { mediaType: 'game', title: 'Fate/Samurai Remnant', status: 'completed', completedAt: '2026-12-01', score: 9, notes: 'Keep this', platform: 'Switch', updatedAt: 1, playtimeMinutes: 200 }],
+]);
+const writes = [];
+const snap = ref => ({ ref, id: ref.split('/').at(-1), data: () => docs.get(ref) });
+const store = (ref, payload) => { writes.push(ref); docs.set(ref, { ...docs.get(ref), ...payload }); };
+const service = runInNewContext((await load('steam-playtime')) + '\n' + (await load('steam-sync')) + '\n({ syncSteamGames, steamImportGames, mergeSteamPlaytime, totalSteamPlaytime });', {
+  Date, crypto, AbortSignal, fetch: async () => json({ games: [{ appId: 1902690, title: 'Fate/Samurai Remnant', minutes: 180 }, { appId: 601150, title: 'Devil May Cry 5', minutes: 240 }] }),
+  getAuth: () => fakeAuth, gameTitle: (id, title) => ({ id, title }), sharedGames: () => 'sharedGames',
+  collection: () => 'journal', doc: (_, path, id) => id ? 'journal/' + id : _ + '/' + path,
+  query: (ref, filter) => ({ ref, filter }), where: (...args) => args,
+  getDocsFromServer: async request => ({ docs: [...docs.keys()].filter(ref =>
+    ref.startsWith('journal/game:') && (request.filter[0] === 'mediaType' || docs.get(ref).steamPlaytime?.steamId === request.filter[2])).map(snap) }),
+  runTransaction: async (_, transaction) => transaction({ get: async ref => snap(ref), set: store, update: store }),
+});
+const fakeAuth = { currentUser: { uid: 'owner', getIdToken: async () => 'test-token' } };
+const connection = docs.get('journal/steam-connection-preview');
+const db = { app: {} };
+const sync = games => service.syncSteamGames(db, appId, 'owner', connection, 'manual', games);
+const selected = [{ appId: 1902690, title: 'Fate/Samurai Remnant', minutes: 135 }];
+assert.equal(await sync(selected), 1);
+let record = docs.get('journal/game:steam:1902690');
+assert.equal(record.playtimeMinutes, 200);
+assert.equal(record.steamPlaytime.minutes, 135);
+assert.equal(record.steamPlaytime.mode, 'manual');
+assert.equal(record.notes, 'Keep this');
+assert.equal(record.completedAt, '2026-12-01');
+assert.equal(await sync(selected), 0);
+assert.equal(await service.syncSteamGames(db, appId, 'owner', connection, 'auto'), null);
+docs.set('journal/steam-connection-preview', {
+  ...docs.get('journal/steam-connection-preview'), lastSyncAt: Date.now() - 7 * 3600_000,
+});
+assert.equal(await service.syncSteamGames(db, appId, 'owner', connection, 'auto'), 1);
+assert.equal(docs.has('journal/game:steam:601150'), false);
+record = docs.get('journal/game:steam:1902690');
+assert.equal(record.playtimeMinutes, 200);
+assert.equal(record.steamPlaytime.minutes, 180);
+assert.equal(service.totalSteamPlaytime({ ...record.steamPlaytime, mode: 'additional', manualMinutes: 60 }), 240);
+assert.ok(writes.every(path => path.startsWith('journal/')));
+assert.equal(service.steamImportGames([{ appId: 2396980 }, { appId: 1902690 }]).length, 1);
+console.log('Steam sign-in, access checks, silent import, repeat sync, and manual playtime checks passed.');

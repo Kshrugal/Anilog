@@ -6,6 +6,7 @@ import type { Firestore } from 'firebase/firestore';
 import { ThemeContext } from '../App';
 import { gameActivity, gameLog, gameSharingAvailable, gameStatuses, loadGameLog, saveGameLog, type GameLog } from '../services/game-library';
 import { validCompletionDate } from '../services/analytics';
+import { totalSteamPlaytime, type SteamPlaytimeMode } from '../services/steam-playtime';
 import { gameTime } from '../services/profile';
 import type { GameTitle } from '../services/game-catalogue';
 import { MediaPoster } from './MediaPoster';
@@ -25,6 +26,7 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
   const [canShare, setCanShare] = useState<boolean | null>(null);
   const [shareOnProfile, setShareOnProfile] = useState(false);
   const [postActivity, setPostActivity] = useState(false);
+  const [steamMode, setSteamMode] = useState<SteamPlaytimeMode>('steam');
   const [saved, setSaved] = useState<GameLog | null>(null);
   const [loading, setLoading] = useState(Boolean(uid && game.title));
   const [attempt, setAttempt] = useState(0);
@@ -47,8 +49,9 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
     loadGameLog(db, appId, uid, game.id).then(log => {
       if (!active) return;
       setSaved(log);
+      setSteamMode(log?.steamPlaytime?.mode || 'steam');
       setShareOnProfile(Boolean(log?.shareOnProfile));
-      setForm(log ? { title: log.title, status: log.status, hours: hoursText(log.playtimeMinutes),
+      setForm(log ? { title: log.title, status: log.status, hours: hoursText(log.steamPlaytime?.mode === 'additional' ? log.steamPlaytime.manualMinutes : log.playtimeMinutes),
         score: log.score, platform: log.platform, notes: log.notes, completedAt: validCompletionDate(log.completedAt) ? log.completedAt : '' }
         : { title: game.title, status: 'planned', hours: '', score: 0, platform: '', notes: '', completedAt: '' });
       setLoading(false);
@@ -70,8 +73,10 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
     try {
       const data = remove ? null : gameLog(custom ? form.title : game.title, form.status, form.hours, form.score, form.platform, form.notes);
       if (data && form.completedAt && !validCompletionDate(form.completedAt)) throw new Error('Enter a valid completion date.');
+      const source = data && saved?.steamPlaytime ? { ...saved.steamPlaytime, mode: steamMode, manualMinutes: data.playtimeMinutes } : null;
+      if (source) data.playtimeMinutes = totalSteamPlaytime(source);
       await saveGameLog(db, appId, uid, game.id, saved, data ? {
-        ...data, shareOnProfile, ...(form.completedAt ? { completedAt: form.completedAt } : {}),
+        ...data, shareOnProfile, ...(source ? { steamPlaytime: source } : {}), ...(form.completedAt ? { completedAt: form.completedAt } : {}),
       } : null, {
         imageUrl: game.imageUrl, username, postActivity,
       });
@@ -92,8 +97,11 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
     setAttempt(value => value + 1);
   }
 
+  const steam = saved?.steamPlaytime;
+  const manualMinutes = Math.round(Number(form.hours) * 60);
+  const effectiveMinutes = steam ? totalSteamPlaytime({ ...steam, mode: steamMode, manualMinutes }) : manualMinutes;
   const hasActivity = Boolean(gameActivity(saved, {
-    ...saved, status: form.status, playtimeMinutes: Math.round(Number(form.hours) * 60), score: form.score,
+    ...saved, status: form.status, playtimeMinutes: effectiveMinutes, score: form.score,
   } as GameLog));
   const title = game.title || 'Add a game';
   return createPortal(<div className="media-detail-overlay">
@@ -142,9 +150,27 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
                     {Object.entries(gameStatuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                   </select>
                 </label>
-                <label className="grid gap-1.5 text-sm">Playtime (hours)
+                {!steam && <label className="grid gap-1.5 text-sm">Playtime (hours)
                   <input type="number" min="0" max="100000" step="0.01" placeholder="0" className="anilog-control w-full" value={form.hours} onChange={event => update('hours', event.target.value)} />
-                </label>
+                </label>}
+                {steam && <div className="anilog-surface grid gap-2 rounded-xl p-3 text-sm sm:col-span-2">
+                  <p className="text-gray-300">Steam {gameTime(steam.minutes)} · Total {gameTime(effectiveMinutes)}</p>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="grid gap-1.5">Playtime source
+                      <select className="anilog-control w-full" value={steamMode} onChange={event => {
+                        const mode = event.target.value as SteamPlaytimeMode;
+                        if (mode === 'manual') update('hours', hoursText(effectiveMinutes));
+                        if (mode === 'additional') update('hours', hoursText(steam.manualMinutes && steam.mode === 'additional' ? steam.manualMinutes : 0));
+                        setSteamMode(mode);
+                      }}>
+                        <option value="steam">Steam hours</option><option value="manual">Manual total</option><option value="additional">Steam + extra hours</option>
+                      </select>
+                    </label>
+                    {steamMode !== 'steam' && <label className="grid gap-1.5">{steamMode === 'additional' ? 'Extra hours' : 'Manual total (hours)'}
+                      <input type="number" min="0" max="100000" step="0.01" placeholder="0" className="anilog-control w-full" value={form.hours} onChange={event => update('hours', event.target.value)} />
+                    </label>}
+                  </div>
+                </div>}
                 <label className="grid gap-1.5 text-sm">Rating
                   <select className="anilog-control w-full" value={form.score} onChange={event => update('score', Number(event.target.value))}>
                     <option value={0}>Unrated</option>

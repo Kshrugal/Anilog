@@ -100,7 +100,10 @@ export const gameCatalogue: GameTitle[] = [
 const catalogueById = new Map(gameCatalogue.map(game => [game.id, game]));
 
 export function gameTitle(id: string, title: string): GameTitle {
-  return catalogueById.get(id) || { id, title, mediaType: 'game' };
+  const known = catalogueById.get(id);
+  if (known) return known;
+  const steamId = /^game:steam:([1-9]\d*)$/.exec(id)?.[1];
+  return steamId ? steam(Number(steamId), title) : { id, title, mediaType: 'game' };
 }
 
 export function searchGames(term: string) {

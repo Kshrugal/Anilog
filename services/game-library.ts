@@ -1,3 +1,4 @@
+import type { SteamPlaytime } from './steam-playtime';
 import { gameTime } from './profile';
 import { FOLLOWER_ACTIVITY_AUDIENCE, recentActivityId } from './community-activity';
 import { collection, doc, getDocFromServer, query, runTransaction, serverTimestamp, where, type Firestore } from 'firebase/firestore';
@@ -19,6 +20,7 @@ export type GameLog = {
   updatedAt: number;
   completedAt?: string;
   shareOnProfile?: boolean;
+  steamPlaytime?: SteamPlaytime;
 };
 
 export function gameLog(title: string, status: string, hours: string, score: number, platform: string, notes: string): GameLog {

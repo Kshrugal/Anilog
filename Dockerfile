@@ -22,15 +22,17 @@ ARG VITE_FIREBASE_APP_ID
 ARG VITE_FIREBASE_MEASUREMENT_ID
 
 # Build the application
-RUN npm run build
+RUN npm run build && node server/build-config.mjs
 
 # Production stage
 FROM node:20-slim
 
 WORKDIR /app
 
-# Install 'serve' to host the static files
-RUN npm install -g serve@14.2.8
+# Install runtime dependencies for the static app and Steam endpoints
+COPY package*.json ./
+RUN npm ci --omit=dev
+COPY --from=build /app/server ./server
 
 # Copy built files from build stage
 COPY --from=build /app/dist ./dist
@@ -40,4 +42,4 @@ ENV PORT=8080
 EXPOSE 8080
 
 # Start the application
-CMD ["sh", "-c", "serve -s dist -l ${PORT}"]
+CMD ["node", "server/index.mjs"]
