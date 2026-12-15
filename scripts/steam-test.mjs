@@ -237,3 +237,19 @@ assert.equal(docs.get(path).vnJournal.steamPlaytime, undefined);
 assert.equal(docs.get(gamePath).linkedVnId, null);
 assert.equal(docs.get(gamePath).shareOnProfile, false);
 assert.equal(docs.get(gamePath).hiddenFromStats, true);
+
+const index = runInNewContext((await load('steam-vns')) + '\n({ steamVnIds, steamVnSearch });', {
+  crypto, TextEncoder, AbortSignal, fetch: async path => json(JSON.parse(await readFile(new URL('../public' + path, import.meta.url), 'utf8'))),
+});
+const releases = await index.steamVnIds();
+for (const [app, vn] of Object.entries({ 2396980: 'v11', 2396990: 'v50', 2052410: 'v777', 303310: 'v12402', 698780: 'v21905', 412830: 'v2002' })) {
+  const row = { appId: Number(app), title: 'Localized title', minutes: 1 };
+  assert.equal(service.suggestNovels([row], [], {}, releases).get(row.appId), vn, 'empty VN library');
+  assert.equal(await index.steamVnSearch('https://store.steampowered.com/app/' + app + '/Title/'), vn);
+}
+for (const id of [1902690, 1372280, 622220, 511680, 411370, 1245620]) assert.equal(releases[id], undefined);
+assert.equal(await index.steamVnSearch('Fate/hollow ataraxia REMASTERED'), 'v50');
+assert.equal(await index.steamVnSearch('Doki Doki Literature Club!'), 'v21905');
+assert.equal(await index.steamVnSearch('Fate/EXTELLA LINK'), undefined);
+assert.equal(await index.steamVnSearch('https://example.com/app/2396990'), undefined);
+console.log('Steam release classification, game exclusions and VN search passed.');

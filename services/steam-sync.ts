@@ -70,7 +70,7 @@ export function savedNovelChoices(entries: Record<string, any>[]): NovelChoice[]
 }
 
 // Titles only suggest choices. Only the owner's confirmation creates a link.
-export function suggestNovels(rows: SteamGame[], choices: NovelChoice[], connection: SteamConnection) {
+export function suggestNovels(rows: SteamGame[], choices: NovelChoice[], connection: SteamConnection, catalogue: Record<string, string> = {}) {
   const key = (value: string) => value.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '')
     .replace(/(?:\s+remastered|\s+remaster|\s+definitive edition|\s+hd)$/i, '').replace(/[^\p{L}\p{N}]/gu, '');
   const names = new Map<string, string>();
@@ -82,7 +82,7 @@ export function suggestNovels(rows: SteamGame[], choices: NovelChoice[], connect
   }
   const suggestions = new Map<number, string>();
   for (const row of rows) {
-    const id = existing.get(row.appId) || steamVisualNovelId(row.appId, connection) || names.get(key(row.title));
+    const id = existing.get(row.appId) || steamVisualNovelId(row.appId, connection) || catalogue[row.appId] || names.get(key(row.title));
     if (id) suggestions.set(row.appId, id);
   }
   return suggestions;

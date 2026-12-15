@@ -1,3 +1,4 @@
+import { steamVnIds } from '../services/steam-vns';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Gamepad2, RefreshCw } from 'lucide-react';
 import { deleteDoc, setDoc, updateDoc, type Firestore } from 'firebase/firestore';
@@ -17,8 +18,9 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [library, setLibrary] = useState<{ games: SteamGame[]; link: string; expires: number } | null>(null);
+  const [library, setLibrary] = useState<{ games: SteamGame[]; catalogue: Record<string, string>; link: string; expires: number } | null>(null);
   const [unplayed, setUnplayed] = useState(false);
+  const [novelQuery, setNovelQuery] = useState('');
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState('playtime');
   const [limit, setLimit] = useState(30);
@@ -31,7 +33,7 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
   const [asGames, setAsGames] = useState<Set<number>>(new Set());
   const choices = useMemo(() => savedNovelChoices(entries), [entries]);
   const suggestions = useMemo(() => {
-    const matches = suggestNovels(review?.games || [], choices, linked);
+    const matches = suggestNovels(review?.games || [], choices, linked, review?.catalogue);
     for (const id of asGames) if (!steamVisualNovelId(id, linked)) matches.delete(id);
     return matches;
   }, [review, choices, linked, asGames]);
@@ -86,15 +88,18 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
 
   async function preview() {
     requestLibrary();
-    const { games } = await steamRequest<{ games: SteamGame[] }>(db, uid, 'library', { link: linked.link });
+    const [{ games }, catalogue] = await Promise.all([
+      steamRequest<{ games: SteamGame[] }>(db, uid, 'library', { link: linked.link }), steamVnIds(),
+    ]);
     setPair(null);
     setAsGames(new Set());
-    setLibrary({ games: games.sort((a, b) => b.minutes - a.minutes || a.title.localeCompare(b.title)),
+    setLibrary({ catalogue, games: games.sort((a, b) => b.minutes - a.minutes || a.title.localeCompare(b.title)),
       link: linked.link, expires: Date.now() + 15 * 60_000 });
     setExcluded(new Set());
     setUnplayed(false);
     setLimit(30);
     setQuery('');
+    setNovelQuery('');
   }
 
   function requireReview() {
@@ -179,18 +184,21 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
       <section className="space-y-3 border-t border-white/10 pt-3" aria-label="Visual novel playtime">
         <h4 className="font-semibold">Visual novel playtime</h4>
         <p className="text-xs text-gray-300">Choose one Steam release per saved novel. Suggested matches stay out of bulk imports until you decide.</p>
+        <p className="text-xs text-gray-400">Release matches from <a className="underline" href="https://vndb.org/">VNDB</a> under <a className="underline" href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL</a> · <a className="underline" href="/steam-vn-ids.json" download>Steam IDs</a> · <a className="underline" href="/steam-vn-aliases.json" download>Search index</a></p>
+        <input type="search" aria-label="Search Steam visual novels" placeholder="Search Steam visual novels…" className="anilog-control w-full" value={novelQuery} onChange={event => setNovelQuery(event.target.value)} />
         <ul className="max-h-64 divide-y divide-white/10 overflow-y-auto">
-          {review.games.filter(row => suggestions.has(row.appId)).map(row => {
+          {review.games.filter(row => suggestions.has(row.appId) && row.title.toLowerCase().includes(novelQuery.trim().toLowerCase())).map(row => {
             const id = suggestions.get(row.appId);
             const choice = choices.find(item => item.id === id);
             const active = choice?.steamApp === row.appId && choice.override && linked.novelLinks?.[row.appId] === id;
             return <li className="flex flex-wrap items-center justify-between gap-2 py-2" key={row.appId}>
               <div className="min-w-0">
                 <Link to={titleLinkPath(id)} className="break-words text-sm font-medium hover:underline">{row.title}</Link>
-                <p className="text-xs text-gray-400">{gameTime(row.minutes)} on Steam{choice ? ` · ${gameTime(choice.minutes)} in journal` : ' · Save the VN first'}</p>
+                <p className="text-xs text-gray-400">{gameTime(row.minutes)} on Steam{choice ? ` · ${gameTime(choice.minutes)} in journal` : ' · Visual novel'}</p>
               </div>
               <div className="flex flex-wrap gap-2">
-                <button type="button" className={actionClass} disabled={busy} onClick={() => selectPair(row.appId, id)}>{active ? 'Manage link' : 'Review match'}</button>
+                {!choice ? <Link className={actionClass} to={titleLinkPath(id)}>Open VN to save</Link> :
+                  <button type="button" className={actionClass} disabled={busy} onClick={() => selectPair(row.appId, id)}>{active ? 'Manage link' : 'Review match'}</button>}
                 {!steamVisualNovelId(row.appId, linked) && !choice?.steamApp &&
                   <button type="button" className={actionClass} disabled={busy} onClick={() => setAsGames(current => new Set(current).add(row.appId))}>Keep as game</button>}
               </div>
