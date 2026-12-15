@@ -202,3 +202,14 @@ test('game browsing is alphabetical while search keeps title and franchise match
   assert.ok(searchGames('Persona').length >= 3);
   assert.ok(searchGames('FGO').some(game => game.title === 'Fate/Grand Order'));
 });
+
+test('Metro releases count each saved log once, respecting hidden and custom assignments', () => {
+  const games = ['Metro 2033 Redux', 'Metro Exodus', 'Metro Exodus Enhanced Edition'].map((title, i) =>
+    ({ title, id: 'game:steam:' + (i + 1), mediaType: 'game', playtimeMinutes: [702, 966, 1956][i] }));
+  for (const grouping of ['franchise', 'universe']) {
+    const stats = analyze(games, {}, false, { grouping });
+    assert.deepEqual(stats.groups.map(g => [g.name, g.minutes]), [['Metro', 3624]]);
+    const changed = analyze([games[0], { ...games[1], hiddenFromStats: true }, { ...games[2], franchiseName: 'Other' }], {}, false, { grouping });
+    assert.deepEqual(changed.groups.map(g => [g.name, g.minutes]), [['Metro', 702], ['Other', 1956]]);
+  }
+});

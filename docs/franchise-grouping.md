@@ -25,7 +25,12 @@ Shared studios, directors, authors, composers, `CHARACTER` cameos, generic
 `OTHER` edges, and unofficial VN relations do not independently merge series.
 Distinct reviewed families are protected across entire connected components,
 including indirect paths through unlabelled crossover/anthology hubs.
-Unconfirmed title-suffix fallbacks are labeled rather than presented as verified.
+Steam titles outside the starter catalogue use the same reviewed aliases as
+anime, manga and VNs. Manually named games retain explicit grouping controls.
+Without catalogue links, multiple saved releases in the same medium can match
+on a shared base and a sequel number, edition suffix or distinctive subtitle
+prefix. These matches are labeled as title evidence. They add no network calls
+and never create, convert or remove a log.
 
 The resolver retains Unicode identities and has deterministic union roots. The
 canonical label prefers reviewed identities, then source/parent/prequel roots,

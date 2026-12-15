@@ -152,3 +152,49 @@ test('Kitsu supplies an exact runtime when the mapped catalogue lacks one', asyn
   assert.ok(result['anilist:20'].aliases.includes('kitsu:1'));
   assert.equal(scan.calls.length, 3);
 });
+
+test('imported Steam releases share identities with games, novels, anime and manga', () => {
+  const game = (id, title) => entry('game:steam:' + id, title, 'game');
+  const remaster = game(2396990, 'Fate/hollow ataraxia REMASTERED');
+  const result = resolveMemberships([...library, remaster, game(1, 'Sekiro™: Shadows Die Twice'),
+    entry('manga:123', 'Sekiro Side Story: Hanbei the Undying', 'manga'),
+    game(2, 'Demon Slayer -Kimetsu no Yaiba- The Hinokami Chronicles'), entry('anilist:999', 'Kimetsu no Yaiba'),
+    game(3, 'Doki Doki Literature Club Plus!'), entry('v888', 'Doki Doki Literature Club!', 'vn'),
+    game(4, 'Persona 5 Strikers'), { ...game(5, 'Persona 5 Royal'), franchise: 'Persona' }]);
+  assert.equal(result[remaster.kitsuId].franchiseKey, result.v11.franchiseKey);
+  assert.equal(result[remaster.kitsuId].universeKey, result.v7.universeKey);
+  for (const [id, target] of [[1, 'manga:123'], [2, 'anilist:999'], [3, 'v888'], [4, 'game:steam:5']]) {
+    assert.equal(result['game:steam:' + id].franchiseKey, result[target].franchiseKey);
+  }
+});
+
+test('edition and numbered release fallback works per medium with explicit evidence', () => {
+  const items = ['game', 'anime', 'vn', 'manga'].flatMap((medium, i) =>
+    ['Northbound', 'Northbound II', 'Northbound 3: Home', 'Northbound Enhanced Edition'].map((title, j) =>
+      entry(['game:steam:', 'anilist:', 'v', 'manga:'][i] + (100 * (i + 1) + j), title, medium)));
+  const result = resolveMemberships(items);
+  const reversed = resolveMemberships([...items].reverse());
+  assert.equal(new Set(Object.values(result).map(row => row.franchiseKey)).size, 4);
+  for (const row of items) {
+    const match = result[row.kitsuId];
+    assert.equal(match.franchise, 'Northbound');
+    assert.equal(match.confidence, 'title');
+    assert.equal(match.franchiseKey, reversed[row.kitsuId].franchiseKey);
+  }
+});
+
+test('ambiguous prefixes, colliding aliases, and crossover games stay separate', () => {
+  const games = ['Metro Simulator', 'Metro Exodus', 'Metronome', 'Metro 2033 × Naruto', 'Metro Last Light Redux', 'Metro: Awakening']
+    .map((title, i) => entry('game:steam:' + (i+1), title, 'game'));
+  const result = resolveMemberships(games);
+  for (const i of [0, 2, 3]) assert.notEqual(result[games[i].kitsuId].franchiseKey, result[games[1].kitsuId].franchiseKey);
+  for (const i of [1, 4, 5]) assert.equal(result[games[i].kitsuId].franchise, 'Metro');
+  assert.equal(familyFor(['Naruto', 'Bleach']), null);
+});
+
+test('distinctive subtitle stems group without merging generic first words', () => {
+  const releases = ['Northern Lights: The Expedition', 'Northern Lights - The Voyage', 'Northern Star', 'Red: Dawn', 'Red: Moon'];
+  const matches = resolveMemberships(releases.map((title, i) => entry('game:steam:' + (i+1), title, 'game')));
+  assert.equal(matches['game:steam:1'].franchise, 'Northern Lights');
+  assert.equal(new Set(Object.values(matches).map(row => row.franchiseKey)).size, 4);
+});
