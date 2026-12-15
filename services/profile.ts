@@ -16,7 +16,16 @@ export function profileIsVn(entry: any) {
   return entry.mediaType === 'vn' || entry.showType === 'Visual Novel' || entry.attributes?.showType === 'Visual Novel' || /^(?:vndb:)?v\d+$/i.test(profileMediaId(entry));
 }
 
-export function profileMediaType(entry: any): 'anime' | 'manga' | 'vn' {
+export const isGameId = (id: string) => /^game:(?:steam:[1-9]\d*|catalogue:[a-z0-9-]+|custom:[a-f0-9-]{36})$/.test(id);
+
+export function gameTime(minutes: number) {
+  const safe = Number.isSafeInteger(minutes) && minutes > 0 ? minutes : 0;
+  const hours = Math.floor(safe / 60), remainder = safe % 60;
+  return hours ? `${hours}h${remainder ? ` ${remainder}m` : ''}` : `${remainder}m`;
+}
+
+export function profileMediaType(entry: any): 'anime' | 'manga' | 'vn' | 'game' {
+  if (entry.mediaType === 'game' || isGameId(profileMediaId(entry))) return 'game';
   if (profileIsVn(entry)) return 'vn';
   if (['manga', 'novel'].includes(entry.mediaType || entry.attributes?.mediaType) || entry.type === 'MANGA' ||
     entry.attributes?.type === 'MANGA' || /^manga:\d+$/.test(profileMediaId(entry))) return 'manga';
@@ -71,6 +80,7 @@ export function compareProfileLibraries(mine: ComparisonEntry[], theirs: Compari
   function keyFor(entry: ComparisonEntry) {
     const media = profileMediaType(entry);
     const id = profileMediaId(entry);
+    if (media === 'game') return isGameId(id) && !id.startsWith('game:custom:') ? id : '';
     if (media === 'vn') return /^(vndb:)?v[1-9]\d*$/i.test(id) ? `vn:${id.toLowerCase().replace(/^vndb:/, '')}` : '';
     const saved = String(entry.anilistId || entry.attributes?.anilistId || '');
     if (media === 'manga') {
@@ -117,9 +127,10 @@ export function profileLibrary(entries: any[], media = 'all', status = 'all', se
   const needle = profileSearch(search);
   const pool = entries.filter(entry => (media === 'all' || profileMediaType(entry) === media) &&
     (!needle || [entry.title, entry.canonicalTitle, entry.attributes?.canonicalTitle, ...Object.values(entry.titles || entry.attributes?.titles || {})].some(title => profileSearch(title).includes(needle))));
-  const counts = Object.fromEntries(PROFILE_STATUSES.map(key => [key, key === 'all' ? pool.length : pool.filter(entry => profileStatus(entry.status) === key).length]));
+  const statusKey = entry => ['playing', 'replaying'].includes(entry.status) ? 'watching' : profileStatus(entry.status);
+  const counts = Object.fromEntries(PROFILE_STATUSES.map(key => [key, key === 'all' ? pool.length : pool.filter(entry => statusKey(entry) === key).length]));
   const title = (entry: any) => String(entry.title || entry.canonicalTitle || entry.attributes?.canonicalTitle || '');
-  const items = pool.filter(entry => status === 'all' || profileStatus(entry.status) === status).sort((a, b) => {
+  const items = pool.filter(entry => status === 'all' || statusKey(entry) === status).sort((a, b) => {
     const difference = sort === 'title' ? title(a).localeCompare(title(b)) : sort === 'score' ? (Number(b.score) || 0) - (Number(a.score) || 0) : updatedTime(b.updatedAt) - updatedTime(a.updatedAt);
     return difference || title(a).localeCompare(title(b)) || profileMediaId(a).localeCompare(profileMediaId(b));
   });
@@ -128,6 +139,7 @@ export function profileLibrary(entries: any[], media = 'all', status = 'all', se
 
 export function profileProgress(entry: any) {
   const type = profileMediaType(entry);
+  if (type === 'game') return `${gameTime(entry.playtimeMinutes)} played`;
   const total = type === 'vn' ? 100 : Math.max(0, Number(entry.totalEpisodes || entry.chapterCount || entry.episodeCount || entry.attributes?.chapterCount || entry.attributes?.episodeCount) || 0);
   const progress = Math.max(0, Number(entry.watchedEpisodes) || 0);
   const current = total ? Math.min(total, progress) : progress;

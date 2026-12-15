@@ -54,7 +54,7 @@ test('saved views reject invalid storage shapes and never retain arbitrary field
 const uiSource = await readFile(new URL('../features/HomeResume.tsx', import.meta.url), 'utf8');
 const ast = ts.createSourceFile('HomeResume.tsx', uiSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const body = ast.statements.filter(node => !ts.isImportDeclaration(node)).map(node => node.getText(ast).replace(/^export /, '')).join('\n');
-const bindings = { React, motion, ...Object.fromEntries(['BookOpen', 'Check', 'ChevronDown', 'Loader2', 'Tv'].map(name => [name, icons[name]])), ...profile, ...home };
+const bindings = { React, motion, ...Object.fromEntries(['BookOpen', 'Check', 'ChevronDown', 'Gamepad2', 'Loader2', 'Tv'].map(name => [name, icons[name]])), ...profile, ...home };
 const { HomeResume } = new Function(...Object.keys(bindings), `${compile(body)};return {HomeResume};`)(...Object.values(bindings));
 const walk = node => React.isValidElement(node) ? [node, ...React.Children.toArray(node.props.children).flatMap(walk)] : [];
 test('resume selection and opening never record progress; logging is a separate command', () => {

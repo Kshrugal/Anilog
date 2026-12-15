@@ -25,7 +25,12 @@ Shared studios, directors, authors, composers, `CHARACTER` cameos, generic
 `OTHER` edges, and unofficial VN relations do not independently merge series.
 Distinct reviewed families are protected across entire connected components,
 including indirect paths through unlabelled crossover/anthology hubs.
-Unconfirmed title-suffix fallbacks are labeled rather than presented as verified.
+Steam titles outside the starter catalogue use the same reviewed aliases as
+anime, manga and VNs. Manually named games retain explicit grouping controls.
+Without catalogue links, multiple saved releases in the same medium can match
+on a shared base and a sequel number, edition suffix or distinctive subtitle
+prefix. These matches are labeled as title evidence. They add no network calls
+and never create, convert or remove a log.
 
 The resolver retains Unicode identities and has deterministic union roots. The
 canonical label prefers reviewed identities, then source/parent/prequel roots,
@@ -69,7 +74,12 @@ Public statistics receive only the target profile's already-authorized library.
 The private-library gate also guards statistics, media dialogs, and cover art.
 Visitors can explore filters and estimates but cannot edit grouping overrides.
 Personal browser overrides are not applied to somebody else's public statistics.
-An owner's existing local overrides remain independent from account/library data.
+Legacy browser overrides stay local until explicitly saved. New assignments follow the
+title’s library visibility. A unique group name joins its existing ranking. Hiding
+applies to the selected saved listings across media filters. It excludes them from
+Stats and profiles and removes their shared copies. Restoring games requires a
+separate opt-in to share again. Steam sync and personal tracking continue.
+Existing Social posts and separately curated showcases are independent.
 
 ## Sources
 

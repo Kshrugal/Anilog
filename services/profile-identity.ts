@@ -40,7 +40,7 @@ export function showcaseUrl(item: ShowcaseItem) {
   return item.source === 'vndb' ? `https://vndb.org/${id}` : item.source === 'kitsu' ? `https://kitsu.app/anime/${id}` : `https://anilist.co/${item.kind === 'characters' ? 'character' : 'anime'}/${id}`;
 }
 // Explicit public projection: never spread a private library document.
-export const PUBLIC_LIBRARY_FIELDS = ['kitsuId', 'title', 'imageUrl', 'totalEpisodes', 'status', 'watchedEpisodes', 'score', 'favorite', 'repeatCount', 'startedAt', 'completedAt', 'genres', 'mediaType', 'showType', 'provider', 'anilistId', 'durationMinutes', 'updatedAt', 'vnPlaytimeHours', 'skippedAnimeFiller', 'skipFillerOnRewatches'];
+export const PUBLIC_LIBRARY_FIELDS = ['kitsuId', 'title', 'imageUrl', 'totalEpisodes', 'status', 'watchedEpisodes', 'score', 'favorite', 'repeatCount', 'startedAt', 'completedAt', 'genres', 'mediaType', 'showType', 'provider', 'anilistId', 'durationMinutes', 'updatedAt', 'vnPlaytimeHours', 'skippedAnimeFiller', 'skipFillerOnRewatches', 'franchiseName'];
 export type SharedFillerSelection = { skippedAnimeFiller: string; skipFillerOnRewatches?: true };
 export function publicLibraryEntry(entry: Record<string, any>, includeFiller = true) {
   const result: Record<string, any> = {};
@@ -50,6 +50,7 @@ export function publicLibraryEntry(entry: Record<string, any>, includeFiller = t
   for (const key of ['totalEpisodes', 'watchedEpisodes', 'score', 'repeatCount', 'anilistId', 'durationMinutes', 'vnPlaytimeHours']) {
     if (typeof entry[key] === 'number' && Number.isFinite(entry[key])) result[key] = Math.max(0, entry[key]);
   }
+  if (typeof entry.franchiseName === 'string' && entry.franchiseName.trim()) result.franchiseName = entry.franchiseName.trim().slice(0, 120);
   if (typeof entry.favorite === 'boolean') result.favorite = entry.favorite;
   if (Array.isArray(entry.genres)) result.genres = entry.genres.filter(value => typeof value === 'string').slice(0, 50).map(value => value.slice(0, 100));
   const updated = typeof entry.updatedAt?.toMillis === 'function' ? entry.updatedAt.toMillis() : entry.updatedAt;

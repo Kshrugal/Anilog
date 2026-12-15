@@ -25,6 +25,14 @@ const entries = [
   { id: 'v2', title: 'Other Novel', status: 'completed', watchedEpisodes: 100 },
   { id: '5', title: 'Future', status: 'planning', totalEpisodes: 12, watchedEpisodes: 0 },
 ];
+test('game backlog separates saved plans and paused games and counts completion among started games', () => {
+  const game = (id, status, playtimeMinutes = 0) => ({ id: `game:${id}`, status, playtimeMinutes });
+  const unplayed = game('planned', 'planned');
+  const played = game('return', 'planned', 25);
+  const paused = game('paused', 'paused', 150);
+  const result = helpers.gameBacklog([...entries, unplayed, played, paused, game('complete', 'completed'), game('active', 'playing')]);
+  assert.deepEqual(result, { planned: [unplayed, played], paused: [paused], started: 4, completed: 1 });
+});
 test('separate listing counts and reproducible legacy grouping, without non-Latin merging in explorer', () => {
   const result = analyze(entries);
   assert.equal(result.completedAnime, 3); assert.equal(result.completedVns, 1);
@@ -126,4 +134,82 @@ test('saved Stats preferences are opt-in and own-account only', () => {
   const visitor = render('overview', null, entries, { preferences, editableGroups: false });
   assert.doesNotMatch(visitor, /Remember my Stats preferences|Rewatches included/);
   assert.doesNotMatch(render('franchises', 'all', entries, { editableGroups: false }), /Edit group for/);
+});
+
+
+test('game time is exact and rolls into TYPE-MOON without affecting anime totals', () => {
+  const anime = { id: 'anilist:10087', title: 'Fate/Zero', status: 'completed', totalEpisodes: 12, durationMinutes: 24 };
+  const vn = { id: 'v11', title: 'Fate/stay night', mediaType: 'vn', status: 'completed', vnPlaytimeHours: 10 };
+  const game = { id: 'game:steam:1902690', title: 'Fate/Samurai Remnant', mediaType: 'game', franchise: 'Fate', universe: 'TYPE-MOON',
+    status: 'completed', completedAt: '2026-12-01', playtimeMinutes: 125, score: 8.5, repeatCount: 2, watchedEpisodes: 500 };
+  const replay = { id: 'game:steam:1372280', title: 'MELTY BLOOD: TYPE LUMINA', mediaType: 'game', franchise: 'MELTY BLOOD', universe: 'TYPE-MOON', status: 'replaying', playtimeMinutes: 45 };
+  const manual = { id: 'game:custom:123', title: 'Fate/Zero Part 2', mediaType: 'game', status: 'completed', playtimeMinutes: -10 };
+  const result = analyze([anime, vn, game, replay, manual], {}, true);
+  const group = result.groups.find(group => group.name === 'TYPE-MOON');
+  assert.equal(group.minutes, 12 * 24 + 600 + 170);
+  assert.deepEqual(group.minutesByMedia, { anime: 288, vn: 600, game: 170 });
+  assert.equal(result.gameMinutes, 170);
+  assert.equal(result.completedAnime, 1);
+  assert.equal(result.episodes, 12);
+  assert.equal(result.completedGames, 2);
+  assert.equal(result.missingGameTime, 1);
+  assert.equal(result.statuses.watching, 1);
+  assert.equal(result.years['2026'].minutes, 125);
+  assert.equal(result.undatedCompleted, 3);
+  assert.equal(result.memberships[manual.id].universe, manual.title);
+  assert.equal(result.memberships[game.id].franchise, 'Fate');
+  assert.equal(result.memberships[game.id].franchiseKey, result.memberships[vn.id].franchiseKey);
+  assert.equal(result.memberships[replay.id].franchise, 'Tsukihime');
+  assert.equal(insights.ratingBreakdown([game])[0].media, 'Games');
+  assert.equal(insights.ratingBreakdown([game])[0].mean, 8.5);
+});
+
+test('a saved game completion date requires a real calendar date', () => {
+  assert.equal(helpers.validCompletionDate('2024-02-29'), true);
+  assert.equal(helpers.validCompletionDate('2025-02-29'), false);
+  assert.equal(helpers.validCompletionDate('0000-01-01'), false);
+});
+
+test('hidden games leave every stats view and only owners get restore controls', () => {
+  const hidden = { id: 'game:steam:123', title: 'Private game', hiddenFromStats: true,
+    mediaType: 'game', status: 'completed', score: 10, playtimeMinutes: 1000, completedAt: '2025-04-01' };
+  assert.deepEqual(analyze([...entries, hidden]), analyze(entries));
+  for (const tab of ['overview', 'ratings', 'timeline', 'franchises']) {
+    assert.doesNotMatch(render(tab, 'game', [hidden], { editableGroups: false }), /Private game|Restore|Hide from Stats/);
+  }
+  assert.match(render('franchises', 'all', [hidden]), /Restore/);
+});
+
+test('custom games join existing series across formats without a duplicate ranking', () => {
+  const game = { id: 'game:steam:777', title: 'An unrelated display title', mediaType: 'game', franchiseName: 'naruto', playtimeMinutes: 35 };
+  const show = { id: 'anilist:20', title: 'Naruto', durationMinutes: 24, watchedEpisodes: 2, status: 'watching' };
+  for (const grouping of ['franchise', 'universe']) {
+    const result = analyze([game, show], {}, false, { grouping });
+    assert.equal(result.groups.length, 1);
+    assert.equal(result.groups[0].minutes, 83);
+    assert.equal(result.groups[0].name, 'Naruto');
+  }
+  assert.equal(analyze([{ ...game, franchiseName: '' }, show]).groups.length, 2);
+});
+
+test('game browsing is alphabetical while search keeps title and franchise matches', async () => {
+  const url = code => 'data:text/javascript;base64,' + Buffer.from(compile(code)).toString('base64');
+  const search = url(await readFile(new URL('../services/title-search.ts', import.meta.url), 'utf8'));
+  const catalogue = await readFile(new URL('../services/game-catalogue.ts', import.meta.url), 'utf8');
+  const { gameCatalogue, searchGames } = await import(url(catalogue.replace('./title-search', search)));
+  const titles = gameCatalogue.map(item => item.title);
+  assert.deepEqual(titles, [...titles].sort(new Intl.Collator('en', { numeric: true, sensitivity: 'base' }).compare));
+  assert.ok(searchGames('Persona').length >= 3);
+  assert.ok(searchGames('FGO').some(game => game.title === 'Fate/Grand Order'));
+});
+
+test('Metro releases count each saved log once, respecting hidden and custom assignments', () => {
+  const games = ['Metro 2033 Redux', 'Metro Exodus', 'Metro Exodus Enhanced Edition'].map((title, i) =>
+    ({ title, id: 'game:steam:' + (i + 1), mediaType: 'game', playtimeMinutes: [702, 966, 1956][i] }));
+  for (const grouping of ['franchise', 'universe']) {
+    const stats = analyze(games, {}, false, { grouping });
+    assert.deepEqual(stats.groups.map(g => [g.name, g.minutes]), [['Metro', 3624]]);
+    const changed = analyze([games[0], { ...games[1], hiddenFromStats: true }, { ...games[2], franchiseName: 'Other' }], {}, false, { grouping });
+    assert.deepEqual(changed.groups.map(g => [g.name, g.minutes]), [['Metro', 702], ['Other', 1956]]);
+  }
 });

@@ -276,13 +276,16 @@ function resetBindings(downloadBackup) {
   const records = new Map([
     ['fresh', { notes: 'private', watchedEpisodes: 10 }],
     ['activity', { noteContent: 'note' }],
+    ['game:steam:1902690', { mediaType: 'game', playtimeMinutes: 165 }],
   ]);
   const bindings = {
     confirmation: 'DELETE MY LIBRARY', confirmationPhrase: 'DELETE MY LIBRARY', isResetting: false, backupReady: true,
     db: {}, userId: 'me', username: 'Me', appId: 'app', myList: [{ title: 'stale' }],
     setIsResetting: quiet, setConfirmation: quiet, setIsOpen: quiet, onReset: quiet, showToast: quiet,
     doc: (_db, path) => path, collection: (_db, path) => path, query: ref => ref, where: quiet,
-    getDocsFromServer: async path => path.endsWith('animeList')
+    gameLibraryQuery: () => 'games',
+    getDocsFromServer: async path => path === 'games' ? querySnapshot([['game:steam:1902690', records.get('game:steam:1902690')]])
+      : path.endsWith('animeList')
       ? querySnapshot([['fresh', { notes: 'private', watchedEpisodes: 10 }]])
       : path === 'interactions' ? querySnapshot([['reply', { text: 'reply' }]])
       : querySnapshot([['activity', { noteContent: 'note' }]]),
@@ -307,10 +310,11 @@ test('actual reset backs up fresh records, private fields, IDs and replies befor
   const { bindings, deleted, events } = resetBindings(payload => { backup = payload; });
   await handler('LibraryResetPanel', 'resetLibrary', bindings)();
   assert.deepEqual(backup.animeList, [{ id: 'fresh', notes: 'private', watchedEpisodes: 10 }]);
-  assert.deepEqual(Object.keys(backup).sort(), ['activity', 'animeList', 'exportedAt', 'username']);
+  assert.deepEqual(Object.keys(backup).sort(), ['activity', 'animeList', 'exportedAt', 'games', 'username']);
   assert.equal(backup.activity[0].id, 'activity');
   assert.equal(backup.activity[0].interactions[0].text, 'reply');
-  assert.deepEqual(deleted, ['fresh', 'activity']);
+  assert.deepEqual(backup.games, [{ id: 'game:steam:1902690', mediaType: 'game', playtimeMinutes: 165 }]);
+  assert.deepEqual(deleted, ['fresh', 'game:steam:1902690', 'activity']);
   assert.deepEqual(events, ['backup', 'delete']);
 });
 

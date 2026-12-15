@@ -213,6 +213,11 @@ test('library sync publishes saved choices, clears them, and keeps the mirror wo
   assert.equal(current.get(id).skippedAnimeFiller, undefined);
   assert.equal(current.get(id).skipFillerOnRewatches, undefined);
   assert.equal(preview.byId.size, 0);
+  await sync({ ...saved, hiddenFromStats: true });
+  assert.equal(current.has(id), false);
+  await sync({ ...saved, hiddenFromStats: false, franchiseName: 'New group' });
+  assert.equal(current.get(id).franchiseName, 'New group');
+  assert.ok(!('hiddenFromStats' in current.get(id)));
   assert.ok(errors.every(error => error === ''));
   stop();
 });
@@ -240,4 +245,31 @@ test('profile save commits identity and showcases atomically, removes replaced f
   writes.length = 0; removed.length = 0;
   await assert.rejects(saveProfileIdentity({ app: {} }, 'test', 'owner', draft, { avatar: new Blob(['test']) }, 1), /another window/);
   assert.equal(writes.length, 0); assert.deepEqual(removed, [objects[1].fullPath]);
+});
+
+test('franchise edits preserve Steam data and remove shared games until explicitly shared again', async () => {
+  const entry = { id: 'game:steam:123', mediaType: 'game' };
+  const privateLog = { mediaType: 'game', steamPlaytime: { minutes: 900 }, shareOnProfile: true, notes: 'private' };
+  const data = new Map([['journal', privateLog], ['sharedGames', { playtimeMinutes: 900 }]]);
+  const { updateFranchise } = await bind('../services/franchise-settings.ts', {
+    gameEntry: item => item.mediaType === 'game',
+    doc: (...args) => ({ id: args.at(-1), path: args.at(-2).split('/').at(-1) }),
+    sharedGames: () => 'sharedGames', deleteField: () => undefined,
+    runTransaction: (_db, handler) => handler({
+      get: ref => ({ data: () => structuredClone(data.get(ref.path)) }),
+      update: (ref, patch) => Object.assign(data.get(ref.path), patch),
+      delete: ref => data.delete(ref.path),
+    }),
+  }, 'updateFranchise');
+  const change = patch => updateFranchise({}, 'test', 'owner', [entry], patch);
+  await change({ franchiseName: 'Test group' });
+  assert.equal(data.get('sharedGames').franchiseName, 'Test group');
+  assert.equal(data.get('sharedGames').notes, undefined);
+  await change({ hiddenFromStats: true });
+  assert.equal(data.has('sharedGames'), false);
+  assert.equal(privateLog.hiddenFromStats, true);
+  await change({ hiddenFromStats: false });
+  assert.equal(privateLog.shareOnProfile, false);
+  assert.equal(privateLog.steamPlaytime.minutes, 900);
+  assert.equal(data.has('sharedGames'), false);
 });

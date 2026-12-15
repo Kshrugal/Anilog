@@ -132,6 +132,30 @@ service cloud.firestore {
               && request.resource.data.libraryPublic == (request.resource.data.libraryVisibility == 'public')));
         allow delete: if isOwner(userId);
         
+        function validFranchise(data) {
+          return !('franchiseName' in data) || (data.franchiseName is string
+            && data.franchiseName.size() <= 120 && data.franchiseName.trim().size() > 0);
+        }
+
+        // Opt-in game entries are governed by the same audience as the media library.
+        match /sharedGames/{gameId} {
+          function validGame(data) {
+            return gameId.matches('^game:(steam:[1-9][0-9]*|catalogue:[a-z0-9-]+|custom:[a-f0-9-]{36})$')
+              && data.keys().hasOnly(['title', 'mediaType', 'status', 'score', 'playtimeMinutes', 'updatedAt', 'completedAt', 'franchiseName'])
+              && validFranchise(data)
+              && data.mediaType == 'game'
+              && data.title is string && data.title.size() > 0 && data.title.size() <= 160
+              && data.status in ['playing', 'completed', 'planned', 'paused', 'dropped', 'replaying']
+              && data.score is number && data.score >= 0 && data.score <= 10
+              && data.playtimeMinutes is int && data.playtimeMinutes >= 0 && data.playtimeMinutes <= 6000000
+              && (!('completedAt' in data) || (data.completedAt is string && data.completedAt.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$')))
+              && data.updatedAt is int && data.updatedAt > 0;
+          }
+          allow read: if isOwner(userId) || canViewLibrary(appId, userId);
+          allow create, update: if isOwner(userId) && signedIn() && validGame(request.resource.data);
+          allow delete: if isOwner(userId);
+        }
+
         // Anime list subcollection
         match /animeList/{animeId} {
           allow read: if isOwner(userId);
@@ -151,7 +175,8 @@ service cloud.firestore {
           }
           allow read: if isOwner(userId) || canViewLibrary(appId, userId);
           allow create, update: if isOwner(userId)
-            && request.resource.data.keys().hasOnly(['kitsuId', 'title', 'imageUrl', 'totalEpisodes', 'status', 'watchedEpisodes', 'score', 'favorite', 'repeatCount', 'startedAt', 'completedAt', 'genres', 'mediaType', 'showType', 'provider', 'anilistId', 'durationMinutes', 'updatedAt', 'vnPlaytimeHours', 'skippedAnimeFiller', 'skipFillerOnRewatches'])
+            && request.resource.data.keys().hasOnly(['kitsuId', 'title', 'imageUrl', 'totalEpisodes', 'status', 'watchedEpisodes', 'score', 'favorite', 'repeatCount', 'startedAt', 'completedAt', 'genres', 'mediaType', 'showType', 'provider', 'anilistId', 'durationMinutes', 'updatedAt', 'vnPlaytimeHours', 'skippedAnimeFiller', 'skipFillerOnRewatches', 'franchiseName'])
+            && validFranchise(request.resource.data)
             && request.resource.data.kitsuId is string && request.resource.data.title is string
             && request.resource.data.title.size() <= 500
             && request.resource.data.status in ['watching', 'reading', 'completed', 'planned', 'planning', 'paused', 'on_hold', 'dropped']

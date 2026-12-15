@@ -203,6 +203,10 @@ assert.equal(vnJournalWithTotal(savedJournal, 89), null, 'setting the total cann
 const corrected = vnJournalWithTotal(savedJournal, 180);
 assert.equal(corrected.runs[1].sessions[0].minutes, 90);
 assert.equal(vnJournalFields(corrected).vnPlaytimeHours, 3, 'the corrected total goes into the same hours field used by Stats');
+const linkedNovel = { ...corrected, steamPlaytime: { appId: 303310, steamId: '76561198000000001', minutes: 300, include: true } };
+assert.equal(vnJournalFields(linkedNovel).vnPlaytimeHours, 5, 'overlapping Steam and journal hours are counted once');
+assert.equal(vnJournalFields(vnJournalWithTotal(linkedNovel, 360)).vnPlaytimeHours, 6, 'a larger manual journal total still counts');
+assert.equal(vnJournalFields({ ...linkedNovel, steamPlaytime: { ...linkedNovel.steamPlaytime, include: false } }).vnPlaytimeHours, 3);
 const quickVn = harness();
 quickVn.pendingRead.resolve({ exists: () => true, data: () => storedVn });
 await quickVn.flush();
@@ -251,6 +255,15 @@ assert.equal(manga.writes[0].data.totalEpisodes, 0);
 assert.equal(manga.writes[0].data.mediaType, 'manga');
 assert.equal(manga.writes[1].data.context, 'read chapters 12–16 of');
 assert.equal(manga.activity.length, 0);
+for (const minutes of [0, 137, 4187]) {
+  const confirmed = vnJournalFields({ ...corrected, steamPlaytime: { ...linkedNovel.steamPlaytime, minutes, override: true } });
+  const owner = { ...storedVn, ...confirmed };
+  const visitor = publicLibraryEntry(owner);
+  assert.equal(Math.round(timeFor(owner).minutes), minutes);
+  assert.equal(Math.round(timeFor(visitor).minutes), minutes);
+  assert.equal(confirmed.vnJournal.runs[1].sessions[0].minutes, 90);
+  assert.ok(!JSON.stringify(visitor).includes('76561198000000001'));
+}
 const projection = publicLibraryEntry(storedVn);
 assert.equal(projection.vnPlaytimeHours, 14);
 assert.ok(!('vnJournal' in projection) && !('vnRoute' in projection) && !('vnEndingsCompleted' in projection) && !('platform' in projection));

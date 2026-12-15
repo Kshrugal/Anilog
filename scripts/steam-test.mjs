@@ -1,0 +1,239 @@
+import assert from 'node:assert/strict';
+import { generateKeyPairSync, sign } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
+import { createAniLogServer } from '../server/index.mjs';
+import { createSteamHandler, steamGames } from '../server/steam.mjs';
+
+const testKey = 'fixture-key';
+const projectId = 'steam-fixture';
+const appId = 'fixture-app';
+const steamId = '76561198000000001';
+const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+let time = Date.parse('2026-12-11T12:00:00Z');
+const json = value => new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } });
+const toSegment = data => Buffer.from(JSON.stringify(data)).toString('base64url');
+function idToken(uid, provider = 'password') {
+  const now = Math.floor(time / 1000);
+  const data = toSegment({ alg: 'RS256', kid: 'abc123' }) + '.' +
+    toSegment({ aud: projectId, iss: `https://securetoken.google.com/${projectId}`, sub: uid, firebase: { sign_in_provider: provider },
+      iat: now, auth_time: now, exp: now + 1800 });
+  return `${data}.${sign('RSA-SHA256', Buffer.from(data), privateKey).toString('base64url')}`;
+}
+
+let handler;
+const server = createAniLogServer({ steam: (...args) => handler(...args) });
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const origin = `http://127.0.0.1:${server.address().port}`;
+let savedLink = '';
+let privateLibrary = false;
+let upstreamRequests = 0;
+const fetcher = async (url, options) => {
+  const request = new URL(url);
+  if (request.hostname === 'www.googleapis.com') return json({ abc123: publicKey.export({ type: 'spki', format: 'pem' }) });
+  if (request.hostname === 'steamcommunity.com') {
+    assert.equal(request.href, 'https://steamcommunity.com/openid/login');
+    assert.equal(options.body.get('openid.mode'), 'check_authentication');
+    return new Response('ns:http://specs.openid.net/auth/2.0\nis_valid:true\n');
+  }
+  if (request.hostname === 'firestore.googleapis.com') {
+    assert.ok(request.pathname.endsWith('/artifacts/fixture-app/privateUsers/owner/journal/steam-connection-preview'));
+    assert.match(options.headers.Authorization, /^Bearer /);
+    return json({ fields: { link: { stringValue: savedLink } } });
+  }
+  assert.equal(request.hostname, 'api.steampowered.com');
+  assert.equal(request.searchParams.get('key'), testKey);
+  assert.equal(request.searchParams.get('steamid'), steamId);
+  if (request.pathname.includes('/GetPlayerAchievements/')) {
+    assert.equal(request.searchParams.get('appid'), '1902690');
+    return json({ playerstats: { success: true, achievements: [
+      { apiname: 'one', achieved: 1 }, { apiname: 'two', achieved: 0, name: 'Locked spoiler' },
+      { apiname: 'one', achieved: 1 }, { apiname: 'invalid', achieved: 2 },
+    ] } });
+  }
+  assert.equal(request.searchParams.get('include_played_free_games'), '1');
+  upstreamRequests++;
+  return json({ response: privateLibrary ? {} : { games: [{ appid: 1902690, name: 'Fate/Samurai Remnant', playtime_forever: 135 }] } });
+};
+handler = createSteamHandler({ origin, projectId, appId, connectionDoc: 'steam-connection-preview', apiKey: testKey, fetcher, now: () => time });
+
+const request = (path, { uid = 'owner', token = idToken(uid), headers = {}, body, method = 'POST' } = {}) =>
+  fetch(new URL(path, origin), { redirect: 'manual', method, headers: { Authorization: `Bearer ${token}`, Origin: origin, ...headers },
+    body: body ? JSON.stringify(body) : undefined });
+try {
+  assert.equal((await request('/api/steam/connect', { token: idToken('guest', 'anonymous') })).status, 401);
+  assert.equal((await request('/api/steam/connect', { headers: { Origin: 'https://example.test' } })).status, 403);
+  const connect = await request('/api/steam/connect');
+  assert.equal(connect.status, 200);
+  const stateCookie = connect.headers.getSetCookie()[0].split(';')[0];
+  assert.match(connect.headers.getSetCookie()[0], /HttpOnly; Secure; SameSite=Lax/);
+  const destination = new URL((await connect.json()).url);
+  const callback = new URL(destination.searchParams.get('openid.return_to'));
+  const claimed = `https://steamcommunity.com/openid/id/${steamId}`;
+  for (const [key, value] of Object.entries({
+    ns: 'http://specs.openid.net/auth/2.0', mode: 'id_res', claimed_id: claimed, identity: claimed, op_endpoint: destination.origin + destination.pathname,
+    return_to: callback.href, response_nonce: new Date(time).toISOString().replace('.000', '') + 'steam-fixture',
+    signed: 'claimed_id,identity,op_endpoint,return_to,response_nonce',
+  })) callback.searchParams.set('openid.' + key, value);
+  assert.equal((await request(callback.href, { method: 'GET' })).headers.get('location'), '/profile?steam=error');
+  const redirect = await request(callback.href, { method: 'GET', headers: { Cookie: stateCookie } });
+  assert.equal(redirect.headers.get('location'), '/profile?steam=linked');
+  const proof = redirect.headers.getSetCookie().find(value => value.startsWith('anilog_steam_proof=')).split(';')[0];
+  assert.equal((await request('/api/steam/finish', { uid: 'other', headers: { Cookie: proof } })).status, 400);
+  const linkResponse = await request('/api/steam/finish', { headers: { Cookie: proof } });
+  const link = await linkResponse.json();
+  assert.equal(link.steamId, steamId);
+  savedLink = link.link;
+  assert.equal((await request('/api/steam/library', { uid: 'other', body: { link: savedLink } })).status, 403);
+  const response = await request('/api/steam/library', { body: { link: savedLink } });
+  assert.deepEqual((await response.json()).games, [{ appId: 1902690, title: 'Fate/Samurai Remnant', minutes: 135 }]);
+  const achievements = { link: savedLink, appId: 1902690 };
+  assert.equal((await request('/api/steam/achievements', { uid: 'other', body: achievements })).status, 403);
+  assert.equal((await request('/api/steam/achievements', { body: { ...achievements, appId: -1 } })).status, 400);
+  assert.deepEqual(await (await request('/api/steam/achievements', { body: achievements })).json(), { unlocked: 1, total: 2 });
+  assert.equal((await request('/api/steam/achievements', { body: achievements })).status, 429);
+  assert.equal((await request('/api/steam/library', { body: { link: savedLink } })).status, 429);
+  time += 60001;
+  privateLibrary = true;
+  assert.equal((await request('/api/steam/library', { body: { link: savedLink } })).status, 422);
+  assert.equal(upstreamRequests, 2);
+  time += 60001;
+  const revoked = savedLink;
+  savedLink = '';
+  assert.equal((await request('/api/steam/library', { body: { link: revoked } })).status, 403);
+  assert.equal(upstreamRequests, 2);
+  handler = createSteamHandler();
+  assert.deepEqual(await (await request('/api/steam/status', { method: 'GET' })).json(), { enabled: false });
+  assert.equal((await request('/api/steam/connect')).status, 503);
+  assert.deepEqual(steamGames({ response: { game_count: 0 } }), []);
+  assert.deepEqual(steamGames({ response: { games: [{ appid: 10, name: 'First', playtime_forever: 1 }, { appid: 10, name: 'Latest', playtime_forever: 2 }, { appid: 5, playtime_forever: 100 }] } }), [{ appId: 10, title: 'Latest', minutes: 2 }]);
+} finally {
+  await new Promise(resolve => server.close(resolve));
+}
+
+const load = async filename => ts.transpile((await readFile(new URL(`../services/${filename}.ts`, import.meta.url), 'utf8'))
+  .replace(/^import .*\n/gm, '').replace(/^export /gm, '').replace('import.meta.env.VITE_DEPLOY_ENV', "'preview'"),
+{ target: ts.ScriptTarget.ES2022 });
+const docs = new Map([
+  ['journal/steam-connection-preview', { steamId, link: 'test-link', autoSync: true, imported: false }],
+  ['journal/game:steam:1902690', { mediaType: 'game', title: 'Fate/Samurai Remnant', status: 'completed', completedAt: '2026-12-01', score: 9, notes: 'Keep this', platform: 'Switch', updatedAt: 1, playtimeMinutes: 200 }],
+]);
+const writes = [];
+let journalQueries = 0;
+let steamRows = [{ appId: 1902690, title: 'Fate/Samurai Remnant', minutes: 180 }, { appId: 601150, title: 'Devil May Cry 5', minutes: 240 }];
+const snap = ref => ({ ref, id: ref.split('/').at(-1), data: () => docs.get(ref), exists: () => docs.has(ref) });
+const store = (ref, payload) => { writes.push(ref); docs.set(ref, { ...docs.get(ref), ...payload }); };
+const service = runInNewContext((await load('steam-playtime')) + '\n' + (await load('vn-journal')) + '\n' + (await load('steam-sync')) + '\n({ syncSteamGames, steamImportGames, linkSteamNovel, savedNovelChoices, suggestNovels, mergeSteamPlaytime, totalSteamPlaytime });', {
+  Date, crypto, TextEncoder, AbortSignal, fetch: async () => json({ games: steamRows }),
+  getAuth: () => fakeAuth, gameTitle: (id, title) => ({ id, title }), sharedGames: () => 'sharedGames',
+  collection: () => 'journal', doc: (parent, path, id) => id ? `${path.endsWith('/animeList') ? 'animeList' : 'journal'}/${id}` : `${parent}/${path}`,
+  query: (ref, filter) => ({ ref, filter }), where: (...args) => args,
+  getDocsFromServer: async request => {
+    journalQueries++;
+    return { docs: [...docs.keys()].filter(ref =>
+      ref.startsWith('journal/game:') && (request.filter[0] === 'mediaType' || docs.get(ref).steamPlaytime?.steamId === request.filter[2])).map(snap) };
+  },
+  runTransaction: async (_, transaction) => transaction({ get: async ref => snap(ref), set: store, update: store, delete: ref => docs.delete(ref) }),
+});
+const fakeAuth = { currentUser: { uid: 'owner', getIdToken: async () => 'test-token' } };
+const connection = docs.get('journal/steam-connection-preview');
+const db = { app: {} };
+const sync = games => service.syncSteamGames(db, appId, 'owner', connection, 'manual', games);
+const selected = [{ appId: 1902690, title: 'Fate/Samurai Remnant', minutes: 135 }];
+assert.equal(await sync(selected), 1);
+let record = docs.get('journal/game:steam:1902690');
+assert.equal(record.playtimeMinutes, 200);
+assert.equal(record.steamPlaytime.minutes, 135);
+assert.equal(record.steamPlaytime.mode, 'manual');
+assert.equal(record.notes, 'Keep this');
+assert.equal(record.completedAt, '2026-12-01');
+assert.equal(await sync(selected), 0);
+assert.equal(await service.syncSteamGames(db, appId, 'owner', connection, 'auto'), null);
+docs.set('journal/steam-connection-preview', {
+  ...docs.get('journal/steam-connection-preview'), lastSyncAt: Date.now() - 7 * 3600_000,
+});
+assert.equal(await service.syncSteamGames(db, appId, 'owner', connection, 'auto'), 1);
+assert.equal(docs.has('journal/game:steam:601150'), false);
+record = docs.get('journal/game:steam:1902690');
+assert.equal(record.playtimeMinutes, 200);
+assert.equal(record.steamPlaytime.minutes, 180);
+assert.equal(service.totalSteamPlaytime({ ...record.steamPlaytime, mode: 'additional', manualMinutes: 60 }), 240);
+const journalQueriesAfterSync = journalQueries;
+steamRows = [...steamRows].reverse();
+assert.equal(await sync(), 0);
+assert.equal(journalQueries, journalQueriesAfterSync, 'unchanged playtime skips saved-game reads even if Steam reorders its response');
+assert.equal(await sync(selected), 1);
+assert.equal(docs.get('journal/steam-connection-preview').libraryFingerprint, null, 'importing a review invalidates the previous snapshot');
+assert.equal(await sync(), 1, 'sync corrects a game imported from a stale review');
+assert.equal(docs.get('journal/game:steam:1902690').steamPlaytime.minutes, 180);
+steamRows = steamRows.map(row => row.appId === 1902690 ? { ...row, minutes: 185 } : row);
+assert.equal(await sync(), 1);
+assert.equal(docs.get('journal/game:steam:1902690').steamPlaytime.minutes, 185);
+assert.equal(docs.get('journal/game:steam:1902690').playtimeMinutes, 200, 'syncs preserve a manual override');
+assert.ok(writes.every(path => path.startsWith('journal/')));
+assert.equal(service.steamImportGames([{ appId: 2396980 }, { appId: 1902690 }]).length, 1);
+
+const novel = { appId: 303310, title: 'The House in Fata Morgana', minutes: 180 };
+const vnPath = 'animeList/v12402';
+const choice = id => service.savedNovelChoices([{ ...docs.get('animeList/' + id), id }])[0];
+const linkNovel = () => service.linkSteamNovel(db, appId, 'owner', connection, novel, choice('v12402'));
+await assert.rejects(linkNovel(), /Save this visual novel/);
+docs.set(vnPath, { status: 'watching', watchedEpisodes: 20, vnPlaytimeHours: 2, notes: 'Private', score: 9 });
+await linkNovel();
+assert.equal(docs.get(vnPath).vnPlaytimeHours, 3);
+assert.equal(docs.get(vnPath).vnJournal.baselineMinutes, 120);
+assert.equal(docs.get(vnPath).watchedEpisodes, 20);
+assert.equal(docs.get(vnPath).notes, 'Private');
+assert.equal(docs.get(vnPath).score, 9);
+assert.equal(docs.get('journal/game:steam:303310').linkedVnId, 'v12402');
+const writesAfterLink = writes.length;
+await linkNovel();
+assert.equal(writes.length, writesAfterLink, 'linking the same playtime again does not rewrite the log');
+steamRows = [...steamRows, { ...novel, minutes: 240 }];
+assert.equal(await sync(), 0);
+assert.equal(docs.get(vnPath).vnPlaytimeHours, 4);
+const queriesAfterNovelSync = journalQueries;
+steamRows = steamRows.map(row => row.appId === novel.appId ? { ...row, minutes: 360 } : row);
+assert.equal(await sync(), 0);
+assert.equal(docs.get(vnPath).vnPlaytimeHours, 6);
+assert.equal(journalQueries, queriesAfterNovelSync, 'a VN-only change skips the Games query');
+await assert.rejects(linkNovel(), /Newer Steam hours/);
+assert.equal(docs.get(vnPath).vnPlaytimeHours, 6, 'an older Steam review does not roll back linked playtime');
+const journal = docs.get(vnPath).vnJournal;
+docs.set(vnPath, { ...docs.get(vnPath), vnPlaytimeHours: 2, vnJournal: { ...journal, steamPlaytime: { ...journal.steamPlaytime, include: false } } });
+steamRows = steamRows.map(row => row.appId === novel.appId ? { ...row, minutes: 480 } : row);
+await sync();
+assert.equal(docs.get(vnPath).vnPlaytimeHours, 2, 'refresh respects the manual journal override');
+assert.equal(docs.get(vnPath).vnJournal.steamPlaytime.minutes, 480);
+assert.ok(writes.every(path => path.startsWith('journal/') || path === vnPath), 'Steam updates never write activity or Steam details to a public projection');
+console.log('Steam access, silent game and visual novel sync, duplicate checks, and manual playtime checks passed.');
+
+// A previously imported, shared release outside the built-in list.
+const other = { appId: 5555555, title: 'Unknown Story REMASTERED', minutes: 4187 };
+const path = 'animeList/v98765';
+const gamePath = 'journal/game:steam:5555555';
+docs.set(path, { title: 'Unknown Story', vnPlaytimeHours: 70, watchedEpisodes: 100, score: 10 });
+docs.set(gamePath, { mediaType: 'game', shareOnProfile: true, notes: 'Keep', playtimeMinutes: 4187 });
+docs.set('sharedGames/game:steam:5555555', { playtimeMinutes: 4187 });
+const picked = choice('v98765');
+assert.equal(service.suggestNovels([other], [picked], connection).get(other.appId), picked.id);
+await assert.rejects(service.linkSteamNovel(db, appId, 'owner', connection, other), /choose a saved VN/);
+assert.equal(docs.get(path).vnPlaytimeHours, 70);
+await service.linkSteamNovel(db, appId, 'owner', connection, other, picked);
+assert.equal(docs.get(path).vnPlaytimeHours, 4187 / 60);
+assert.equal(docs.get(path).vnJournal.baselineMinutes, 4200);
+assert.equal(docs.get(gamePath).notes, 'Keep');
+assert.equal(docs.get(gamePath).hiddenFromStats, true);
+assert.ok(!docs.has('sharedGames/game:steam:5555555'));
+assert.equal(await sync([other]), 0);
+steamRows.push({ ...other, minutes: 4190 });
+await sync();
+assert.equal(docs.get(path).vnPlaytimeHours, 4190 / 60);
+await assert.rejects(service.linkSteamNovel(db, appId, 'owner', connection, other, picked), /journal changed/);
+await service.linkSteamNovel(db, appId, 'owner', connection, other, choice('v98765'), true);
+assert.equal(docs.get(path).vnPlaytimeHours, 70);
+assert.equal(docs.get(path).vnJournal.steamPlaytime, undefined);
+assert.equal(docs.get(gamePath).linkedVnId, null);
+assert.equal(docs.get(gamePath).shareOnProfile, false);
+assert.equal(docs.get(gamePath).hiddenFromStats, true);

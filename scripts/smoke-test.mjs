@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
-import { preview } from 'vite';
+import { createAniLogServer } from '../server/index.mjs';
+import { createSteamHandler } from '../server/steam.mjs';
 
 const host = '127.0.0.1';
 const port = 4173;
-const server = await preview({
-  preview: { host, port, strictPort: true },
-  logLevel: 'silent',
+const server = createAniLogServer({ steam: createSteamHandler() });
+await new Promise((resolve, reject) => {
+  server.once('error', reject);
+  server.listen(port, host, resolve);
 });
 
 try {
@@ -37,6 +39,6 @@ try {
   console.log('Production smoke test passed.');
 } finally {
   await new Promise((resolve, reject) => {
-    server.httpServer.close((error) => (error ? reject(error) : resolve()));
+    server.close((error) => (error ? reject(error) : resolve()));
   });
 }

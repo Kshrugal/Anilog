@@ -1,6 +1,6 @@
 import { collection, doc, getDocFromServer, getDocsFromServer, limit, query, where, type Firestore, type QuerySnapshot } from 'firebase/firestore';
 import { followedIds } from './community-activity';
-import { profileMediaType, profileMediaId, profileStatus } from './profile';
+import { isGameId, profileMediaType, profileMediaId, profileStatus } from './profile';
 
 export function mediaFollowingId(media: unknown) {
   const id = profileMediaId(media);
@@ -14,7 +14,8 @@ export function activityTitle(item: {
   mediaType?: string;
   provider?: string;
 }) {
-  const kitsuId = mediaFollowingId({ kitsuId: item.animeKitsuId, mediaType: item.mediaType, provider: item.provider });
+  const id = String(item.animeKitsuId || '');
+  const kitsuId = isGameId(id) ? id : mediaFollowingId({ kitsuId: item.animeKitsuId, mediaType: item.mediaType, provider: item.provider });
   if (!kitsuId) return null;
   return { kitsuId, title: item.animeTitle, imageUrl: item.animeImageUrl };
 }

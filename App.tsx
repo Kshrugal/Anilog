@@ -17,6 +17,8 @@ import { profileMediaType, profileProgress } from './services/profile';
 import { sharedTitleId } from './services/title-links';
 import { MediaPoster } from './features/MediaPoster';
 import { fetchVnDetails } from "./services/vndb";
+import { useSteamConnection } from './features/useSteamConnection';
+import { useGameLogs } from './features/useGameLogs';
 import { usePublicLibrary } from './features/usePublicLibrary';
 import { usePrivateAppearance } from './features/usePrivateAppearance';
 import { useProfileIdentity } from './features/useProfileIdentity';
@@ -127,7 +129,7 @@ const PAGE_PATHS = {
 
 const PAGE_META = {
   home: ['AniLog — Anime, Manga & Visual Novel Tracker', 'Track your anime, manga, and visual novel progress, ratings, notes, and favorites.'],
-  search: ['Discover Anime, Manga & Visual Novels — AniLog', 'Search AniList and VNDB to find your next anime, manga, or visual novel.'],
+  search: ['Discover Anime, Manga, Visual Novels & Games — AniLog', 'Find anime, manga, visual novels, and games to track on AniLog.'],
   social: ['Anime Activity & Friends — AniLog', 'Explore community activity and public anime profiles on AniLog.'],
   schedule: ['Anime Airing Schedule — AniLog', 'See the next seven days of anime releases in your local timezone.'],
   stats: ['Your Stats — AniLog', 'Explore your library, watch and reading time, ratings, genres, and milestones.'],
@@ -729,12 +731,14 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
                 {/* Hover Glow Background */}
                 <div className={`absolute inset-0 opacity-0 group-hover:opacity-10 transition-opacity bg-gradient-to-r ${theme.gradient}`}></div>
 
-                <MediaPoster src={image} className="z-10 h-16 w-12 shrink-0 rounded-md object-cover shadow-md" alt={title} />
+                <MediaPoster src={image} kind={kind === 'game' ? 'game' : undefined} className="z-10 h-16 w-12 shrink-0 rounded-md object-cover shadow-md" alt={title} />
                 <div className="flex-grow min-w-0 z-10">
                     <h4 className="flex items-center gap-2 font-bold text-white truncate group-hover:text-blue-400 transition-colors">{favorite && <HeartIcon className="h-3.5 w-3.5 shrink-0 fill-pink-500 text-pink-500" />}{title}</h4>
                     <div className="flex items-center gap-2 text-xs text-gray-400 mt-1">
                         {status && <span className="capitalize text-gray-500">{status === 'watching' && kind !== 'anime' ? 'reading' : status}</span>}
-                        {isVn ? (
+                        {kind === 'game' ? (
+                            status && <span>• {profileProgress(anime)}</span>
+                        ) : isVn ? (
                             progress > 0 && <span>• {progress}% READ</span>
                         ) : (
                             isManga ? <span>• {profileProgress(anime)}</span> : total > 0 && <span>• {progress}/{total} EP</span>
@@ -782,7 +786,7 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
                 style={{ rotateX, rotateY, transformStyle: "preserve-3d" }}
                 className="anilog-poster-frame relative aspect-[2/3] rounded-xl overflow-hidden mb-3 shadow-lg border border-white/5 bg-gray-900"
             >
-                <MediaPoster src={image} className="anilog-poster-motion w-full h-full object-cover" alt={title} />
+                <MediaPoster src={image} kind={anime.mediaType === 'game' ? 'game' : undefined} className="anilog-poster-motion w-full h-full object-cover" alt={title} />
                 
                 <motion.div style={{ background: sheenGradient }} className="anilog-poster-sheen absolute inset-0 pointer-events-none z-20" />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent opacity-60 z-10"></div>
@@ -830,7 +834,7 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
             
             <h3 className="h-9 font-bold text-sm text-gray-200 line-clamp-2 leading-tight group-hover:text-white transition-colors">{title}</h3>
             {catalogueMeta?.subtitle && <p className="mt-1 min-h-4 truncate text-xs tabular-nums text-gray-400">{catalogueMeta.subtitle}</p>}
-            {isVn ? (
+            {kind === 'game' ? (status && <p className="mt-1 text-xs text-gray-400">{profileProgress(anime)}</p>) : isVn ? (
                 progress > 0 && <p className="text-[10px] font-bold text-gray-500 mt-1 uppercase tracking-wider">{progress}% READ</p>
             ) : (
                 (total > 0 || (isManga && progress > 0)) && <p className="text-[10px] font-bold text-gray-400 mt-1 uppercase tracking-wider">
@@ -1038,14 +1042,14 @@ export function JournalView({ list }) {
             {notesList.length === 0 ? (
                 <div className="text-center py-10 border border-white/5 rounded-2xl bg-white/5">
                     <p className="text-gray-500 font-medium">No log entries found.</p>
-                    <p className="text-xs text-gray-600 mt-1">Add notes to anime in your collection to see them here.</p>
+                    <p className="text-xs text-gray-600 mt-1">Add notes to a title or game to see them here.</p>
                 </div>
             ) : (
                 <div className="columns-1 sm:columns-2 gap-4 space-y-4">
                     {notesList.map((item, index) => (
                         <div key={item.kitsuId || item.id || index} className="break-inside-avoid bg-white/5 border border-white/10 rounded-2xl p-5 hover:bg-white/10 transition-colors">
                             <div className="flex items-center gap-3 mb-3 border-b border-white/5 pb-3">
-                                <img src={item.imageUrl} className="w-8 h-10 object-cover rounded" referrerPolicy="no-referrer" />
+                                <MediaPoster src={item.imageUrl} kind={item.mediaType === 'game' ? 'game' : undefined} className="w-8 h-10 object-cover rounded" alt="" />
                                 <div>
                                     <p className="text-sm font-bold text-white line-clamp-1">{item.title}</p>
                                     <p className="text-[10px] text-gray-500 uppercase">{new Date(item.updatedAt || Date.now()).toLocaleDateString()}</p>
@@ -1236,6 +1240,8 @@ export default function App() {
   const [guestPreference, setGuestMode] = useState(() => !auth || sessionStorage.getItem('anilog_guest') === 'true');
   const [signInTitle, setSignInTitle] = useState('');
   const guestMode = guestPreference || (!loading && Boolean(sharedTitle) && signInTitle !== sharedTitle && (!currentUser || currentUser.isAnonymous));
+  const steamStatus = useSteamConnection(db, appId, guestMode ? null : userId);
+  const ownGames = useGameLogs(db, appId, !guestMode && ['home', 'stats', 'user_profile'].includes(page) ? userId : null);
   const { error: publicLibraryError, filler: ownFillerPreview } = usePublicLibrary(db, appId, guestMode ? null : userId);
   const ownIdentity = useProfileIdentity(db, appId, guestMode ? null : userId);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -1557,7 +1563,7 @@ export default function App() {
       <>
         <PreviewBanner />
         <Suspense fallback={<PageLoadingFallback />}>
-          <AuthPage db={db} setPage={nextPage => { setSignInTitle(''); if (!sharedTitle) setPage(nextPage); }} showToast={showToast} onContinueGuest={enterGuestMode} />
+          <AuthPage db={db} setPage={nextPage => { setSignInTitle(''); if (!sharedTitle && !(page === 'profile' && new URLSearchParams(location.search).has('steam'))) setPage(nextPage); }} showToast={showToast} onContinueGuest={enterGuestMode} />
         </Suspense>
       </>
     );
@@ -1567,26 +1573,26 @@ export default function App() {
     if (!db && ['social', 'user_profile'].includes(page)) {
       return <div className="py-24 text-center"><h1 className="text-xl font-bold text-white">Community unavailable</h1><p role="status" className="mt-3 text-sm text-gray-400">Discover and Schedule are still available.</p><button onClick={() => setPage('search')} className="mt-5 rounded-lg bg-white px-4 py-2.5 text-sm font-bold text-black">Open Discover</button></div>;
     }
-    const cataloguePage = <SearchPage db={db} userId={userId} username={username} onConfetti={triggerConfetti} onSignIn={auth ? leaveGuestMode : undefined} onDismissSharedTitle={guestMode ? enterGuestMode : undefined} readOnly={guestMode} />;
+    const cataloguePage = <SearchPage db={db} userId={userId} username={username} showToast={showToast} onConfetti={triggerConfetti} onSignIn={auth ? leaveGuestMode : undefined} onDismissSharedTitle={guestMode ? enterGuestMode : undefined} readOnly={guestMode} />;
     switch (page) {
       case "home": return guestMode
         ? cataloguePage
-        : <HomePage key={userId} db={db} userId={userId} username={username} showToast={showToast} />;
+        : <HomePage key={userId} db={db} userId={userId} username={username} showToast={showToast} gameLogs={ownGames.entries} />;
       case "search": return cataloguePage;
       case "stats": return guestMode
         ? cataloguePage
-        : <StatsPage db={db} userId={userId} username={username} />;
+        : <StatsPage key={userId} db={db} userId={userId} username={username} gameState={ownGames} showToast={showToast} />;
       case "social": return guestMode
         ? cataloguePage
         : <SocialPage key={userId} db={db} userId={userId} username={username} showToast={showToast} openUserProfile={openUserProfile} />;
       case "schedule": return <SchedulePage db={db} userId={userId} username={username} readOnly={guestMode} />;
       case "profile": return guestMode
         ? cataloguePage
-        : <ProfilePage key={userId} db={db} userId={userId} username={username} setUsername={setUsername} showToast={showToast} openUserProfile={openUserProfile} />;
+        : <ProfilePage key={userId} db={db} userId={userId} username={username} setUsername={setUsername} showToast={showToast} steamStatus={steamStatus} openUserProfile={openUserProfile} />;
       case "user_profile": return viewTargetUser && viewTargetUser.uid === targetProfileUid
-        ? <UserProfilePage key={targetProfileUid} db={db} currentUserId={userId} currentUsername={username} targetUser={viewTargetUser} showToast={showToast} setPage={setPage} onLogout={handleLogout} readOnly={guestMode} customize={location.state?.customize === true} ownFillerPreview={targetProfileUid === userId ? ownFillerPreview : null} />
+        ? <UserProfilePage key={targetProfileUid} db={db} currentUserId={userId} currentUsername={username} targetUser={viewTargetUser} showToast={showToast} setPage={setPage} onLogout={handleLogout} readOnly={guestMode} customize={location.state?.customize === true} gameLogs={ownGames.entries} ownFillerPreview={targetProfileUid === userId ? ownFillerPreview : null} />
         : <div className="py-24 text-center text-gray-500">Loading profile…</div>;
-      default: return <HomePage db={db} userId={userId} username={username} showToast={showToast} />;
+      default: return <HomePage db={db} userId={userId} username={username} showToast={showToast} gameLogs={ownGames.entries} />;
     }
   };
 

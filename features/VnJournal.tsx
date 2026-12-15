@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ChevronDown, Clock, Flag, GitBranch, Lock, Pencil, Plus, Trash2 } from 'lucide-react';
-import { newVnRun, validVnProgress, vnDateValid, vnJournalWithTotal, vnTotals, VN_ENDING_LIMIT, VN_MILESTONES, VN_ROUTE_LIMIT, VN_ROUTE_STATES, VN_RUN_LIMIT, VN_SESSION_LIMIT, type VnJournal as Journal, type VnRun, type VnSession } from '../services/vn-journal';
+import { newVnRun, validVnProgress, vnDateValid, vnJournalWithTotal, vnTotals, vnTrackedMinutes, VN_ENDING_LIMIT, VN_MILESTONES, VN_ROUTE_LIMIT, VN_ROUTE_STATES, VN_RUN_LIMIT, VN_SESSION_LIMIT, type VnJournal as Journal, type VnRun, type VnSession } from '../services/vn-journal';
 
 const field = 'min-h-10 w-full min-w-0 rounded-lg border border-white/15 bg-[#10121a] px-3 py-2 text-sm text-white';
 const label = 'grid min-w-0 gap-1.5 text-xs font-medium text-gray-300';
@@ -25,6 +25,7 @@ export function VnJournal({ journal, progress, onChange, onSave, busy = false }:
   const [invalid, setInvalid] = useState('');
   const run = journal.runs.find(item => item.id === journal.activeId) || journal.runs[0];
   const totals = vnTotals(journal);
+  const steam = journal.steamPlaytime;
   const allSessions = journal.runs.reduce((sum, item) => sum + item.sessions.length, 0);
   const canAddSession = run.sessions.length < VN_SESSION_LIMIT && allSessions < 2000;
   const changeRun = (next: VnRun) => onChange({ ...journal, runs: journal.runs.map(item => item.id === next.id ? next : item) });
@@ -84,15 +85,20 @@ export function VnJournal({ journal, progress, onChange, onSave, busy = false }:
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
       <div className="min-w-0">
         <h3 className="flex items-center gap-1.5 text-xs font-medium text-gray-400"><Clock size={14} className="text-cyan-200" />Time spent</h3>
-        <p aria-live="polite" className="mt-1 break-words text-xl font-semibold tabular-nums text-white">{time(totals.minutes)}</p>
+        <p aria-live="polite" className="mt-1 break-words text-xl font-semibold tabular-nums text-white">{time(vnTrackedMinutes(journal, totals.minutes))}</p>
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
-        <button type="button" aria-expanded={mode === 'total'} className={button} onClick={() => changeMode('total')}><Pencil size={14} />Set total</button>
+        <button type="button" aria-expanded={mode === 'total'} className={button} onClick={() => changeMode('total')}><Pencil size={14} />{steam ? 'Set journal total' : 'Set total'}</button>
         <button type="button" aria-expanded={mode === 'session'} disabled={!canAddSession} className={`${button} border border-white/15 bg-white/5 text-white`} onClick={() => changeMode('session')}><Plus size={15} />Log session</button>
       </div>
     </div>
+    {steam && <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-300">
+      <label className="flex min-h-10 items-center gap-2"><input type="checkbox" checked={steam.include}
+        onChange={event => onChange({ ...journal, steamPlaytime: { ...steam, include: event.target.checked } })} /> {steam.override ? 'Use Steam instead of journal hours' : 'Count the higher total'}</label>
+      <span className="tabular-nums">Journal {time(totals.minutes)} · Steam {time(steam.minutes)}</span>
+    </div>}
     {mode && <div className="flex flex-wrap items-end gap-2 pt-2">
-      <label className={`${label} flex-1 basis-24`}>{mode === 'total' ? 'Total hours' : 'Hours played'}<input className={field} type="number" min={0} max={mode === 'session' ? 24 : undefined} step={mode === 'total' ? 'any' : 1} value={duration} placeholder="0" onChange={event => { setDuration(event.target.value); setInvalid(''); }} onKeyDown={saveOnEnter} /></label>
+      <label className={`${label} flex-1 basis-24`}>{mode === 'total' ? steam ? 'Journal hours' : 'Total hours' : 'Hours played'}<input className={field} type="number" min={0} max={mode === 'session' ? 24 : undefined} step={mode === 'total' ? 'any' : 1} value={duration} placeholder="0" onChange={event => { setDuration(event.target.value); setInvalid(''); }} onKeyDown={saveOnEnter} /></label>
       {mode === 'session' && <>
         <label className={`${label} flex-1 basis-24`}>Minutes played<input className={field} type="number" min={0} max={59} step={1} value={minutes} placeholder="0" onChange={event => { setMinutes(event.target.value); setInvalid(''); }} onKeyDown={saveOnEnter} /></label>
         <label className={`${label} flex-1 basis-28`}>Ending progress (%)<input className={field} type="number" min={0} max={100} step={1} value={ending} placeholder={`Current: ${progress}%`} onChange={event => { setEnding(event.target.value); setInvalid(''); }} onKeyDown={saveOnEnter} /></label>

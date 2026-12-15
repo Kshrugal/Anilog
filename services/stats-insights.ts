@@ -1,6 +1,6 @@
-import { finite, mangaEntry, statusOf, visualNovel, type LibraryEntry } from './analytics';
+import { analyticsMedia, finite, statusOf, type LibraryEntry } from './analytics';
 
-export const insightMedia = (entry: LibraryEntry) => visualNovel(entry) ? 'Visual novels' : mangaEntry(entry) ? 'Manga' : 'Anime';
+export const insightMedia = (entry: LibraryEntry) => ({ anime: 'Anime', manga: 'Manga', vn: 'Visual novels', game: 'Games' })[analyticsMedia(entry)];
 export const insightScore = (entry: LibraryEntry) => {
   const value = finite(entry.score);
   return value <= 10 ? value : 0;

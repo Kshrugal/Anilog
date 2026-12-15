@@ -40,6 +40,29 @@ try {
     await denied(setDoc(doc(context.firestore(), identityPath), identity));
   }
   await allowed(getDoc(doc(owner.firestore(), `${userPath}/animeList/anilist:20`)));
+  const gameJournal = 'artifacts/demo-anilog/privateUsers/owner/journal';
+  const gameId = 'game:steam:1902690';
+  const game = { mediaType: 'game', status: 'playing', title: 'Fate/Samurai Remnant', playtimeMinutes: 165 };
+  await allowed(setDoc(doc(owner.firestore(), `${gameJournal}/${gameId}`), game));
+  assert.equal((await allowed(getDocs(query(collection(owner.firestore(), gameJournal), where('mediaType', '==', 'game'))))).size, 1);
+  for (const context of [guest, stranger]) {
+    await denied(getDocs(query(collection(context.firestore(), gameJournal), where('mediaType', '==', 'game'))));
+    await denied(getDoc(doc(context.firestore(), `${gameJournal}/${gameId}`)));
+  }
+  await denied(updateDoc(doc(stranger.firestore(), `${gameJournal}/${gameId}`), { playtimeMinutes: 0 }));
+  await allowed(deleteDoc(doc(owner.firestore(), `${gameJournal}/${gameId}`)));
+  const projectionPath = `${userPath}/sharedGames/${gameId}`;
+  const sharedGame = { ...game, updatedAt: 1, score: 8.5, completedAt: '2026-12-01' };
+  await denied(setDoc(doc(stranger.firestore(), projectionPath), sharedGame));
+  await denied(setDoc(doc(owner.firestore(), projectionPath), { ...sharedGame, notes: 'PRIVATE' }));
+  await denied(setDoc(doc(owner.firestore(), projectionPath), { ...sharedGame, completedAt: '2026-99-01' }));
+  await allowed(setDoc(doc(owner.firestore(), projectionPath), sharedGame));
+  assert.equal((await allowed(getDoc(doc(guest.firestore(), projectionPath)))).data().playtimeMinutes, 165);
+  await allowed(updateDoc(doc(owner.firestore(), userPath), { libraryPublic: false }));
+  await denied(getDoc(doc(guest.firestore(), projectionPath)));
+  await denied(getDocs(collection(stranger.firestore(), `${userPath}/sharedGames`)));
+  await allowed(updateDoc(doc(owner.firestore(), userPath), { libraryPublic: true }));
+  await allowed(deleteDoc(doc(owner.firestore(), projectionPath)));
   const legacy = env.authenticatedContext('legacy').firestore();
   await allowed(updateDoc(doc(legacy, `${root}/users/legacy`), { libraryPublic: true }));
   await denied(updateDoc(doc(legacy, `${root}/users/legacy`), { top10: ['changed'] }));
@@ -49,6 +72,16 @@ try {
   await denied(updateDoc(doc(owner.firestore(), `${userPath}/publicLibrary/anilist:20`), { notes: 'leak' }));
   await denied(updateDoc(doc(owner.firestore(), `${userPath}/publicLibrary/anilist:20`), { personalTags: ['leak'] }));
   const narutoPublic = client => doc(client.firestore(), `${userPath}/publicLibrary/anilist:20`);
+  for (const path of [projectionPath, `${userPath}/publicLibrary/anilist:20`]) {
+    const ref = doc(owner.firestore(), path);
+    if (path === projectionPath) await allowed(setDoc(ref, sharedGame));
+    await allowed(updateDoc(ref, { franchiseName: 'My series' }));
+    assert.equal((await allowed(getDoc(doc(guest.firestore(), path)))).get('franchiseName'), 'My series');
+    await denied(updateDoc(doc(stranger.firestore(), path), { franchiseName: 'Other' }));
+    for (const franchiseName of [' ', 'x'.repeat(121), { notes: 'secret' }, 42]) await denied(updateDoc(ref, { franchiseName }));
+    await denied(updateDoc(ref, { hiddenFromStats: true }));
+    if (path === projectionPath) await allowed(deleteDoc(ref));
+  }
   await denied(updateDoc(narutoPublic(owner), { skipFillerOnRewatches: true }));
   for (const patch of [
     { skippedAnimeFiller: { notes: 'leak' } }, { skippedAnimeFiller: '26, note' }, { skippedAnimeFiller: '26, 0' },
@@ -137,6 +170,13 @@ try {
   await allowed(updateDoc(doc(owner.firestore(), userPath), { libraryVisibility: 'friends', libraryPublic: false }));
   await allowed(projected(friend));
   await denied(projected(stranger));
+  // Games follow the same audience and never expose the private Steam source.
+  await denied(setDoc(doc(owner.firestore(), projectionPath), { ...sharedGame, steamPlaytime: { minutes: 165 } }));
+  await allowed(setDoc(doc(owner.firestore(), projectionPath), sharedGame));
+  await allowed(getDocs(collection(friend.firestore(), `${userPath}/sharedGames`)));
+  await denied(getDocs(collection(stranger.firestore(), `${userPath}/sharedGames`)));
+  await denied(getDoc(doc(guest.firestore(), projectionPath)));
+  await allowed(deleteDoc(doc(owner.firestore(), projectionPath)));
   await denied(setDoc(doc(owner.firestore(), `${activity}/invalid`), { ...record, type: 'progress' }));
   await denied(updateDoc(doc(owner.firestore(), post), { sharedBy: 'friend' }));
   await denied(updateDoc(doc(owner.firestore(), post), { userId: 'friend' }));

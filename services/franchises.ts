@@ -1,5 +1,5 @@
 export type Relation = { key: string; type: string; official?: boolean };
-export type CatalogueNode = { key: string; title: string; type?: string; format?: string; durationMinutes?: number; episodeCount?: number; status?: string; airedEpisodes?: number; runtimeSource?: string; runtimeSourceUrl?: string; runtimeChecked?: boolean; titles?: string[]; aliases?: string[]; relations?: Relation[]; creators?: { id?: string; name: string; role: string }[]; developers?: { id: string; name: string }[]; year?: number; fetchedAt?: number; cachedAt?: number };
+export type CatalogueNode = { key: string; title: string; type?: string; format?: string; durationMinutes?: number; episodeCount?: number; status?: string; airedEpisodes?: number; runtimeSource?: string; runtimeSourceUrl?: string; runtimeChecked?: boolean; titles?: string[]; aliases?: string[]; relations?: Relation[]; creators?: { id?: string; name: string; role: string }[]; developers?: { id: string; name: string }[]; year?: number; fetchedAt?: number; cachedAt?: number; gameFranchise?: string; gameUniverse?: string };
 export type Catalogue = Record<string, CatalogueNode>;
 export type Membership = { franchise: string; franchiseKey: string; universe: string; universeKey: string; basis: string; source: string; confidence: 'catalogue' | 'reviewed' | 'title' | 'unresolved'; creators: string[] };
 type Family = { id: string; name: string; aliases: string[]; universe?: string; source?: string };
@@ -8,6 +8,40 @@ const TYPE_MOON_SOURCE = 'https://www.typemoon.com/products/';
 // These are identity aliases, not studio clusters. Provider relation graphs handle
 // the long tail; this small reviewed layer joins cross-provider/renamed branches.
 const families: Family[] = [
+  // Match distinctive release names, not ambiguous prefixes like "Metro".
+  { id: 'metro', name: 'Metro', aliases: ['metro 2033', 'metro 2034', 'metro 2035', 'metro last light', 'metro exodus', 'metro awakening', 'metro redux', 'метро 2033', 'метро исход'] },
+  { id: 'sekiro', name: 'Sekiro', aliases: ['sekiro', '隻狼'] },
+  { id: 'doki-doki-literature-club', name: 'Doki Doki Literature Club', aliases: ['doki doki literature club', 'ドキドキ文芸部'] },
+  { id: 'fata-morgana', name: 'The House in Fata Morgana', aliases: ['the house in fata morgana', 'fata morgana no yakata', 'ファタモルガーナの館'] },
+  { id: 'cyberpunk', name: 'Cyberpunk', aliases: ['cyberpunk 2077', 'cyberpunk edgerunners'] },
+  { id: 'noexistence', name: 'The NOexistenceN of you AND me', aliases: ['the noexistencen of you and me', 'bu cunzai de ni he wo', '不存在的你和我'] },
+  { id: 'persona', name: 'Persona', aliases: ['persona 3', 'persona 4', 'persona 5', 'persona q', 'shin megami tensei persona', 'ペルソナ3', 'ペルソナ4', 'ペルソナ5'] },
+  { id: 'nier', name: 'NieR', aliases: ['nier automata', 'nier replicant', 'nier gestalt', 'nier reincarnation', 'ニーア オートマタ'] },
+  { id: 'resident-evil', name: 'Resident Evil', aliases: ['resident evil', 'biohazard', 'バイオハザード'] },
+  { id: 'devil-may-cry', name: 'Devil May Cry', aliases: ['devil may cry', 'dmc devil may cry', 'デビルメイクライ'] },
+  { id: 'final-fantasy', name: 'Final Fantasy', aliases: ['final fantasy', 'ファイナルファンタジー'] },
+  { id: 'yugioh', name: 'Yu-Gi-Oh!', aliases: ['yu gi oh', 'yugioh', '遊戯王'] },
+  { id: 'monster-hunter', name: 'Monster Hunter', aliases: ['monster hunter', 'モンスターハンター'] },
+  { id: 'yakuza', name: 'Like a Dragon', aliases: ['like a dragon', 'yakuza kiwami', 'yakuza 0', 'yakuza 3', 'yakuza 4', 'yakuza 5', 'yakuza 6', 'yakuza like a dragon', 'ryu ga gotoku', '龍が如く'] },
+  { id: 'dark-souls', name: 'Dark Souls', aliases: ['dark souls', 'ダークソウル'] },
+  { id: 'elden-ring', name: 'Elden Ring', aliases: ['elden ring', 'エルデンリング'] },
+  { id: 'half-life', name: 'Half-Life', aliases: ['half life', 'black mesa'] },
+  { id: 'fallout', name: 'Fallout', aliases: ['fallout new vegas', 'fallout 3', 'fallout 4', 'fallout 76', 'fallout tactics', 'fallout shelter', 'fallout 2'] },
+  { id: 'portal', name: 'Portal', aliases: ['portal 2', 'portal stories', 'portal with rtx'] },
+  { id: 'god-of-war', name: 'God of War', aliases: ['god of war'] },
+  { id: 'battlefield', name: 'Battlefield', aliases: ['battlefield 1', 'battlefield 2', 'battlefield 3', 'battlefield 4', 'battlefield v', 'battlefield 6', 'battlefield 2042', 'battlefield bad company', 'battlefield hardline'] },
+  { id: 'stalker', name: 'S.T.A.L.K.E.R.', aliases: ['s t a l k e r', 'stalker 2 heart of chornobyl'] },
+  { id: 'call-of-duty', name: 'Call of Duty', aliases: ['call of duty'] },
+  { id: 'assassins-creed', name: "Assassin’s Creed", aliases: ['assassins creed'] },
+  { id: 'red-dead', name: 'Red Dead', aliases: ['red dead redemption', 'red dead online', 'red dead revolver'] },
+  { id: 'gta', name: 'Grand Theft Auto', aliases: ['grand theft auto'] },
+  { id: 'witcher', name: 'The Witcher', aliases: ['the witcher'] },
+  { id: 'elder-scrolls', name: 'The Elder Scrolls', aliases: ['the elder scrolls'] },
+  { id: 'baldurs-gate', name: "Baldur's Gate", aliases: ['baldurs gate'] },
+  { id: 'death-stranding', name: 'Death Stranding', aliases: ['death stranding'] },
+  { id: 'hollow-knight', name: 'Hollow Knight', aliases: ['hollow knight'] },
+  { id: 'spider-man', name: 'Spider-Man', aliases: ['marvels spider man', 'spider man'] },
+  { id: 'mortal-kombat', name: 'Mortal Kombat', aliases: ['mortal kombat'] },
   { id: 'naruto', name: 'Naruto', aliases: ['naruto', 'boruto', 'rock lee no seishun', 'road of naruto', 'ナルト', '火影忍者'] },
   { id: 'bleach', name: 'Bleach', aliases: ['bleach', 'ブリーチ'] },
   { id: 'fate', name: 'Fate', aliases: ['fate stay night', 'fate zero', 'fate grand', 'fate extra', 'fate extella', 'fate hollow', 'fate kaleid', 'fate strange', 'fate prototype', 'fate apocrypha', 'fate samurai', 'fate requiem', 'fate lost', 'fate type redline', 'lord el melloi', 'todays menu for the emiya family', 'emiya san chi no kyou no gohan', 'fate carnival'], universe: 'TYPE-MOON', source: TYPE_MOON_SOURCE },
@@ -29,20 +63,38 @@ const families: Family[] = [
   { id: 'bunny-girl', name: 'Rascal Does Not Dream', aliases: ['rascal does not dream', 'seishun buta yarou'] },
 ];
 const reviewedIds: Record<string, string> = { 'anilist:20': 'naruto', 'anilist:1735': 'naruto', 'anilist:30011': 'naruto', 'anilist:269': 'bleach', 'anilist:30012': 'bleach', 'anilist:116674': 'bleach', v11: 'fate', v7: 'tsukihime', v17909: 'tsukihime' };
-const nodeFamily = (node: CatalogueNode) => families.find(f => f.id === reviewedIds[node.key]) || familyFor([node.title, ...(node.titles || [])]);
+function nodeFamily(node: CatalogueNode): Family | null {
+  if (node.type === 'GAME') {
+    // Imported Steam games have a store title even when the starter catalogue
+    // has no AppID metadata. Free-form private labels aren't provider evidence.
+    if (!node.gameFranchise) return node.key.startsWith('game:custom:') ? null : familyFor([node.title, ...(node.titles || [])]);
+    const existing = families.find(family => family.name === node.gameFranchise) || familyFor([node.gameFranchise]);
+    return existing || { id: `game:${normalizeIdentity(node.gameFranchise)}`, name: node.gameFranchise,
+      aliases: [], universe: node.gameUniverse };
+  }
+  return families.find(f => f.id === reviewedIds[node.key]) || familyFor([node.title, ...(node.titles || [])]);
+}
 
-export const normalizeIdentity = (title: unknown) => String(title || '').normalize('NFKC').normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase().replace(/['’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+export const normalizeIdentity = (title: unknown) => String(title || '').replace(/[™®©]/g, '').normalize('NFKC').normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase().replace(/['’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const exactNames = new Map(families.filter(family => family.name.length >= 6).map(family => [normalizeIdentity(family.name), family]));
 const identityRules = families.map(family => ({ family, aliases: family.aliases.map(normalizeIdentity) }));
+const crossover = /[×✕]|\bvs\.?\s|\bcrossover\b/i;
 const boundaryMatch = (title: string, alias: string) => title === alias || title.startsWith(`${alias} `) || (/\p{Script=Han}|\p{Script=Hiragana}|\p{Script=Katakana}/u.test(alias) && title.startsWith(alias));
 export function familyFor(titles: string[]) {
-  if (titles.some(t => /[×✕]|\bvs\.?\s|\bcrossover\b/i.test(t))) return null;
+  if (titles.some(t => crossover.test(t))) return null;
   const normalized = titles.map(normalizeIdentity);
-  for (const { family, aliases } of identityRules) if (normalized.some(title => aliases.some(alias => boundaryMatch(title, alias)))) return family;
-  return null;
+  let match: Family | null = exactNames.get(normalized[0]) || null;
+  for (const { family, aliases } of identityRules) {
+    if (!normalized.some(title => aliases.some(alias => boundaryMatch(title, alias)))) continue;
+    if (match && match !== family) return null; // conflicting provider aliases
+    match = family;
+  }
+  return match;
 }
 
 export function mediaKey(entry: Record<string, any>) {
   const id = String(entry.kitsuId || entry.vnId || entry.id || '');
+  if (id.startsWith('game:')) return id;
   if (/^manga:\d+$/.test(id)) return `anilist:${id.slice(6)}`;
   if (/^(anilist:|v\d|kitsu:|mal:)/.test(id)) return id;
   if (entry.provider === 'anilist' && /^\d+$/.test(id)) return `anilist:${id}`;
@@ -58,7 +110,7 @@ export function titleFallback(title: unknown) {
 const franchiseRelations = new Set(['PREQUEL', 'SEQUEL', 'PARENT', 'SIDE_STORY', 'SUMMARY', 'SPIN_OFF', 'SOURCE', 'ADAPTATION', 'COMPILATION', 'ALTERNATIVE']);
 const vnRelations: Record<string, string> = { preq: 'PREQUEL', seq: 'SEQUEL', side: 'SIDE_STORY', par: 'PARENT', orig: 'SOURCE', ser: 'SEQUEL', fan: 'SIDE_STORY', alt: 'ALTERNATIVE', set: 'SAME_UNIVERSE' };
 export const relationKind = (relation: Relation) => vnRelations[relation.type] || relation.type.toUpperCase();
-export const sourceUrl = (key: string, type = 'ANIME') => key.startsWith('anilist:') ? `https://anilist.co/${type === 'MANGA' ? 'manga' : 'anime'}/${key.slice(8)}` : /^v\d+$/.test(key) ? `https://vndb.org/${key}` : key.startsWith('kitsu:') ? `https://kitsu.app/anime/${key.slice(6)}` : '';
+export const sourceUrl = (key: string, type = 'ANIME') => /^game:steam:[1-9]\d*$/.test(key) ? `https://store.steampowered.com/app/${key.slice(11)}/` : key.startsWith('anilist:') ? `https://anilist.co/${type === 'MANGA' ? 'manga' : 'anime'}/${key.slice(8)}` : /^v\d+$/.test(key) ? `https://vndb.org/${key}` : key.startsWith('kitsu:') ? `https://kitsu.app/anime/${key.slice(6)}` : '';
 
 class Components {
   parent = new Map<string, string>();
@@ -74,7 +126,9 @@ export function resolveMemberships(entries: Record<string, any>[], catalogue: Ca
     const key = identity.get(mediaKey(entry)) || mediaKey(entry);
     const savedTitles = [entry.title, entry.canonicalTitle, ...Object.values(entry.titles || entry.attributes?.titles || {})].filter((v): v is string => typeof v === 'string' && !!v);
     const saved = nodes[key];
-    nodes[key] = { ...saved, key, title: saved?.title || savedTitles[0] || 'Untitled', titles: [...(saved?.titles || []), ...savedTitles], creators: saved?.creators || entry.creators || [], developers: saved?.developers || entry.developers || [] };
+    const game = key.startsWith('game:') || entry.mediaType === 'game';
+    const gameMetadata = game ? { type: 'GAME', gameFranchise: entry.franchise, gameUniverse: entry.universe } : {};
+    nodes[key] = { ...saved, ...gameMetadata, key, title: saved?.title || savedTitles[0] || 'Untitled', titles: [...(saved?.titles || []), ...savedTitles], creators: saved?.creators || entry.creators || [], developers: saved?.developers || entry.developers || [] };
   }
   const franchise = new Components(), universe = new Components();
   const matched = new Map<string, Family>();
@@ -164,15 +218,54 @@ export function resolveMemberships(entries: Record<string, any>[], catalogue: Ca
     const ownFamily = matched.get(key);
     const umbrella = universeMembers.map(n => matched.get(n.key)?.universe).find(Boolean) || (universe.root(key) === universe.root('universe:TYPE-MOON') ? 'TYPE-MOON' : null);
     const linked = members.length > 1 || evidence.has(key);
-    const franchiseName = family?.name || (linked ? canonical(members) : titleFallback(node.title));
+    const franchiseName = family?.name || (linked ? canonical(members) : node.type === 'GAME' ? node.title : titleFallback(node.title));
+    const standaloneKey = node.type === 'GAME' ? key : `title:${entry.mediaType || (/^v\d/.test(raw) ? 'vn' : 'anime')}:${normalizeIdentity(franchiseName)}`;
     const sharedCreators = (node.creators || []).filter(c => /^(original (creator|story)|author|story(?:\s*&\s*art)?|scenario)$/i.test(c.role)).map(c => c.name);
     const basis = evidence.get(key)?.length ? `Catalogue ${[...new Set(evidence.get(key))].join(', ')} relationship` : ownFamily ? `Reviewed ${ownFamily.name} title identity` : umbrella === 'TYPE-MOON' ? 'Exact TYPE-MOON developer identity' : linked ? 'Connected catalogue relationship path' : franchiseName !== node.title ? 'Title suffix fallback; not catalogue-confirmed' : 'No confirmed franchise relationship';
     results[String(entry.kitsuId || entry.id || '')] = {
-      franchise: franchiseName, franchiseKey: family ? `family:${family.id}` : linked ? franchise.root(key) : `title:${entry.mediaType || (/^v\d/.test(raw) ? 'vn' : 'anime')}:${normalizeIdentity(franchiseName)}`,
+      franchise: franchiseName, franchiseKey: family ? `family:${family.id}` : linked ? franchise.root(key) : standaloneKey,
       universe: umbrella || (universeMembers.length > members.length ? canonical(universeMembers) : franchiseName),
-      universeKey: umbrella ? `universe:${umbrella}` : universeMembers.length > members.length ? universe.root(key) : family ? `family:${family.id}` : linked ? franchise.root(key) : `title:${entry.mediaType || (/^v\d/.test(raw) ? 'vn' : 'anime')}:${normalizeIdentity(franchiseName)}`,
+      universeKey: umbrella ? `universe:${umbrella}` : universeMembers.length > members.length ? universe.root(key) : family ? `family:${family.id}` : linked ? franchise.root(key) : standaloneKey,
       basis, source: ownFamily?.source || sourceUrl(key, node.type || (entry.mediaType === 'manga' ? 'MANGA' : 'ANIME')), confidence: evidence.has(key) ? 'catalogue' : ownFamily || umbrella ? 'reviewed' : linked ? 'catalogue' : franchiseName !== node.title ? 'title' : 'unresolved', creators: sharedCreators,
     };
   }
+  groupReleaseVariants(entries, results, nodes, identity);
   return results;
+}
+
+// A conservative fallback for releases missing provider relationships. Only
+// compare tracked, unresolved works in the same medium. Never join graphs on
+// title similarity or reinterpret an official relationship as a sequel.
+function groupReleaseVariants(entries: Record<string, any>[], results: Record<string, Membership>, nodes: Catalogue, identity: Map<string, string>) {
+  const candidates = new Map<string, { base: string; membership: Membership; variant: boolean }[]>();
+  for (const entry of entries) {
+    const raw = mediaKey(entry);
+    const node = nodes[identity.get(raw) || raw];
+    const membership = results[String(entry.kitsuId || entry.id || '')];
+    if (!['title', 'unresolved'].includes(membership.confidence) || node.relations?.length || crossover.test(node.title)
+      || raw.startsWith('game:custom:') || membership.universeKey !== membership.franchiseKey) continue;
+    const title = node.title.replace(/[™®©]/g, '').trim();
+    const release = titleFallback(title)
+      .replace(/(?:[\s:–—-]+(?:remastered|remaster|remake|redux|playtest|open beta|closed beta|(?:enhanced|definitive|special|deluxe|ultimate|complete|game of the year|goty|anniversary|gold|standard) edition))+$/i, '')
+      .replace(/\s+(?:[1-9]\d?|I{1,3}|IV|VI{0,3}|IX|X)(?:\s*[:–—]\s*.+)?$/i, '').trim();
+    // Require a substantial, delimited series name for subtitle-only matches.
+    const prefix = release.split(/:\s+|\s+[-–—]\s+/, 1)[0].trim();
+    const base = prefix.length >= 10 && /\s/.test(prefix) ? prefix : release;
+    const name = normalizeIdentity(base);
+    if (name.length < 4 || !/\p{L}/u.test(name)) continue;
+    const medium = node.type === 'GAME' ? 'game' : /^v\d+$/.test(raw) ? 'vn'
+      : String(entry.kitsuId || entry.id).startsWith('manga:') ? 'manga' : String(node.type || entry.mediaType || 'anime').toLowerCase();
+    const key = `variant:${medium}:${name}`;
+    const bucket = candidates.get(key) || [];
+    bucket.push({ base, membership, variant: title !== base });
+    candidates.set(key, bucket);
+  }
+  for (const [key, bucket] of candidates) {
+    if (bucket.length < 2 || !bucket.some(item => item.variant)) continue;
+    const name = bucket.map(item => item.base).sort()[0];
+    for (const { membership } of bucket) {
+      Object.assign(membership, { franchise: name, universe: name, franchiseKey: key, universeKey: key,
+        confidence: 'title', basis: 'Matching sequel, subtitle or edition titles; not catalogue-confirmed' });
+    }
+  }
 }
