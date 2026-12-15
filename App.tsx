@@ -25,6 +25,7 @@ import { useProfileIdentity } from './features/useProfileIdentity';
 import { followedIds, FOLLOWER_ACTIVITY_AUDIENCE, recentActivityId, subscribeCommunityActivity } from './services/community-activity';
 import { activityTitle } from './services/media-following';
 import { ActivityMediaBadge } from './features/ActivityMediaBadge';
+import { ReleaseNotes } from './features/ReleaseNotes';
 import { ActivityTime } from './features/ActivityTime';
 import { setFollowing, type FollowNotice } from './services/follows';
 import { useFollowInbox } from './features/useFollowInbox';
@@ -1087,7 +1088,7 @@ function PreviewBanner() {
   );
 }
 
-function NotificationCenter({ db, userId, onClose, setPage, openUserProfile, onOpenActivity, notices = [], noticeError = false }) {
+function NotificationCenter({ db, userId, onClose, setPage, openUserProfile, onOpenActivity, onReleaseNotes, notices = [], noticeError = false }) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -1176,7 +1177,10 @@ function NotificationCenter({ db, userId, onClose, setPage, openUserProfile, onO
           </section>}
           {loading ? <p className="p-8 text-center text-sm text-gray-500">Loading activity…</p> : error ? <p role="alert" className="p-8 text-center text-sm text-gray-400">Activity could not be loaded.</p> : items.length ? items.map(item => <button key={item.id} onClick={() => { onClose(); openUserProfile({ uid: item.userId, username: item.username }); }} className="flex w-full items-start gap-3 rounded-lg p-3 text-left transition-colors hover:bg-white/5"><CommunityAvatar name={item.username} portrait={portraits[item.userId]} /><span className="min-w-0"><span className="block text-xs leading-relaxed text-gray-300"><b className="text-white">{item.username || 'Someone'}</b> {item.context || item.type} <ActivityMediaBadge mediaId={activityTitle(item)?.kitsuId} /><b className="text-blue-300">{item.animeTitle}</b></span><ActivityTime timestamp={item.timestamp} className="mt-1 block text-xs text-gray-400" /></span></button>) : <div className="p-10 text-center"><BellIcon className="mx-auto h-6 w-6 text-gray-700" /><p className="mt-3 text-sm font-bold text-gray-400">No recent activity</p><p className="mt-1 text-xs text-gray-600">New activity from people you follow appears here.</p></div>}
         </div>
-        <button onClick={() => { setPage('social'); onClose(); }} className="border-t border-white/5 p-3 text-xs font-bold text-blue-400 hover:bg-white/5">Open community</button>
+        <div className="grid shrink-0 grid-cols-2 divide-x divide-white/10 border-t border-white/10 text-xs font-semibold">
+          <button type="button" onClick={() => { onClose(); onReleaseNotes(); }} className="min-h-11 text-gray-200 hover:bg-white/5">What’s new</button>
+          <button type="button" onClick={() => { setPage('social'); onClose(); }} className="min-h-11 text-blue-300 hover:bg-white/5">Open community</button>
+        </div>
       </motion.aside>
     </div>, document.body
   );
@@ -1248,6 +1252,7 @@ export default function App() {
   const toastId = useRef(0);
   const [isCmdOpen, setIsCmdOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [releaseReader, setReleaseReader] = useState<string | null>(null);
   const closeNotifications = useCallback(() => setIsNotificationsOpen(false), []);
   const followInbox = useFollowInbox(db, appId, guestMode ? null : userId, isNotificationsOpen);
   const targetProfileUid = useMemo(() => {
@@ -1352,6 +1357,7 @@ export default function App() {
   // Global Keybind for Command Palette
   useEffect(() => {
       const down = (e) => {
+          if (document.querySelector('dialog[open]')) return;
           if (e.key === 'k' && (e.metaKey || e.ctrlKey)) {
               e.preventDefault();
               setIsCmdOpen((open) => !open);
@@ -1604,7 +1610,10 @@ export default function App() {
         <ToastContainer toasts={toasts.filter(toast => !toast.action || (!guestMode && toast.action.userId === userId))} removeToast={removeToast} />
         <CommandPalette isOpen={isCmdOpen} onClose={() => setIsCmdOpen(false)} setPage={setPage} setThemeId={setThemeId} userId={guestMode ? null : userId} />
         
-        {isNotificationsOpen && !guestMode && <NotificationCenter key={userId} db={db} userId={userId} onClose={closeNotifications} setPage={setPage} openUserProfile={openUserProfile} onOpenActivity={id => navigate(`/social?activity=${encodeURIComponent(id)}`)} notices={followInbox.notices} noticeError={followInbox.error} />}
+        {!guestMode && userId && <ReleaseNotes key={userId} uid={userId}
+          automatic={page === 'home' && !isCmdOpen && !isNotificationsOpen}
+          requested={releaseReader === userId} onClose={() => setReleaseReader(null)} />}
+        {isNotificationsOpen && !guestMode && <NotificationCenter key={userId} onReleaseNotes={() => setReleaseReader(userId)} db={db} userId={userId} onClose={closeNotifications} setPage={setPage} openUserProfile={openUserProfile} onOpenActivity={id => navigate(`/social?activity=${encodeURIComponent(id)}`)} notices={followInbox.notices} noticeError={followInbox.error} />}
         <div className="anilog-backdrop" data-backdrop={backdrop} aria-hidden="true" />
         <StarField active={showAmbient && !reducedMotion} />
         <MouseTrail themeId={themeId} active={showTrail && !reducedMotion} />
