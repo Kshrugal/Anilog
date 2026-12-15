@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowUpRight, CheckCheck, Clock3, Search, Sparkles, X } from 'lucide-react';
+import { ArrowUpRight, ChartNoAxesColumn, CheckCheck, Clock3, Gamepad2, Search, Sparkles, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { hasSeenRelease, latestRelease as release, markReleaseSeen } from '../services/release-notes';
 
-const icons = { search: Search, time: Clock3, fix: CheckCheck, new: Sparkles };
+const icons = { game: Gamepad2, stats: ChartNoAxesColumn, search: Search, time: Clock3, fix: CheckCheck, new: Sparkles };
 
 type Props = { uid: string; automatic: boolean; requested: boolean; onClose: () => void };
 

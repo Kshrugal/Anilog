@@ -3,16 +3,17 @@ export const latestRelease: {
   sequence: number;
   month: string;
   title: string;
-  changes: { icon: 'search' | 'time' | 'fix' | 'new'; title: string; text: string }[];
+  changes: { icon: 'search' | 'time' | 'fix' | 'new' | 'game' | 'stats'; title: string; text: string }[];
   action?: { label: string; path: string };
 } = {
   sequence: 2026121501,
   month: 'December 2026',
-  title: 'Visual novels on Steam',
+  title: 'Games are here',
   changes: [
-    { icon: 'search', title: 'Find a VN by its Steam release', text: 'Search by name or paste a Steam store link into Discover.' },
-    { icon: 'time', title: 'Choose your playtime', text: 'Sync Steam hours or use your journal total. You can switch back anytime.' },
-    { icon: 'fix', title: 'Fixed duplicate hours', text: 'When you link a VN, only your chosen Steam edition counts in Stats and on your profile.' },
+    { icon: 'game', title: 'Track games in AniLog', text: 'Build a backlog, rate games and choose which ones to share on your profile.' },
+    { icon: 'time', title: 'Connect Steam', text: 'Import games quietly, sync playtime automatically or set your own hours.' },
+    { icon: 'stats', title: 'Fine-tune your franchise stats', text: 'Group games with anime, manga and VNs. Rename franchises or hide titles from Stats.' },
+    { icon: 'fix', title: 'Visual novels count once', text: 'Find a VN by its Steam link in Discover. Link your chosen edition to avoid counting hours twice.' },
   ],
   action: { label: 'Steam settings', path: '/profile?section=steam' },
 };
