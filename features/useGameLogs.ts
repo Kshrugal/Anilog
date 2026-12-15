@@ -16,7 +16,7 @@ export function useGameLogs(db: Firestore, appId: string, uid: string | null, sh
       if (shared && snapshot.metadata.fromCache) return;
       if (loaded && !snapshot.docChanges().length) return;
       loaded = true;
-      const entries = snapshot.docs.map(item => {
+      const entries = snapshot.docs.filter(item => !item.data().linkedVnId).map(item => {
         const log = item.data() as GameLog;
         const catalogue = gameTitle(item.id, log.title);
         return { ...log, ...catalogue, id: item.id, kitsuId: item.id, franchise: catalogue.franchise, universe: catalogue.universe };

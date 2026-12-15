@@ -20,6 +20,7 @@ export type GameLog = {
   updatedAt: number;
   completedAt?: string;
   shareOnProfile?: boolean;
+  linkedVnId?: string;
   hiddenFromStats?: boolean;
   franchiseName?: string;
   steamPlaytime?: SteamPlaytime;
@@ -76,6 +77,7 @@ export async function saveGameLog(db: Firestore, appId: string, uid: string, id:
   const activityRef = activity ? doc(root, recentActivityId(doc(root).id)) : null;
   await runTransaction(db, async transaction => {
     const current = (await transaction.get(ref)).data();
+    if (current?.linkedVnId) throw new Error('This game changed elsewhere. Its time is now linked to a visual novel.');
     if ((current?.updatedAt ?? null) !== (baseline?.updatedAt ?? null)) {
       throw new Error('This game changed elsewhere. Reload the log before trying again.');
     }

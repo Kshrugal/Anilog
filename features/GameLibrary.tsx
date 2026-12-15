@@ -17,7 +17,7 @@ export function GameLibrary({ db, appId, uid, term, onSelect }: {
   const [limit, setLimit] = useState(24);
 
   useEffect(() => onSnapshot(gameLibraryQuery(db, appId, uid), snapshot => {
-    setEntries(snapshot.docs.map(row => ({ ...row.data() as GameLog, id: row.id }))
+    setEntries(snapshot.docs.filter(item => !item.data().linkedVnId).map(row => ({ ...row.data() as GameLog, id: row.id }))
       .sort((a, b) => b.updatedAt - a.updatedAt || a.title.localeCompare(b.title)));
     setError(false);
   }, () => setError(true)), [appId, db, uid, attempt]);

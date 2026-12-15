@@ -124,7 +124,7 @@ let journalQueries = 0;
 let steamRows = [{ appId: 1902690, title: 'Fate/Samurai Remnant', minutes: 180 }, { appId: 601150, title: 'Devil May Cry 5', minutes: 240 }];
 const snap = ref => ({ ref, id: ref.split('/').at(-1), data: () => docs.get(ref), exists: () => docs.has(ref) });
 const store = (ref, payload) => { writes.push(ref); docs.set(ref, { ...docs.get(ref), ...payload }); };
-const service = runInNewContext((await load('steam-playtime')) + '\n' + (await load('vn-journal')) + '\n' + (await load('steam-sync')) + '\n({ syncSteamGames, steamImportGames, linkSteamNovel, mergeSteamPlaytime, totalSteamPlaytime });', {
+const service = runInNewContext((await load('steam-playtime')) + '\n' + (await load('vn-journal')) + '\n' + (await load('steam-sync')) + '\n({ syncSteamGames, steamImportGames, linkSteamNovel, savedNovelChoices, suggestNovels, mergeSteamPlaytime, totalSteamPlaytime });', {
   Date, crypto, TextEncoder, AbortSignal, fetch: async () => json({ games: steamRows }),
   getAuth: () => fakeAuth, gameTitle: (id, title) => ({ id, title }), sharedGames: () => 'sharedGames',
   collection: () => 'journal', doc: (parent, path, id) => id ? `${path.endsWith('/animeList') ? 'animeList' : 'journal'}/${id}` : `${parent}/${path}`,
@@ -134,7 +134,7 @@ const service = runInNewContext((await load('steam-playtime')) + '\n' + (await l
     return { docs: [...docs.keys()].filter(ref =>
       ref.startsWith('journal/game:') && (request.filter[0] === 'mediaType' || docs.get(ref).steamPlaytime?.steamId === request.filter[2])).map(snap) };
   },
-  runTransaction: async (_, transaction) => transaction({ get: async ref => snap(ref), set: store, update: store }),
+  runTransaction: async (_, transaction) => transaction({ get: async ref => snap(ref), set: store, update: store, delete: ref => docs.delete(ref) }),
 });
 const fakeAuth = { currentUser: { uid: 'owner', getIdToken: async () => 'test-token' } };
 const connection = docs.get('journal/steam-connection-preview');
@@ -175,20 +175,18 @@ assert.ok(writes.every(path => path.startsWith('journal/')));
 assert.equal(service.steamImportGames([{ appId: 2396980 }, { appId: 1902690 }]).length, 1);
 
 const novel = { appId: 303310, title: 'The House in Fata Morgana', minutes: 180 };
-const linkNovel = () => service.linkSteamNovel(db, appId, 'owner', connection, novel);
-await assert.rejects(linkNovel(), /Save this visual novel/);
 const vnPath = 'animeList/v12402';
+const choice = id => service.savedNovelChoices([{ ...docs.get('animeList/' + id), id }])[0];
+const linkNovel = () => service.linkSteamNovel(db, appId, 'owner', connection, novel, choice('v12402'));
+await assert.rejects(linkNovel(), /Save this visual novel/);
 docs.set(vnPath, { status: 'watching', watchedEpisodes: 20, vnPlaytimeHours: 2, notes: 'Private', score: 9 });
-docs.set('journal/game:steam:303310', { mediaType: 'game' });
-await assert.rejects(linkNovel(), /already has a Games entry/);
-docs.delete('journal/game:steam:303310');
 await linkNovel();
 assert.equal(docs.get(vnPath).vnPlaytimeHours, 3);
 assert.equal(docs.get(vnPath).vnJournal.baselineMinutes, 120);
 assert.equal(docs.get(vnPath).watchedEpisodes, 20);
 assert.equal(docs.get(vnPath).notes, 'Private');
 assert.equal(docs.get(vnPath).score, 9);
-assert.equal(docs.has('journal/game:steam:303310'), false);
+assert.equal(docs.get('journal/game:steam:303310').linkedVnId, 'v12402');
 const writesAfterLink = writes.length;
 await linkNovel();
 assert.equal(writes.length, writesAfterLink, 'linking the same playtime again does not rewrite the log');
@@ -200,7 +198,7 @@ steamRows = steamRows.map(row => row.appId === novel.appId ? { ...row, minutes: 
 assert.equal(await sync(), 0);
 assert.equal(docs.get(vnPath).vnPlaytimeHours, 6);
 assert.equal(journalQueries, queriesAfterNovelSync, 'a VN-only change skips the Games query');
-await linkNovel();
+await assert.rejects(linkNovel(), /Newer Steam hours/);
 assert.equal(docs.get(vnPath).vnPlaytimeHours, 6, 'an older Steam review does not roll back linked playtime');
 const journal = docs.get(vnPath).vnJournal;
 docs.set(vnPath, { ...docs.get(vnPath), vnPlaytimeHours: 2, vnJournal: { ...journal, steamPlaytime: { ...journal.steamPlaytime, include: false } } });
@@ -210,3 +208,32 @@ assert.equal(docs.get(vnPath).vnPlaytimeHours, 2, 'refresh respects the manual j
 assert.equal(docs.get(vnPath).vnJournal.steamPlaytime.minutes, 480);
 assert.ok(writes.every(path => path.startsWith('journal/') || path === vnPath), 'Steam updates never write activity or Steam details to a public projection');
 console.log('Steam access, silent game and visual novel sync, duplicate checks, and manual playtime checks passed.');
+
+// A previously imported, shared release outside the built-in list.
+const other = { appId: 5555555, title: 'Unknown Story REMASTERED', minutes: 4187 };
+const path = 'animeList/v98765';
+const gamePath = 'journal/game:steam:5555555';
+docs.set(path, { title: 'Unknown Story', vnPlaytimeHours: 70, watchedEpisodes: 100, score: 10 });
+docs.set(gamePath, { mediaType: 'game', shareOnProfile: true, notes: 'Keep', playtimeMinutes: 4187 });
+docs.set('sharedGames/game:steam:5555555', { playtimeMinutes: 4187 });
+const picked = choice('v98765');
+assert.equal(service.suggestNovels([other], [picked], connection).get(other.appId), picked.id);
+await assert.rejects(service.linkSteamNovel(db, appId, 'owner', connection, other), /choose a saved VN/);
+assert.equal(docs.get(path).vnPlaytimeHours, 70);
+await service.linkSteamNovel(db, appId, 'owner', connection, other, picked);
+assert.equal(docs.get(path).vnPlaytimeHours, 4187 / 60);
+assert.equal(docs.get(path).vnJournal.baselineMinutes, 4200);
+assert.equal(docs.get(gamePath).notes, 'Keep');
+assert.equal(docs.get(gamePath).hiddenFromStats, true);
+assert.ok(!docs.has('sharedGames/game:steam:5555555'));
+assert.equal(await sync([other]), 0);
+steamRows.push({ ...other, minutes: 4190 });
+await sync();
+assert.equal(docs.get(path).vnPlaytimeHours, 4190 / 60);
+await assert.rejects(service.linkSteamNovel(db, appId, 'owner', connection, other, picked), /journal changed/);
+await service.linkSteamNovel(db, appId, 'owner', connection, other, choice('v98765'), true);
+assert.equal(docs.get(path).vnPlaytimeHours, 70);
+assert.equal(docs.get(path).vnJournal.steamPlaytime, undefined);
+assert.equal(docs.get(gamePath).linkedVnId, null);
+assert.equal(docs.get(gamePath).shareOnProfile, false);
+assert.equal(docs.get(gamePath).hiddenFromStats, true);

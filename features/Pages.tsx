@@ -2677,7 +2677,8 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
               const importedIds = new Set(entries.map(entry => String(entry.kitsuId)));
               return [...current.filter(item => !importedIds.has(String(item.kitsuId || item.id))), ...entries];
             })} showToast={showToast} />
-            <SteamPanel db={db} appId={appId} uid={userId} status={steamStatus} />
+            <SteamPanel entries={myList} requestLibrary={() => setLibraryRequested(true)}
+              libraryReady={libraryRequested && !accountLoading && !accountDataError} libraryError={accountDataError} db={db} appId={appId} uid={userId} status={steamStatus} />
             <section className="account-panel">
               <h3>Export your data</h3>
               <p className="text-sm text-gray-400">Download your anime, manga, visual novels, private notes, activity, profile, and display preferences.</p>

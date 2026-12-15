@@ -94,7 +94,7 @@ export function VnJournal({ journal, progress, onChange, onSave, busy = false }:
     </div>
     {steam && <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-300">
       <label className="flex min-h-10 items-center gap-2"><input type="checkbox" checked={steam.include}
-        onChange={event => onChange({ ...journal, steamPlaytime: { ...steam, include: event.target.checked } })} /> Count Steam playtime</label>
+        onChange={event => onChange({ ...journal, steamPlaytime: { ...steam, include: event.target.checked } })} /> {steam.override ? 'Use Steam instead of journal hours' : 'Count the higher total'}</label>
       <span className="tabular-nums">Journal {time(totals.minutes)} · Steam {time(steam.minutes)}</span>
     </div>}
     {mode && <div className="flex flex-wrap items-end gap-2 pt-2">

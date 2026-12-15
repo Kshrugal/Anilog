@@ -141,6 +141,7 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
             </div>}
             {loading ? <p role="status" className="text-sm text-gray-300">Loading your game log…</p> : loadError
               ? <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-rose-200">Could not load your game log. <button type="button" className="anilog-control" onClick={reload}>Retry</button></div>
+              : saved?.linkedVnId ? <p className="anilog-surface rounded-xl p-4 text-sm">This release is tracked in your VN journal. Manage the link in Settings → Import &amp; export → Steam.</p>
               : uid && <fieldset disabled={busy} className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
                 <legend className="mb-3 text-base font-semibold">Your game log</legend>
                 {custom && <label className="grid gap-1.5 text-sm sm:col-span-2">Game title
@@ -214,7 +215,7 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
             </div>}
           </div>
           <div className="media-detail-actions flex flex-wrap items-center justify-between gap-2">
-            {uid && !loading && !loadError ? <>
+            {uid && !loading && !loadError && !saved?.linkedVnId ? <>
               {removing ? <div className="flex flex-wrap items-center gap-2 text-sm">
                 <span>Remove this game from your library?</span>
                 <button type="button" className="anilog-control !text-rose-200" disabled={busy} onClick={() => void persist(true)}>Remove game</button>

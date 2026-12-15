@@ -255,6 +255,15 @@ assert.equal(manga.writes[0].data.totalEpisodes, 0);
 assert.equal(manga.writes[0].data.mediaType, 'manga');
 assert.equal(manga.writes[1].data.context, 'read chapters 12–16 of');
 assert.equal(manga.activity.length, 0);
+for (const minutes of [0, 137, 4187]) {
+  const confirmed = vnJournalFields({ ...corrected, steamPlaytime: { ...linkedNovel.steamPlaytime, minutes, override: true } });
+  const owner = { ...storedVn, ...confirmed };
+  const visitor = publicLibraryEntry(owner);
+  assert.equal(Math.round(timeFor(owner).minutes), minutes);
+  assert.equal(Math.round(timeFor(visitor).minutes), minutes);
+  assert.equal(confirmed.vnJournal.runs[1].sessions[0].minutes, 90);
+  assert.ok(!JSON.stringify(visitor).includes('76561198000000001'));
+}
 const projection = publicLibraryEntry(storedVn);
 assert.equal(projection.vnPlaytimeHours, 14);
 assert.ok(!('vnJournal' in projection) && !('vnRoute' in projection) && !('vnEndingsCompleted' in projection) && !('platform' in projection));
