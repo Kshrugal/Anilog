@@ -276,10 +276,17 @@ const legacy = 'journal/game:steam:698780';
 docs.set(legacy, { title: release.title, mediaType: 'game', playtimeMinutes: 130, score: 8.5, status: 'completed',
   notes: 'Private', shareOnProfile: true, updatedAt: 99 });
 docs.set('sharedGames/game:steam:698780', { playtimeMinutes: 130 });
+const alternate = 'journal/game:steam:1388880';
+docs.set(alternate, { mediaType: 'game', steamPlaytime: { steamId, minutes: 60 }, playtimeMinutes: 60, score: 9, notes: 'Archive me', shareOnProfile: true });
+docs.set('sharedGames/game:steam:1388880', { playtimeMinutes: 60 });
 const convert = revision => service.linkSteamNovel(db, appId, 'owner', connection, release,
-  { ...details, minutes: 0, revision: 0 }, false, { ...details, gameRevision: revision });
+  { ...details, minutes: 0, revision: 0 }, false, { ...details, gameRevision: revision }, [1388880]);
 await assert.rejects(convert(98), /changed/);
 await convert(99);
+assert.equal(docs.get(alternate).linkedVnId, 'v21905');
+assert.equal(docs.get(alternate).notes, 'Archive me');
+assert.equal(docs.get(alternate).hiddenFromStats, true);
+assert.ok(!docs.has('sharedGames/game:steam:1388880'));
 const converted = docs.get('animeList/v21905');
 assert.equal(converted.vnJournal.baselineMinutes, 130);
 assert.equal(converted.vnPlaytimeHours, 79 / 60);
@@ -319,3 +326,9 @@ assert.equal(docs.get('journal/game:steam:2396990').linkOnly, true);
 await service.linkSteamNovel(db, appId, 'owner', connection, fresh, choice('v50'), true);
 assert.ok(!docs.has('journal/game:steam:2396990'));
 assert.equal(docs.get('animeList/v50').vnPlaytimeHours, 0);
+
+await service.linkSteamNovel(db, appId, 'owner', connection, release, choice('v21905'), true);
+assert.equal(docs.get(alternate).linkedVnId, null);
+assert.equal(docs.get(alternate).shareOnProfile, false);
+assert.equal(docs.get(alternate).score, 9);
+assert.equal(docs.get(alternate).playtimeMinutes, 60);

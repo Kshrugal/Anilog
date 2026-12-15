@@ -49,6 +49,9 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
   const conflict = foreign || (selectedNovel?.steamApp && selectedNovel.steamApp !== release?.appId);
   const canUnlink = !conflict && release && (selectedNovel?.steamApp === release.appId || linked.visualNovels?.includes(release.appId));
   const kept = review?.games.filter(row => asGames.has(row.appId) && !suggestions.has(row.appId)) || [];
+  const otherEditions = release && pair.vn && review.catalogue[release.appId] === pair.vn ?
+    review.games.filter(row => row.appId !== release.appId && review.catalogue[row.appId] === pair.vn &&
+      suggestions.get(row.appId) === pair.vn) : [];
   const eligible = review?.games.filter(game => !suggestions.has(game.appId) && (unplayed || game.minutes > 0)) || [];
   const chosen = eligible.filter(game => !excluded.has(game.appId));
   const matching = eligible.filter(game => !query.trim() || game.title.toLowerCase().includes(query.trim().toLowerCase()));
@@ -163,7 +166,7 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
     if (!release || !pair?.vn || (!selectedNovel && !unlink && !creating)) return;
     await linkSteamNovel(db, appId, uid, linked, release, selectedNovel ||
       { id: pair.vn, title: release.title, revision: 0, minutes: 0 }, unlink, creating ? { id: creating.id, title: creating.title,
-        imageUrl: creating.imageUrl, gameRevision: creating.log?.updatedAt || 0 } : undefined);
+        imageUrl: creating.imageUrl, gameRevision: creating.log?.updatedAt || 0 } : undefined, otherEditions.map(row => row.appId));
     if (!unlink) setAsGames(current => { const next = new Set(current); next.delete(release.appId); return next; });
     setPair(null);
     setNotice(unlink ? 'Steam link removed.' : `${release.title} now counts once using Steam time.`);
@@ -281,6 +284,11 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
             <p>Use <strong>{gameTime(release.minutes)}</strong> from {release.title} instead of <strong>{gameTime(selectedNovel.minutes)}</strong> logged manually for {selectedNovel.title}?</p>
             <p className="text-xs leading-relaxed text-gray-300">Stats and anyone who can see this VN will use Steam time, including future syncs. Your journal stays intact. Any separate game, including its rating and notes, stays in your private archive. Your VN rating and notes stay as they are.</p>
           </>}
+          {!conflict && !!otherEditions.length && (creating || selectedNovel) && <div className="rounded-lg bg-white/5 p-3 text-xs text-gray-300">
+            <p className="font-semibold text-white">Only {release.title} will supply hours.</p>
+            <p className="my-1">Confirming also archives any game imports of these editions from this Steam account and removes them from Stats and your profile.</p>
+            <ul>{otherEditions.map(row => <li key={row.appId}>{row.title} · {gameTime(row.minutes)}</li>)}</ul>
+          </div>}
           {canUnlink && <p className="text-xs text-gray-300">Unlinking restores journal time. Any previous game log returns to My games with sharing and Stats off.</p>}
           <div className="flex flex-wrap gap-2">
             {(selectedNovel || creating) && release && !conflict && <button type="button" disabled={busy || leaseActive} className="anilog-control !h-auto min-h-10 !whitespace-normal !bg-white !text-black" onClick={() => void run(() => confirmNovel(false))}>{creating ? creating.log ? 'Convert to VN and use Steam hours' : 'Add VN with Steam hours' : 'Confirm Steam hours'}</button>}
