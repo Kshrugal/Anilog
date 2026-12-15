@@ -2527,6 +2527,14 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
   const [settingsSection, setSettingsSection] = useState(() => settingsParams.has('steam') ? 'data' : 'appearance');
   const [dataRequested, setDataRequested] = useState(() => settingsParams.has('steam'));
   const [libraryRequested, setLibraryRequested] = useState(false);
+  useEffect(() => {
+    if (settingsParams.get('section') !== 'steam') return;
+    setActiveTab('settings');
+    setSettingsSection('data');
+    setDataRequested(true);
+    const frame = requestAnimationFrame(() => document.getElementById('steam-settings')?.scrollIntoView({ block: 'center' }));
+    return () => cancelAnimationFrame(frame);
+  }, [settingsParams]);
   const [activityError, setActivityError] = useState(false);
   const [nameSaving, setNameSaving] = useState(false);
   const namePending = useRef(false);

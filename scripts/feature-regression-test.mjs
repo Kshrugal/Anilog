@@ -33,3 +33,30 @@ assert.match(anilist, /controller\.abort\(\)/, 'AniList requests must time out i
 assert.match(anilist, /page4: Page/, 'the full weekly schedule must load in one network round trip');
 
 console.log('Feature regression checks passed.');
+
+// Exercise first visit, reload, a second account and older tabs after a new release.
+const { runInNewContext } = await import('node:vm');
+const ts = (await import('typescript')).default;
+const notes = await readFile(new URL('../services/release-notes.ts', import.meta.url), 'utf8');
+const compiled = ts.transpile(notes, { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 });
+const saved = new Map();
+function visit(localStorage = { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value) }) {
+  const exports = {};
+  runInNewContext(compiled, { localStorage, exports });
+  return exports;
+}
+const first = visit();
+const { sequence, title, changes } = first.latestRelease;
+assert.ok(Number.isSafeInteger(sequence) && sequence > 0 && title && changes.length > 0);
+assert.equal(first.hasSeenRelease('one', sequence), false);
+first.markReleaseSeen('one', sequence);
+assert.equal(visit().hasSeenRelease('one', sequence), true);
+assert.equal(visit().hasSeenRelease('two', sequence), false);
+assert.equal(visit().hasSeenRelease('one', sequence + 1), false);
+visit().markReleaseSeen('one', sequence + 1);
+first.markReleaseSeen('one', sequence);
+assert.equal(visit().hasSeenRelease('one', sequence + 1), true);
+const blocked = visit({ getItem() { throw Error('blocked'); }, setItem() { throw Error('blocked'); } });
+blocked.markReleaseSeen('one', sequence);
+assert.equal(blocked.hasSeenRelease('one', sequence), true);
+console.log('Release visibility, account separation, new releases, rollbacks and storage fallback passed.');
