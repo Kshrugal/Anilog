@@ -122,12 +122,12 @@ const docs = new Map([
 const writes = [];
 let journalQueries = 0;
 let steamRows = [{ appId: 1902690, title: 'Fate/Samurai Remnant', minutes: 180 }, { appId: 601150, title: 'Devil May Cry 5', minutes: 240 }];
-const snap = ref => ({ ref, id: ref.split('/').at(-1), data: () => docs.get(ref) });
+const snap = ref => ({ ref, id: ref.split('/').at(-1), data: () => docs.get(ref), exists: () => docs.has(ref) });
 const store = (ref, payload) => { writes.push(ref); docs.set(ref, { ...docs.get(ref), ...payload }); };
-const service = runInNewContext((await load('steam-playtime')) + '\n' + (await load('steam-sync')) + '\n({ syncSteamGames, steamImportGames, mergeSteamPlaytime, totalSteamPlaytime });', {
+const service = runInNewContext((await load('steam-playtime')) + '\n' + (await load('vn-journal')) + '\n' + (await load('steam-sync')) + '\n({ syncSteamGames, steamImportGames, linkSteamNovel, mergeSteamPlaytime, totalSteamPlaytime });', {
   Date, crypto, TextEncoder, AbortSignal, fetch: async () => json({ games: steamRows }),
   getAuth: () => fakeAuth, gameTitle: (id, title) => ({ id, title }), sharedGames: () => 'sharedGames',
-  collection: () => 'journal', doc: (_, path, id) => id ? 'journal/' + id : _ + '/' + path,
+  collection: () => 'journal', doc: (parent, path, id) => id ? `${path.endsWith('/animeList') ? 'animeList' : 'journal'}/${id}` : `${parent}/${path}`,
   query: (ref, filter) => ({ ref, filter }), where: (...args) => args,
   getDocsFromServer: async request => {
     journalQueries++;
@@ -173,4 +173,38 @@ assert.equal(docs.get('journal/game:steam:1902690').steamPlaytime.minutes, 185);
 assert.equal(docs.get('journal/game:steam:1902690').playtimeMinutes, 200, 'syncs preserve a manual override');
 assert.ok(writes.every(path => path.startsWith('journal/')));
 assert.equal(service.steamImportGames([{ appId: 2396980 }, { appId: 1902690 }]).length, 1);
-console.log('Steam sign-in, access checks, silent import, repeat sync, and manual playtime checks passed.');
+
+const novel = { appId: 303310, title: 'The House in Fata Morgana', minutes: 180 };
+const linkNovel = () => service.linkSteamNovel(db, appId, 'owner', connection, novel);
+await assert.rejects(linkNovel(), /Save this visual novel/);
+const vnPath = 'animeList/v12402';
+docs.set(vnPath, { status: 'watching', watchedEpisodes: 20, vnPlaytimeHours: 2, notes: 'Private', score: 9 });
+docs.set('journal/game:steam:303310', { mediaType: 'game' });
+await assert.rejects(linkNovel(), /already has a Games entry/);
+docs.delete('journal/game:steam:303310');
+await linkNovel();
+assert.equal(docs.get(vnPath).vnPlaytimeHours, 3);
+assert.equal(docs.get(vnPath).vnJournal.baselineMinutes, 120);
+assert.equal(docs.get(vnPath).watchedEpisodes, 20);
+assert.equal(docs.get(vnPath).notes, 'Private');
+assert.equal(docs.get(vnPath).score, 9);
+assert.equal(docs.has('journal/game:steam:303310'), false);
+const writesAfterLink = writes.length;
+await linkNovel();
+assert.equal(writes.length, writesAfterLink, 'linking the same playtime again does not rewrite the log');
+steamRows = [...steamRows, { ...novel, minutes: 240 }];
+assert.equal(await sync(), 0);
+assert.equal(docs.get(vnPath).vnPlaytimeHours, 4);
+const queriesAfterNovelSync = journalQueries;
+steamRows = steamRows.map(row => row.appId === novel.appId ? { ...row, minutes: 360 } : row);
+assert.equal(await sync(), 0);
+assert.equal(docs.get(vnPath).vnPlaytimeHours, 6);
+assert.equal(journalQueries, queriesAfterNovelSync, 'a VN-only change skips the Games query');
+const journal = docs.get(vnPath).vnJournal;
+docs.set(vnPath, { ...docs.get(vnPath), vnPlaytimeHours: 2, vnJournal: { ...journal, steamPlaytime: { ...journal.steamPlaytime, include: false } } });
+steamRows = steamRows.map(row => row.appId === novel.appId ? { ...row, minutes: 480 } : row);
+await sync();
+assert.equal(docs.get(vnPath).vnPlaytimeHours, 2, 'refresh respects the manual journal override');
+assert.equal(docs.get(vnPath).vnJournal.steamPlaytime.minutes, 480);
+assert.ok(writes.every(path => path.startsWith('journal/') || path === vnPath), 'Steam updates never write activity or Steam details to a public projection');
+console.log('Steam access, silent game and visual novel sync, duplicate checks, and manual playtime checks passed.');

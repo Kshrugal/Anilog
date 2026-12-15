@@ -203,6 +203,10 @@ assert.equal(vnJournalWithTotal(savedJournal, 89), null, 'setting the total cann
 const corrected = vnJournalWithTotal(savedJournal, 180);
 assert.equal(corrected.runs[1].sessions[0].minutes, 90);
 assert.equal(vnJournalFields(corrected).vnPlaytimeHours, 3, 'the corrected total goes into the same hours field used by Stats');
+const linkedNovel = { ...corrected, steamPlaytime: { appId: 303310, steamId: '76561198000000001', minutes: 300, include: true } };
+assert.equal(vnJournalFields(linkedNovel).vnPlaytimeHours, 5, 'overlapping Steam and journal hours are counted once');
+assert.equal(vnJournalFields(vnJournalWithTotal(linkedNovel, 360)).vnPlaytimeHours, 6, 'a larger manual journal total still counts');
+assert.equal(vnJournalFields({ ...linkedNovel, steamPlaytime: { ...linkedNovel.steamPlaytime, include: false } }).vnPlaytimeHours, 3);
 const quickVn = harness();
 quickVn.pendingRead.resolve({ exists: () => true, data: () => storedVn });
 await quickVn.flush();

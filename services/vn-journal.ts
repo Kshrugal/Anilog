@@ -9,7 +9,8 @@ export type VnRoute = { id: string; name: string; state: keyof typeof VN_ROUTE_S
 export type VnSession = { id: string; date: string; minutes: number; routeId: string; progress?: number };
 export type VnEnding = { id: string; name: string; unlocked: boolean };
 export type VnRun = { id: string; name: string; platform: string; milestone: keyof typeof VN_MILESTONES; bookmark: string; routes: VnRoute[]; endings: VnEnding[]; sessions: VnSession[] };
-export type VnJournal = { version: 1; revision: number; baselineMinutes: number; baselineEndings: number; activeId: string; runs: VnRun[] };
+export type VnSteamPlaytime = { appId: number; steamId: string; minutes: number; include: boolean };
+export type VnJournal = { version: 1; revision: number; baselineMinutes: number; baselineEndings: number; activeId: string; runs: VnRun[]; steamPlaytime?: VnSteamPlaytime };
 
 const bounded = (value: unknown, max: number) => typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(0, Math.round(value))) : 0;
 const clean = (value: unknown, max: number) => typeof value === 'string' ? value.trim().slice(0, max) : '';
@@ -28,6 +29,9 @@ const unique = <T extends { id: string }>(items: T[]) => [...new Map(items.map(i
 export function readVnJournal(entry?: Record<string, any> | null): VnJournal {
   const saved = entry?.vnJournal;
   if (saved?.version === 1) {
+    const steam = saved.steamPlaytime;
+    const steamPlaytime = Number.isSafeInteger(steam?.appId) && steam.appId > 0 && typeof steam.steamId === 'string' && /^\d{17}$/.test(steam.steamId)
+      ? { appId: steam.appId, steamId: steam.steamId, minutes: bounded(steam.minutes, 6_000_000), include: steam.include === true } : null;
     const runs = unique<VnRun>(list(saved.runs).filter(run => validId(run?.id)).slice(0, VN_RUN_LIMIT).map(run => {
       const routes = unique<VnRoute>(list(run.routes).filter(route => validId(route?.id) && clean(route.name, 80)).slice(0, VN_ROUTE_LIMIT).map(route => ({
         id: route.id, name: clean(route.name, 80), state: Object.hasOwn(VN_ROUTE_STATES, route.state) ? route.state : 'planned',
@@ -44,7 +48,8 @@ export function readVnJournal(entry?: Record<string, any> | null): VnJournal {
     }));
     if (runs.length) return { version: 1, revision: bounded(saved.revision, Number.MAX_SAFE_INTEGER - 1), runs,
       activeId: runs.some(run => run.id === saved.activeId) ? saved.activeId : runs[0].id,
-      baselineMinutes: bounded(saved.baselineMinutes, 6_000_000), baselineEndings: bounded(saved.baselineEndings, 9999) };
+      baselineMinutes: bounded(saved.baselineMinutes, 6_000_000), baselineEndings: bounded(saved.baselineEndings, 9999),
+      ...(steamPlaytime ? { steamPlaytime } : {}) };
   }
   const run = newVnRun('first', 'First playthrough');
   const route = clean(entry?.vnRoute, 80);
@@ -63,6 +68,10 @@ export function vnTotals(journal: VnJournal) {
   };
 }
 
+export function vnTrackedMinutes(journal: VnJournal, journalMinutes = vnTotals(journal).minutes) {
+  return Math.max(journalMinutes, journal.steamPlaytime?.include ? journal.steamPlaytime.minutes : 0);
+}
+
 export function vnJournalWithTotal(journal: VnJournal, totalMinutes: number) {
   const sessionMinutes = vnTotals(journal).minutes - journal.baselineMinutes;
   if (!Number.isInteger(totalMinutes) || totalMinutes < sessionMinutes || totalMinutes - sessionMinutes > 6_000_000) return null;
@@ -73,7 +82,7 @@ export function vnJournalFields(journal: VnJournal) {
   const vnJournal = readVnJournal({ vnJournal: journal });
   const run = vnJournal.runs.find(item => item.id === vnJournal.activeId);
   const totals = vnTotals(vnJournal);
-  return { vnJournal: { ...vnJournal, revision: vnJournal.revision + 1 }, vnPlaytimeHours: totals.minutes / 60,
+  return { vnJournal: { ...vnJournal, revision: vnJournal.revision + 1 }, vnPlaytimeHours: vnTrackedMinutes(vnJournal, totals.minutes) / 60,
     vnEndingsCompleted: totals.unlockedEndings, platform: run?.platform || '',
     vnRoute: run?.routes.find(route => route.state === 'reading')?.name || '' };
 }

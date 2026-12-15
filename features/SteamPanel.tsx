@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Gamepad2, RefreshCw } from 'lucide-react';
 import { deleteDoc, setDoc, updateDoc, type Firestore } from 'firebase/firestore';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { gameTime } from '../services/profile';
-import { steamConnectionRef, steamImportGames, steamRequest, syncSteamGames, type SteamConnection, type SteamGame } from '../services/steam-sync';
+import { linkSteamNovel, steamConnectionRef, steamImportGames, steamRequest, steamVisualNovelId, syncSteamGames, type SteamConnection, type SteamGame } from '../services/steam-sync';
+import { titleLinkPath } from '../services/title-links';
 import type { useSteamConnection } from './useSteamConnection';
 
 type Props = { db: Firestore; appId: string; uid: string; status: ReturnType<typeof useSteamConnection> };
@@ -16,7 +17,7 @@ export function SteamPanel({ db, appId, uid, status }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [library, setLibrary] = useState<{ games: SteamGame[]; link: string; expires: number; skipped: number } | null>(null);
+  const [library, setLibrary] = useState<{ games: SteamGame[]; novels: SteamGame[]; link: string; expires: number } | null>(null);
   const [unplayed, setUnplayed] = useState(false);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState('playtime');
@@ -76,26 +77,36 @@ export function SteamPanel({ db, appId, uid, status }: Props) {
     const { games } = await steamRequest<{ games: SteamGame[] }>(db, uid, 'library', { link: linked.link });
     const available = steamImportGames(games);
     setLibrary({ games: available.sort((a, b) => b.minutes - a.minutes || a.title.localeCompare(b.title)),
-      link: linked.link, expires: Date.now() + 15 * 60_000, skipped: games.length - available.length });
+      novels: games.filter(game => steamVisualNovelId(game.appId)), link: linked.link, expires: Date.now() + 15 * 60_000 });
     setExcluded(new Set());
     setUnplayed(false);
     setLimit(30);
     setQuery('');
   }
 
-  async function commitImport() {
+  function requireReview() {
     if (!review || review.expires < Date.now()) {
       setLibrary(null);
       throw new Error('The Steam preview expired. Review your library again.');
     }
+  }
+
+  async function commitImport() {
+    requireReview();
     const count = await syncSteamGames(db, appId, uid, linked, 'manual', chosen);
-    setLibrary(null);
+    if (!review.novels.length) setLibrary(null);
     setNotice(count ? `${count.toLocaleString()} ${count === 1 ? 'game' : 'games'} added or updated.` : 'The selected games are up to date.');
+  }
+
+  async function linkNovel(row: SteamGame) {
+    requireReview();
+    await linkSteamNovel(db, appId, uid, linked, row);
+    setNotice(`${row.title} is linked to your visual novel log.`);
   }
 
   return <section className="account-panel" aria-labelledby="steam-settings">
     <h3 id="steam-settings" className="flex items-center gap-2"><Gamepad2 size={18} aria-hidden="true" /> Steam</h3>
-    <p className="text-sm text-gray-300">Import games and refresh Steam playtime. Imports and syncs stay out of your activity feed.</p>
+    <p className="text-sm text-gray-300">Import games, link supported visual novels, and refresh playtime. Steam imports and syncs stay out of your activity feed.</p>
     {!status ? <p role="status" className="text-sm text-gray-400">Checking Steam availability…</p> : !status.available
       ? <p role="status" className="text-sm text-gray-400">Steam linking is awaiting server setup.</p>
       : status.error ? <p role="alert" className="text-sm text-rose-200">{status.error}</p>
@@ -121,7 +132,8 @@ export function SteamPanel({ db, appId, uid, status }: Props) {
           <button type="button" className={actionClass} disabled={busy || leaseActive} onClick={() => void run(preview)}>Review Steam library</button>
           {linked.imported && <button type="button" className={actionClass} disabled={busy || leaseActive} onClick={() => void run(async () => {
             const updated = await syncSteamGames(db, appId, uid, linked, 'manual');
-            setNotice(updated ? `Refreshed playtime for ${updated} ${updated === 1 ? 'game' : 'games'}.` : 'Steam playtime is up to date.');
+            setNotice(linked.visualNovels?.length ? 'Steam sync finished for your games and linked visual novels.'
+              : updated ? `Refreshed playtime for ${updated} ${updated === 1 ? 'game' : 'games'}.` : 'Steam playtime is up to date.');
           })}><RefreshCw size={15} aria-hidden="true" /> Sync now</button>}
           <button type="button" className={actionClass} disabled={busy} onClick={() => setConfirmDisconnect(value => !value)}>Disconnect</button>
         </div>
@@ -153,7 +165,6 @@ export function SteamPanel({ db, appId, uid, status }: Props) {
         <button type="button" className={actionClass} disabled={busy || allMatchesChosen} onClick={() => selectMatches(true)}>Select matches</button>
         <button type="button" className={actionClass} disabled={busy || !anyMatchChosen} onClick={() => selectMatches(false)}>Clear matches</button>
       </div>}
-      {review.skipped > 0 && <p className="text-xs text-gray-400">{review.skipped} known visual {review.skipped === 1 ? 'novel was' : 'novels were'} excluded.</p>}
       <div className="max-h-72 divide-y divide-white/10 overflow-y-auto">
         {matching.slice(0, limit).map(game => <label key={game.appId} className="flex min-h-11 items-center gap-2 py-1 text-sm">
           <input type="checkbox" checked={!excluded.has(game.appId)} disabled={busy} onChange={event => {
@@ -168,6 +179,21 @@ export function SteamPanel({ db, appId, uid, status }: Props) {
       <button type="button" className={actionClass} disabled={busy || leaseActive || !chosen.length} onClick={() => void run(commitImport)}>
         Import {chosen.length.toLocaleString()} {chosen.length === 1 ? 'game' : 'games'}
       </button>
+      {review.novels.length > 0 && <section className="space-y-2 border-t border-white/10 pt-3" aria-label="Matched visual novels">
+        <h4 className="font-semibold">Matched visual novels</h4>
+        <p className="text-xs text-gray-300">Link a Steam release to its existing visual novel log. AniLog counts the higher of Steam time and journal time so overlapping hours count once.</p>
+        <ul className="divide-y divide-white/10">
+          {review.novels.map(row => <li className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2" key={row.appId}>
+            <div className="min-w-0">
+              <Link to={titleLinkPath(steamVisualNovelId(row.appId))} className="break-words text-sm font-medium underline-offset-2 hover:underline">{row.title}</Link>
+              <p className="text-xs text-gray-400">{gameTime(row.minutes)} on Steam</p>
+            </div>
+            <button type="button" className={actionClass} disabled={busy || leaseActive} onClick={() => void run(() => linkNovel(row))}>
+              {linked.visualNovels?.includes(row.appId) ? 'Refresh VN playtime' : 'Link to VN log'}
+            </button>
+          </li>)}
+        </ul>
+      </section>}
     </div>}
     {error && <p role="alert" className="text-sm text-rose-200">{error}</p>}
     {notice && <p role="status" className="text-sm text-gray-200">{notice}</p>}
