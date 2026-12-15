@@ -200,6 +200,8 @@ steamRows = steamRows.map(row => row.appId === novel.appId ? { ...row, minutes: 
 assert.equal(await sync(), 0);
 assert.equal(docs.get(vnPath).vnPlaytimeHours, 6);
 assert.equal(journalQueries, queriesAfterNovelSync, 'a VN-only change skips the Games query');
+await linkNovel();
+assert.equal(docs.get(vnPath).vnPlaytimeHours, 6, 'an older Steam review does not roll back linked playtime');
 const journal = docs.get(vnPath).vnJournal;
 docs.set(vnPath, { ...docs.get(vnPath), vnPlaytimeHours: 2, vnJournal: { ...journal, steamPlaytime: { ...journal.steamPlaytime, include: false } } });
 steamRows = steamRows.map(row => row.appId === novel.appId ? { ...row, minutes: 480 } : row);

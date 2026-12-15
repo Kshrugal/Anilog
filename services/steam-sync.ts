@@ -87,10 +87,12 @@ export async function linkSteamNovel(db: Firestore, appId: string, uid: string, 
     const journal = readVnJournal(entry);
     const previous = journal.steamPlaytime;
     const alreadyLinked = current.visualNovels?.includes(row.appId);
-    if (alreadyLinked && previous?.steamId === current.steamId && previous.appId === row.appId && vnSteamIsCurrent(entry, journal, row)) return;
-    transaction.update(novelRef, steamNovelFields(entry, current.steamId, row));
+    const sameRelease = previous?.steamId === current.steamId && previous.appId === row.appId;
+    const reviewed = sameRelease && previous.minutes > row.minutes ? { ...row, minutes: previous.minutes } : row;
+    if (alreadyLinked && sameRelease && vnSteamIsCurrent(entry, journal, reviewed)) return;
+    transaction.update(novelRef, steamNovelFields(entry, current.steamId, reviewed));
     transaction.update(connectionRef, { visualNovels: [...new Set([...(current.visualNovels || []), row.appId])],
-      imported: true, libraryFingerprint: null });
+      imported: true, ...(!current.imported ? { lastSyncAt: Date.now() } : {}) });
   });
 }
 
