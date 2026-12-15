@@ -1,10 +1,12 @@
 import { steamVnIds } from '../services/steam-vns';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Gamepad2, RefreshCw } from 'lucide-react';
-import { deleteDoc, setDoc, updateDoc, type Firestore } from 'firebase/firestore';
+import { deleteDoc, getDocFromServer, updateDoc, type Firestore } from 'firebase/firestore';
 import { Link, useSearchParams } from 'react-router-dom';
 import { gameTime } from '../services/profile';
-import { linkSteamNovel, steamConnectionRef, savedNovelChoices, suggestNovels, steamRequest, steamVisualNovelId, syncSteamGames, type SteamConnection, type SteamGame } from '../services/steam-sync';
+import { fetchVnDetails } from '../services/vndb';
+import { loadGameLog, type GameLog } from '../services/game-library';
+import { restoreSteamConnection, steamPreferencesRef, keepSteamGame, linkSteamNovel, steamConnectionRef, savedNovelChoices, suggestNovels, steamRequest, steamVisualNovelId, syncSteamGames, type SteamConnection, type SteamGame } from '../services/steam-sync';
 import { titleLinkPath } from '../services/title-links';
 import type { useSteamConnection } from './useSteamConnection';
 
@@ -29,17 +31,24 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
   const linked = status?.linked;
   const leaseActive = (linked?.lease?.expires || 0) > Date.now();
   const review = library && library.link === linked?.link ? library : null;
+  const reviewForm = useRef<HTMLDivElement>(null);
   const [pair, setPair] = useState<{ app: number; vn: string } | null>(null);
+  const [conversion, setConversion] = useState<{ app: number; id: string; title: string; imageUrl: string; log: GameLog | null } | null>(null);
   const [asGames, setAsGames] = useState<Set<number>>(new Set());
   const choices = useMemo(() => savedNovelChoices(entries), [entries]);
+  const candidates = useMemo(() => suggestNovels(review?.games || [], choices, linked, review?.catalogue), [review, choices, linked]);
   const suggestions = useMemo(() => {
-    const matches = suggestNovels(review?.games || [], choices, linked, review?.catalogue);
-    for (const id of asGames) if (!steamVisualNovelId(id, linked)) matches.delete(id);
+    const matches = new Map(candidates);
+    for (const id of asGames) if (!steamVisualNovelId(id, linked) && !choices.some(vn => vn.steamApp === id)) matches.delete(id);
     return matches;
-  }, [review, choices, linked, asGames]);
+  }, [candidates, choices, linked, asGames]);
   const release = review?.games.find(row => row.appId === pair?.app);
   const selectedNovel = choices.find(item => item.id === pair?.vn);
-  const canUnlink = release && (selectedNovel?.steamApp === release.appId || linked.visualNovels?.includes(release.appId));
+  const creating = conversion && conversion.app === release?.appId && conversion.id === pair?.vn && !selectedNovel ? conversion : null;
+  const foreign = selectedNovel?.steamId && selectedNovel.steamId !== linked?.steamId;
+  const conflict = foreign || (selectedNovel?.steamApp && selectedNovel.steamApp !== release?.appId);
+  const canUnlink = !conflict && release && (selectedNovel?.steamApp === release.appId || linked.visualNovels?.includes(release.appId));
+  const kept = review?.games.filter(row => asGames.has(row.appId) && !suggestions.has(row.appId)) || [];
   const eligible = review?.games.filter(game => !suggestions.has(game.appId) && (unplayed || game.minutes > 0)) || [];
   const chosen = eligible.filter(game => !excluded.has(game.appId));
   const matching = eligible.filter(game => !query.trim() || game.title.toLowerCase().includes(query.trim().toLowerCase()));
@@ -79,8 +88,8 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
     }
     void run(async () => {
       const proof = await steamRequest<Pick<SteamConnection, 'steamId' | 'link'>>(db, uid, 'finish');
-      await setDoc(steamConnectionRef(db, appId, uid), { ...proof, autoSync: true, imported: false });
-      setNotice('Steam connected. Review your games to import them.');
+      const count = await restoreSteamConnection(db, appId, uid, proof, true);
+      setNotice(count ? `Steam reconnected. Restored ${count} visual novel links.` : 'Steam connected. Review your games to import them.');
     });
   // Handle the return from Steam once for this mounted Settings page.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -88,11 +97,13 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
 
   async function preview() {
     requestLibrary();
-    const [{ games }, catalogue] = await Promise.all([
+    const [{ games }, catalogue, preferences] = await Promise.all([
       steamRequest<{ games: SteamGame[] }>(db, uid, 'library', { link: linked.link }), steamVnIds(),
+      getDocFromServer(steamPreferencesRef(db, appId, uid, linked.steamId)),
     ]);
     setPair(null);
-    setAsGames(new Set());
+    setAsGames(new Set(preferences.data()?.games || []));
+    setConversion(null);
     setLibrary({ catalogue, games: games.sort((a, b) => b.minutes - a.minutes || a.title.localeCompare(b.title)),
       link: linked.link, expires: Date.now() + 15 * 60_000 });
     setExcluded(new Set());
@@ -116,6 +127,31 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
     setNotice(count ? `${count.toLocaleString()} ${count === 1 ? 'game' : 'games'} added or updated.` : 'The selected games are up to date.');
   }
 
+  async function classify(id: number, keep: boolean) {
+    requireReview();
+    await keepSteamGame(db, appId, uid, linked.steamId, id, keep);
+    setAsGames(current => {
+      const next = new Set(current);
+      if (keep) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+    setPair(null);
+    setNotice(keep ? 'Saved as a game for this Steam account.' : 'Restored to visual novel review.');
+  }
+
+  async function reviewNew(app: number, id: string) {
+    requireReview();
+    const [vn, log] = await Promise.all([fetchVnDetails(id), loadGameLog(db, appId, uid, `game:steam:${app}`)]);
+    if (log?.steamPlaytime?.steamId && log.steamPlaytime.steamId !== linked.steamId) throw new Error('Reconnect the original Steam account to convert this game.');
+    setConversion({ app, id, title: vn.title, imageUrl: vn.imageUrl || '', log });
+    selectPair(app, id);
+  }
+
+  useEffect(() => {
+    if (pair) reviewForm.current?.scrollIntoView({ block: 'nearest' });
+  }, [pair]);
+
   function selectPair(app: number, vn: string) {
     setError('');
     setNotice('');
@@ -124,9 +160,11 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
 
   async function confirmNovel(unlink: boolean) {
     requireReview();
-    if (!release || !pair?.vn || (!selectedNovel && !unlink)) return;
+    if (!release || !pair?.vn || (!selectedNovel && !unlink && !creating)) return;
     await linkSteamNovel(db, appId, uid, linked, release, selectedNovel ||
-      { id: pair.vn, title: release.title, revision: 0, minutes: 0 }, unlink);
+      { id: pair.vn, title: release.title, revision: 0, minutes: 0 }, unlink, creating ? { id: creating.id, title: creating.title,
+        imageUrl: creating.imageUrl, gameRevision: creating.log?.updatedAt || 0 } : undefined);
+    if (!unlink) setAsGames(current => { const next = new Set(current); next.delete(release.appId); return next; });
     setPair(null);
     setNotice(unlink ? 'Steam link removed.' : `${release.title} now counts once using Steam time.`);
   }
@@ -152,7 +190,7 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
         <label className="flex items-center gap-2 text-sm text-gray-200">
           <input type="checkbox" checked={linked.autoSync} disabled={busy}
             onChange={event => { const autoSync = event.target.checked; void run(() => updateDoc(steamConnectionRef(db, appId, uid), { autoSync })); }} />
-          Refresh imported games while using AniLog
+          Refresh games and linked visual novels while using AniLog
         </label>
         {linked.retryAfter > Date.now() && <p className="text-xs text-amber-200">The last sync couldn’t finish. Try Sync now to retry.</p>}
         <div className="flex flex-wrap gap-2">
@@ -183,30 +221,36 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
       </div>
       <section className="space-y-3 border-t border-white/10 pt-3" aria-label="Visual novel playtime">
         <h4 className="font-semibold">Visual novel playtime</h4>
-        <p className="text-xs text-gray-300">Choose one Steam release per saved novel. Suggested matches stay out of bulk imports until you decide.</p>
+        <p className="text-xs text-gray-300">Choose one release per VN. Review a match to convert a previous game import or add a new VN. Suggestions stay out of game imports.</p>
         <p className="text-xs text-gray-400">Release matches from <a className="underline" href="https://vndb.org/">VNDB</a> under <a className="underline" href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL</a> · <a className="underline" href="/steam-vn-ids.json" download>Steam IDs</a> · <a className="underline" href="/steam-vn-aliases.json" download>Search index</a></p>
         <input type="search" aria-label="Search Steam visual novels" placeholder="Search Steam visual novels…" className="anilog-control w-full" value={novelQuery} onChange={event => setNovelQuery(event.target.value)} />
         <ul className="max-h-64 divide-y divide-white/10 overflow-y-auto">
           {review.games.filter(row => suggestions.has(row.appId) && row.title.toLowerCase().includes(novelQuery.trim().toLowerCase())).map(row => {
             const id = suggestions.get(row.appId);
             const choice = choices.find(item => item.id === id);
-            const active = choice?.steamApp === row.appId && choice.override && linked.novelLinks?.[row.appId] === id;
+            const active = choice?.steamApp === row.appId && choice.steamId === linked.steamId && choice.override && linked.novelLinks?.[row.appId] === id;
             return <li className="flex flex-wrap items-center justify-between gap-2 py-2" key={row.appId}>
               <div className="min-w-0">
                 <Link to={titleLinkPath(id)} className="break-words text-sm font-medium hover:underline">{row.title}</Link>
                 <p className="text-xs text-gray-400">{gameTime(row.minutes)} on Steam{choice ? ` · ${gameTime(choice.minutes)} in journal` : ' · Visual novel'}</p>
               </div>
               <div className="flex flex-wrap gap-2">
-                {!choice ? <Link className={actionClass} to={titleLinkPath(id)}>Open VN to save</Link> :
+                {!choice && !linked.visualNovels?.includes(row.appId) ? <button type="button" className={actionClass} disabled={busy} onClick={() => void run(() => reviewNew(row.appId, id))}>Review as VN</button> :
                   <button type="button" className={actionClass} disabled={busy} onClick={() => selectPair(row.appId, id)}>{active ? 'Manage link' : 'Review match'}</button>}
                 {!steamVisualNovelId(row.appId, linked) && !choice?.steamApp &&
-                  <button type="button" className={actionClass} disabled={busy} onClick={() => setAsGames(current => new Set(current).add(row.appId))}>Keep as game</button>}
+                  <button type="button" className={actionClass} disabled={busy} onClick={() => void run(() => classify(row.appId, true))}>Keep as game</button>}
               </div>
             </li>;
           })}
         </ul>
+        {!!kept.length && <details className="text-sm">
+          <summary className="cursor-pointer py-2 text-gray-300">Kept as games ({kept.length})</summary>
+          {kept.map(row => <div key={row.appId} className="flex flex-wrap items-center justify-between gap-2 py-1">
+            <span>{row.title}</span><button type="button" className={actionClass} disabled={busy} onClick={() => void run(() => classify(row.appId, false))}>Review again</button>
+          </div>)}
+        </details>}
         <button type="button" className={actionClass} disabled={busy} onClick={() => selectPair(0, '')}>Match another Steam title</button>
-        {pair && <div className="anilog-surface space-y-3 rounded-xl p-3 text-sm">
+        {pair && <div ref={reviewForm} className="anilog-surface space-y-3 rounded-xl p-3 text-sm">
           <div className="grid min-w-0 gap-3 sm:grid-cols-2">
             <label className="grid min-w-0 gap-1">Steam release
               <select className="anilog-control w-full min-w-0" value={pair.app} disabled={busy} onChange={e => {
@@ -221,18 +265,25 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
             <label className="grid min-w-0 gap-1">Your visual novel
               <select className="anilog-control w-full min-w-0" value={pair.vn} disabled={busy || !!linked.visualNovels?.includes(pair.app)} onChange={e => selectPair(pair.app, e.target.value)}>
                 <option value="">Choose a saved VN</option>
+                {creating && <option value={creating.id}>{creating.title} · New VN</option>}
                 {choices.map(item => <option key={item.id} value={item.id}>{item.title} · {gameTime(item.minutes)}</option>)}
               </select>
             </label>
           </div>
-          {!choices.length && <p>Save a visual novel to your library first.</p>}
-          {release && selectedNovel && <>
+          {creating && <>
+            <p>{creating.log ? 'Convert the game' : 'Add'} <strong>{creating.title}</strong> as a visual novel with <strong>{gameTime(release.minutes)}</strong> from Steam?</p>
+            {creating.log && <p>Keep the current rating ({creating.log.score || 'unrated'}), status and private notes. The game will be archived with its original {gameTime(creating.log.playtimeMinutes)}.</p>}
+            <p className="text-xs text-gray-300">{creating.log?.hiddenFromStats ? 'The VN will stay hidden from Stats and your public library.' : 'This VN and its Steam hours will follow your library visibility, even if the game was private.'} No activity will be posted.</p>
+          </>}
+          {conflict && <p role="status" className="text-amber-200">{foreign ? 'Reconnect the original Steam account to unlink this VN first.' : 'This VN already uses a different Steam release. Unlink that edition first to switch.'}</p>}
+          {!choices.length && !creating && <p>Save a visual novel to your library first.</p>}
+          {release && selectedNovel && !conflict && <>
             <p>Use <strong>{gameTime(release.minutes)}</strong> from {release.title} instead of <strong>{gameTime(selectedNovel.minutes)}</strong> logged manually for {selectedNovel.title}?</p>
-            <p className="text-xs leading-relaxed text-gray-300">Stats and anyone who can see this VN will use Steam time, including future syncs. Your journal stays intact. Any separate Games entry will be archived privately and removed from your profile.</p>
+            <p className="text-xs leading-relaxed text-gray-300">Stats and anyone who can see this VN will use Steam time, including future syncs. Your journal stays intact. Any separate game, including its rating and notes, stays in your private archive. Your VN rating and notes stay as they are.</p>
           </>}
           {canUnlink && <p className="text-xs text-gray-300">Unlinking restores journal time. Any previous game log returns to My games with sharing and Stats off.</p>}
           <div className="flex flex-wrap gap-2">
-            {selectedNovel && release && <button type="button" disabled={busy || leaseActive} className="anilog-control !bg-white !text-black" onClick={() => void run(() => confirmNovel(false))}>Confirm Steam hours</button>}
+            {(selectedNovel || creating) && release && !conflict && <button type="button" disabled={busy || leaseActive} className="anilog-control !h-auto min-h-10 !whitespace-normal !bg-white !text-black" onClick={() => void run(() => confirmNovel(false))}>{creating ? creating.log ? 'Convert to VN and use Steam hours' : 'Add VN with Steam hours' : 'Confirm Steam hours'}</button>}
             {canUnlink && <button type="button" disabled={busy || leaseActive} className={actionClass} onClick={() => void run(() => confirmNovel(true))}>Unlink and restore</button>}
             <button type="button" className={actionClass} disabled={busy} onClick={() => setPair(null)}>Cancel</button>
           </div>

@@ -273,3 +273,10 @@ test('franchise edits preserve Steam data and remove shared games until explicit
   assert.equal(privateLog.steamPlaytime.minutes, 900);
   assert.equal(data.has('sharedGames'), false);
 });
+
+test('public VN projection keeps the effective hours and excludes private Steam and journal fields', () => {
+  const result = identity.publicLibraryEntry({ kitsuId: 'v1', title: 'Example', status: 'completed', mediaType: 'vn',
+    vnPlaytimeHours: 79 / 60, notes: 'Private', vnJournal: { baselineMinutes: 130, steamPlaytime: { steamId: 'private' } } });
+  assert.equal(result.vnPlaytimeHours, 79 / 60);
+  assert.ok(!('vnJournal' in result) && !('notes' in result));
+});

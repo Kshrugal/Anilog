@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { onSnapshot, type Firestore } from 'firebase/firestore';
-import { steamAvailable, steamConnectionRef, steamSyncInterval, syncSteamGames, type SteamConnection } from '../services/steam-sync';
+import { restoreSteamConnection, steamAvailable, steamConnectionRef, steamSyncInterval, syncSteamGames, type SteamConnection } from '../services/steam-sync';
 
 export function useSteamConnection(db: Firestore, appId: string, uid: string | null) {
   const [result, setResult] = useState<{ uid: string; available: boolean; linked?: SteamConnection | null; error?: string } | null>(null);
@@ -21,7 +21,15 @@ export function useSteamConnection(db: Firestore, appId: string, uid: string | n
   const status = result?.uid === uid ? result : null;
   const linked = status?.linked;
   useEffect(() => {
-    if (!uid || !linked?.autoSync || !linked.imported) return;
+    if (!uid || !linked) return;
+    if (!linked.restoredVns && !(linked.lease?.expires > Date.now())) {
+      let active = true;
+      void restoreSteamConnection(db, appId, uid, linked).catch(() => {
+        if (active) setResult(value => value?.linked === linked ? { ...value, error: 'Could not restore Steam links. Reopen AniLog to retry.' } : value);
+      });
+      return () => { active = false; };
+    }
+    if (!linked.autoSync || !linked.imported) return;
     let running = false;
     const refresh = () => {
       const now = Date.now();

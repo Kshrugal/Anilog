@@ -213,3 +213,19 @@ test('Metro releases count each saved log once, respecting hidden and custom ass
     assert.deepEqual(changed.groups.map(g => [g.name, g.minutes]), [['Metro', 702], ['Other', 1956]]);
   }
 });
+
+test('linked Steam VNs use the same single total for owners and visitors', () => {
+  const vn = { id: 'v21905', title: 'Example', status: 'completed', mediaType: 'vn', vnPlaytimeHours: 79 / 60 };
+  const duplicate = { id: 'game:steam:698780', title: 'Example', mediaType: 'game', playtimeMinutes: 130, hiddenFromStats: true, linkedVnId: vn.id };
+  for (const grouping of ['franchise', 'universe']) {
+    const visitor = analyze([vn], {}, false, { grouping });
+    const owner = analyze([{ ...vn, vnJournal: { baselineMinutes: 130 } }, duplicate], {}, false, { grouping });
+    for (const stats of [owner, visitor]) {
+      assert.equal(stats.minutes, 79);
+      assert.equal(stats.gameMinutes, 0);
+      assert.equal(stats.completedVns, 1);
+      assert.equal(stats.groups.length, 1);
+      assert.equal(stats.groups[0].entries.length, 1);
+    }
+  }
+});
