@@ -26,6 +26,7 @@ export function VnJournal({ journal, progress, onChange, onSave, busy = false }:
   const run = journal.runs.find(item => item.id === journal.activeId) || journal.runs[0];
   const totals = vnTotals(journal);
   const steam = journal.steamPlaytime;
+  const usingSteam = steam?.include && (steam.override || steam.minutes >= totals.minutes);
   const allSessions = journal.runs.reduce((sum, item) => sum + item.sessions.length, 0);
   const canAddSession = run.sessions.length < VN_SESSION_LIMIT && allSessions < 2000;
   const changeRun = (next: VnRun) => onChange({ ...journal, runs: journal.runs.map(item => item.id === next.id ? next : item) });
@@ -86,6 +87,11 @@ export function VnJournal({ journal, progress, onChange, onSave, busy = false }:
       <div className="min-w-0">
         <h3 className="flex items-center gap-1.5 text-xs font-medium text-gray-400"><Clock size={14} className="text-cyan-200" />Time spent</h3>
         <p aria-live="polite" className="mt-1 break-words text-xl font-semibold tabular-nums text-white">{time(vnTrackedMinutes(journal, totals.minutes))}</p>
+        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-cyan-200">
+          {usingSteam ? <><svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <circle cx="16.5" cy="7.5" r="5" /><circle cx="16.5" cy="7.5" r="2" /><circle cx="8" cy="17" r="4" />
+            <path d="m1 14 7 3M7 13l5-6m0 10 5-5" /></svg> Steam</> : 'Manual journal'}
+        </span>
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
         <button type="button" aria-expanded={mode === 'total'} className={button} onClick={() => changeMode('total')}><Pencil size={14} />{steam ? 'Set journal total' : 'Set total'}</button>
@@ -93,6 +99,7 @@ export function VnJournal({ journal, progress, onChange, onSave, busy = false }:
       </div>
     </div>
     {steam && <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-300">
+      {steam.updatedAt && <span>Steam hours updated {new Date(steam.updatedAt).toLocaleString()}</span>}
       <label className="flex min-h-10 items-center gap-2"><input type="checkbox" checked={steam.include}
         onChange={event => onChange({ ...journal, steamPlaytime: { ...steam, include: event.target.checked } })} /> {steam.override ? 'Use Steam instead of journal hours' : 'Count the higher total'}</label>
       <span className="tabular-nums">Journal {time(totals.minutes)} · Steam {time(steam.minutes)}</span>

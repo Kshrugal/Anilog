@@ -81,7 +81,8 @@ import { activityTitle, mediaFollowingId } from '../services/media-following';
 import { saveActivityInteraction } from '../services/activity-interactions';
 import { VnJournal } from './VnJournal';
 import { VnDiscovery } from './VnDiscovery';
-import { browseVns, VN_FILTER_DEFAULTS, VN_LANGUAGES, VN_PLATFORMS, vnSynopsis } from '../services/vndb';
+import { steamStoreId, steamVnSearch } from '../services/steam-vns';
+import { fetchVnDetails, browseVns, VN_FILTER_DEFAULTS, VN_LANGUAGES, VN_PLATFORMS, vnSynopsis } from '../services/vndb';
 import { readVnJournal, validVnProgress, vnJournalFields } from '../services/vn-journal';
 import { AnalyticsDashboard } from './Analytics';
 import { followedIds, followingPeople, FOLLOWER_ACTIVITY_AUDIENCE, groupProgressActivity, recentActivityId, subscribeCommunityActivity } from '../services/community-activity';
@@ -631,8 +632,29 @@ export function SearchPage({ db, userId, username, showToast = undefined, onConf
     const key = JSON.stringify([term, searchAttempt]);
     const current = ready && result?.key === key ? result : null;
     const gamesOnly = filter === 'game';
+    const [release, setRelease] = useState<{ key: string; vn: CatalogueSearchTitle | null; failed?: boolean }>(null);
+    const releaseLookup = ready && !showGameLibrary && (gamesOnly || !steamStoreId(term));
+    const pendingRelease = releaseLookup && release?.key !== key;
+    const steamVn = releaseLookup && release?.key === key ? release.vn : null;
+    useEffect(() => {
+        if (!pendingRelease || (!gamesOnly && !current)) return;
+        let stale = false;
+        const timer = setTimeout(async () => {
+            try {
+                const id = await steamVnSearch(term);
+                if (stale) return;
+                if (!id) { setRelease({ key, vn: null }); return; }
+                const vn = current?.titles.find(title => title.id === id) || await fetchVnDetails(id);
+                if (!stale) setRelease({ key, vn });
+            } catch { if (!stale) setRelease({ key, vn: null, failed: true }); }
+        }, current ? 0 : 350);
+        return () => { stale = true; clearTimeout(timer); };
+    }, [pendingRelease, term, key, gamesOnly, current]);
     const catalogueGames = useMemo(() => ready ? searchGames(term) : [], [ready, term]);
-    const allTitles = useMemo(() => rankTitles(term, [...(current?.titles || []), ...catalogueGames]).map(match => match.title), [current, term, catalogueGames]);
+    const allTitles = useMemo(() => {
+        const ranked = rankTitles(term, [...(current?.titles || []), ...catalogueGames]).map(match => match.title);
+        return steamVn ? [steamVn, ...ranked.filter(item => item.id !== steamVn.id)] : ranked;
+    }, [current, term, catalogueGames, steamVn]);
     const counts = { all: allTitles.length, anime: 0, manga: 0, vn: 0, game: 0 };
     for (const title of allTitles) counts[title.mediaType]++;
     const visible = gamesOnly ? (term ? catalogueGames : gameCatalogue) : allTitles.filter(title => filter === 'all' || title.mediaType === filter);
@@ -643,6 +665,15 @@ export function SearchPage({ db, userId, username, showToast = undefined, onConf
 
     useEffect(() => {
         if (!ready || gamesOnly || showGameLibrary) return;
+        if (steamStoreId(term)) {
+            let cancelled = false;
+            steamVnSearch(term).then(id => id ? fetchVnDetails(id) : null).then(vn => {
+                if (!cancelled) setResult({ key, titles: vn ? [vn] : [], failures: [] });
+            }).catch(() => {
+                if (!cancelled) setResult({ key, titles: [], failures: ['Visual novels'] });
+            });
+            return () => { cancelled = true; };
+        }
         const controller = new AbortController();
         const timer = setTimeout(async () => {
             // Share AniList requests across anime and manga, including overlapping retry terms.
@@ -741,7 +772,12 @@ export function SearchPage({ db, userId, username, showToast = undefined, onConf
             <span>Could not search {current.failures.join(', ').toLowerCase()}.</span>
             <button type="button" onClick={() => setSearchAttempt(value => value + 1)} className="min-h-10 rounded-lg bg-white/10 px-3 font-semibold text-white">Retry</button>
         </div>}
-        {!showGameLibrary && !visible.length && (gamesOnly ? ready : current && (!current.failures.length || current.titles.length > 0)) &&
+        {gamesOnly && !showGameLibrary && steamVn && <button type="button" className="anilog-control flex w-full items-center gap-2" onClick={() => openResult(steamVn)}>
+            <ActivityMediaBadge mediaId={steamVn.id} /><span className="truncate">{steamVn.canonicalTitle}</span><span className="ml-auto shrink-0">Open VN →</span>
+        </button>}
+        {pendingRelease && !visible.length && (gamesOnly || current) && <p role="status" className="py-4 text-sm text-gray-400">Checking Steam releases…</p>}
+        {releaseLookup && release?.key === key && release.failed && !visible.length && <p role="alert" className="text-sm text-gray-300">Couldn’t check Steam releases. <button type="button" className="anilog-control" onClick={() => setSearchAttempt(value => value + 1)}>Retry</button></p>}
+        {!showGameLibrary && !pendingRelease && !(releaseLookup && release?.key === key && release.failed) && !(gamesOnly && steamVn) && !visible.length && (gamesOnly ? ready : current && (!current.failures.length || current.titles.length > 0)) &&
             <p role="status" className="break-words py-10 text-gray-400">{filter === 'all' ? 'No' : `No ${searchTypes.find(([id]) => id === filter)[1].toLowerCase()}`} results for “{term}”.</p>}
         {!showGameLibrary && visible.length > 0 && <div className={gameGrid}>
             {visible.map(media => {

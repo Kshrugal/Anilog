@@ -124,12 +124,20 @@ let journalQueries = 0;
 let steamRows = [{ appId: 1902690, title: 'Fate/Samurai Remnant', minutes: 180 }, { appId: 601150, title: 'Devil May Cry 5', minutes: 240 }];
 const snap = ref => ({ ref, id: ref.split('/').at(-1), data: () => docs.get(ref), exists: () => docs.has(ref) });
 const store = (ref, payload) => { writes.push(ref); docs.set(ref, { ...docs.get(ref), ...payload }); };
-const service = runInNewContext((await load('steam-playtime')) + '\n' + (await load('vn-journal')) + '\n' + (await load('steam-sync')) + '\n({ syncSteamGames, steamImportGames, linkSteamNovel, savedNovelChoices, suggestNovels, mergeSteamPlaytime, totalSteamPlaytime });', {
+const service = runInNewContext((await load('steam-playtime')) + '\n' + (await load('vn-journal')) + '\n' + (await load('steam-sync')) + '\n({ restoreSteamConnection, keepSteamGame, syncSteamGames, steamImportGames, linkSteamNovel, savedNovelChoices, suggestNovels, mergeSteamPlaytime, totalSteamPlaytime });', {
   Date, crypto, TextEncoder, AbortSignal, fetch: async () => json({ games: steamRows }),
   getAuth: () => fakeAuth, gameTitle: (id, title) => ({ id, title }), sharedGames: () => 'sharedGames',
-  collection: () => 'journal', doc: (parent, path, id) => id ? `${path.endsWith('/animeList') ? 'animeList' : 'journal'}/${id}` : `${parent}/${path}`,
+  arrayRemove: id => ({ id, remove: true }), arrayUnion: id => ({ id }),
+  setDoc: (ref, { games }) => {
+    const ids = new Set(docs.get(ref)?.games || []);
+    if (games.remove) ids.delete(games.id); else ids.add(games.id);
+    store(ref, { games: [...ids] });
+  },
+  collection: (_, path) => path.endsWith('/animeList') ? 'animeList' : 'journal', doc: (parent, path, id) => id ? `${path.endsWith('/animeList') ? 'animeList' : 'journal'}/${id}` : `${parent}/${path}`,
   query: (ref, filter) => ({ ref, filter }), where: (...args) => args,
   getDocsFromServer: async request => {
+    if (request.ref === 'animeList') return { docs: [...docs.keys()].filter(key =>
+      key.startsWith('animeList/') && docs.get(key).vnJournal?.steamPlaytime?.steamId === request.filter[2]).map(snap) };
     journalQueries++;
     return { docs: [...docs.keys()].filter(ref =>
       ref.startsWith('journal/game:') && (request.filter[0] === 'mediaType' || docs.get(ref).steamPlaytime?.steamId === request.filter[2])).map(snap) };
@@ -237,3 +245,90 @@ assert.equal(docs.get(path).vnJournal.steamPlaytime, undefined);
 assert.equal(docs.get(gamePath).linkedVnId, null);
 assert.equal(docs.get(gamePath).shareOnProfile, false);
 assert.equal(docs.get(gamePath).hiddenFromStats, true);
+
+const index = runInNewContext((await load('steam-vns')) + '\n({ steamVnIds, steamVnSearch });', {
+  crypto, TextEncoder, AbortSignal, fetch: async path => json(JSON.parse(await readFile(new URL('../public' + path, import.meta.url), 'utf8'))),
+});
+const releases = await index.steamVnIds();
+for (const [app, vn] of Object.entries({ 2396980: 'v11', 2396990: 'v50', 2052410: 'v777', 303310: 'v12402', 698780: 'v21905', 412830: 'v2002' })) {
+  const row = { appId: Number(app), title: 'Localized title', minutes: 1 };
+  assert.equal(service.suggestNovels([row], [], {}, releases).get(row.appId), vn, 'empty VN library');
+  assert.equal(await index.steamVnSearch('https://store.steampowered.com/app/' + app + '/Title/'), vn);
+}
+for (const id of [1902690, 1372280, 622220, 511680, 411370, 1245620]) assert.equal(releases[id], undefined);
+assert.equal(await index.steamVnSearch('Fate/hollow ataraxia REMASTERED'), 'v50');
+assert.equal(await index.steamVnSearch('Doki Doki Literature Club!'), 'v21905');
+assert.equal(await index.steamVnSearch('Fate/EXTELLA LINK'), undefined);
+assert.equal(await index.steamVnSearch('https://example.com/app/2396990'), undefined);
+console.log('Steam release classification, game exclusions and VN search passed.');
+
+const preference = 'journal/steam-classification-' + steamId;
+docs.delete(preference);
+await service.keepSteamGame(db, appId, 'owner', steamId, 698780, true);
+await service.keepSteamGame(db, appId, 'owner', steamId, 698780, true);
+assert.deepEqual(docs.get(preference).games, [698780]);
+await service.keepSteamGame(db, appId, 'owner', steamId, 698780, false);
+assert.deepEqual(docs.get(preference).games, []);
+
+const release = { appId: 698780, title: 'Doki Doki Literature Club!', minutes: 79 };
+const details = { id: 'v21905', title: release.title, imageUrl: '', gameRevision: 99 };
+const legacy = 'journal/game:steam:698780';
+docs.set(legacy, { title: release.title, mediaType: 'game', playtimeMinutes: 130, score: 8.5, status: 'completed',
+  notes: 'Private', shareOnProfile: true, updatedAt: 99 });
+docs.set('sharedGames/game:steam:698780', { playtimeMinutes: 130 });
+const alternate = 'journal/game:steam:1388880';
+docs.set(alternate, { mediaType: 'game', steamPlaytime: { steamId, minutes: 60 }, playtimeMinutes: 60, score: 9, notes: 'Archive me', shareOnProfile: true });
+docs.set('sharedGames/game:steam:1388880', { playtimeMinutes: 60 });
+const convert = revision => service.linkSteamNovel(db, appId, 'owner', connection, release,
+  { ...details, minutes: 0, revision: 0 }, false, { ...details, gameRevision: revision }, [1388880]);
+await assert.rejects(convert(98), /changed/);
+await convert(99);
+assert.equal(docs.get(alternate).linkedVnId, 'v21905');
+assert.equal(docs.get(alternate).notes, 'Archive me');
+assert.equal(docs.get(alternate).hiddenFromStats, true);
+assert.ok(!docs.has('sharedGames/game:steam:1388880'));
+const converted = docs.get('animeList/v21905');
+assert.equal(converted.vnJournal.baselineMinutes, 130);
+assert.equal(converted.vnPlaytimeHours, 79 / 60);
+assert.equal(converted.score, 8.5);
+assert.equal(converted.notes, 'Private');
+assert.equal(converted.watchedEpisodes, 100);
+assert.equal(docs.get(legacy).hiddenFromStats, true);
+assert.ok(!docs.has('sharedGames/game:steam:698780'));
+await assert.rejects(convert(99), /changed/);
+await assert.rejects(service.linkSteamNovel(db, appId, 'owner', connection, { ...release, appId: 1388880 }, choice('v21905')), /different release/);
+const restore = id => service.restoreSteamConnection(db, appId, 'owner', { ...connection, steamId: id }, true);
+docs.delete('journal/steam-connection-preview');
+assert.equal(await restore('76561198000000002'), 0, 'do not resume another Steam account');
+assert.equal(await restore(steamId), 2);
+const restored = docs.get('journal/steam-connection-preview');
+assert.equal(restored.novelLinks[698780], 'v21905');
+assert.equal(restored.imported, true);
+assert.equal(restored.novelLinks[303310], 'v12402');
+steamRows.push({ ...release, minutes: 114 });
+await sync();
+assert.equal(docs.get('animeList/v21905').vnPlaytimeHours, 114 / 60);
+assert.equal(docs.get(vnPath).vnPlaytimeHours, 2, 'manual override survives reconnect');
+steamRows = steamRows.map(row => row.appId === release.appId ? release : row);
+await sync();
+assert.equal(docs.get('animeList/v21905').vnPlaytimeHours, 114 / 60, 'stale snapshot cannot undo a newer sync');
+console.log('Reconnect, classification preferences, conversion, manual hours and duplicate editions passed.');
+const foreignConnection = { ...connection, steamId: '76561198000000002' };
+await restore(foreignConnection.steamId);
+await assert.rejects(service.linkSteamNovel(db, appId, 'owner', foreignConnection, release, choice('v21905'), true), /original Steam account/);
+await restore(steamId);
+const fresh = { appId: 2396990, title: 'Example release', minutes: 60 };
+const freshChoice = { id: 'v50', title: fresh.title, minutes: 0, revision: 0 };
+await service.linkSteamNovel(db, appId, 'owner', connection, fresh, freshChoice, false, { ...freshChoice, imageUrl: '', gameRevision: 0 });
+assert.equal(docs.get('animeList/v50').vnPlaytimeHours, 1);
+assert.equal(docs.get('animeList/v50').mediaType, 'vn');
+assert.equal(docs.get('journal/game:steam:2396990').linkOnly, true);
+await service.linkSteamNovel(db, appId, 'owner', connection, fresh, choice('v50'), true);
+assert.ok(!docs.has('journal/game:steam:2396990'));
+assert.equal(docs.get('animeList/v50').vnPlaytimeHours, 0);
+
+await service.linkSteamNovel(db, appId, 'owner', connection, release, choice('v21905'), true);
+assert.equal(docs.get(alternate).linkedVnId, null);
+assert.equal(docs.get(alternate).shareOnProfile, false);
+assert.equal(docs.get(alternate).score, 9);
+assert.equal(docs.get(alternate).playtimeMinutes, 60);

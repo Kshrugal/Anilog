@@ -1,5 +1,5 @@
 import { getAuth } from 'firebase/auth';
-import { collection, doc, getDocFromServer, getDocsFromServer, query, runTransaction, where, type Firestore } from 'firebase/firestore';
+import { arrayRemove, arrayUnion, setDoc, collection, doc, getDocFromServer, getDocsFromServer, query, runTransaction, where, type Firestore } from 'firebase/firestore';
 import { gameTitle } from './game-catalogue';
 import { sharedGames, type GameLog } from './game-library';
 import { mergeSteamPlaytime, totalSteamPlaytime } from './steam-playtime';
@@ -13,6 +13,7 @@ export type SteamConnection = {
   imported: boolean;
   lastSyncAt?: number;
   libraryFingerprint?: string | null;
+  restoredVns?: boolean;
   visualNovels?: number[];
   novelLinks?: Record<number, string>;
   retryAfter?: number;
@@ -22,6 +23,44 @@ export const steamSyncInterval = 6 * 60 * 60_000;
 const steamConfigDoc = import.meta.env.VITE_DEPLOY_ENV === 'preview' ? 'steam-connection-preview' : 'steam-connection';
 const root = (appId: string, uid: string) => `artifacts/${appId}/privateUsers/${uid}/journal`;
 export const steamConnectionRef = (db: Firestore, appId: string, uid: string) => doc(db, root(appId, uid), steamConfigDoc);
+
+// Connection credentials stay environment-specific. Only the verified Steam
+// account can resume links already present in this owner's private VN journals.
+export async function restoreSteamConnection(db: Firestore, appId: string, uid: string,
+  proof: Pick<SteamConnection, 'steamId' | 'link'>, connecting = false) {
+  const ref = steamConnectionRef(db, appId, uid);
+  const list = collection(db, `artifacts/${appId}/public/data/users/${uid}/animeList`);
+  const saved = await getDocsFromServer(query(list, where('vnJournal.steamPlaytime.steamId', '==', proof.steamId)));
+  return runTransaction(db, async tx => {
+    const current = (await tx.get(ref)).data() as SteamConnection | undefined;
+    if (!connecting && (current?.link !== proof.link || current.restoredVns)) return 0;
+    if ((current?.lease?.expires || 0) > Date.now()) throw new Error('Wait for the current Steam sync to finish.');
+    const links: Record<number, string> = {};
+    const conflicts = new Set<number>();
+    const entries = await Promise.all(saved.docs.map(item => tx.get(item.ref)));
+    for (const item of entries) {
+      const steam = readVnJournal(item.data()).steamPlaytime;
+      if (steam?.steamId !== proof.steamId || !/^v[1-9]\d*$/.test(item.id)) continue;
+      if (links[steam.appId]) conflicts.add(steam.appId);
+      links[steam.appId] = item.id;
+    }
+    for (const id of conflicts) delete links[id];
+    const visualNovels = Object.keys(links).map(Number);
+    const same = current?.steamId === proof.steamId;
+    const fields = { restoredVns: true, novelLinks: links, visualNovels,
+      imported: !!(visualNovels.length || (same && current.imported)) };
+    if (connecting) tx.set(ref, { steamId: proof.steamId, link: proof.link, ...fields, autoSync: same ? current.autoSync : true });
+    else tx.update(ref, fields);
+    return visualNovels.length;
+  });
+}
+
+export const steamPreferencesRef = (db: Firestore, appId: string, uid: string, steamId: string) =>
+  doc(db, root(appId, uid), `steam-classification-${steamId}`);
+
+export async function keepSteamGame(db: Firestore, appId: string, uid: string, steamId: string, id: number, keep: boolean) {
+  await setDoc(steamPreferencesRef(db, appId, uid, steamId), { games: keep ? arrayUnion(id) : arrayRemove(id) }, { merge: true });
+}
 
 let availability: Promise<boolean> | undefined;
 export function steamAvailable() {
@@ -60,29 +99,29 @@ export const steamImportGames = (games: SteamGame[], connection?: SteamConnectio
   games.filter(game => !steamVisualNovelId(game.appId, connection));
 const steamNovelRef = (db: Firestore, appId: string, uid: string, id: string) => doc(db, `artifacts/${appId}/public/data/users/${uid}/animeList`, id);
 
-export type NovelChoice = { id: string; title: string; minutes: number; revision: number; steamApp?: number; override?: boolean };
+export type NovelChoice = { id: string; title: string; minutes: number; revision: number; steamApp?: number; steamId?: string; override?: boolean };
 export function savedNovelChoices(entries: Record<string, any>[]): NovelChoice[] {
   return entries.filter(entry => /^v[1-9]\d*$/.test(entry.id)).map(entry => {
     const journal = readVnJournal(entry);
     return { id: entry.id, title: entry.title || entry.id, minutes: vnTotals(journal).minutes, revision: journal.revision,
-      steamApp: journal.steamPlaytime?.appId, override: journal.steamPlaytime?.override && journal.steamPlaytime.include };
+      steamApp: journal.steamPlaytime?.appId, steamId: journal.steamPlaytime?.steamId, override: journal.steamPlaytime?.override && journal.steamPlaytime.include };
   }).sort((a, b) => a.title.localeCompare(b.title));
 }
 
 // Titles only suggest choices. Only the owner's confirmation creates a link.
-export function suggestNovels(rows: SteamGame[], choices: NovelChoice[], connection: SteamConnection) {
+export function suggestNovels(rows: SteamGame[], choices: NovelChoice[], connection: SteamConnection, catalogue: Record<string, string> = {}) {
   const key = (value: string) => value.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '')
     .replace(/(?:\s+remastered|\s+remaster|\s+definitive edition|\s+hd)$/i, '').replace(/[^\p{L}\p{N}]/gu, '');
   const names = new Map<string, string>();
   const existing = new Map<number, string>();
   for (const choice of choices) {
-    if (choice.steamApp) existing.set(choice.steamApp, choice.id);
+    if (choice.steamApp && choice.steamId === connection?.steamId) existing.set(choice.steamApp, choice.id);
     const name = key(choice.title);
     if (name.length >= 4) names.set(name, names.has(name) ? '' : choice.id);
   }
   const suggestions = new Map<number, string>();
   for (const row of rows) {
-    const id = existing.get(row.appId) || steamVisualNovelId(row.appId, connection) || names.get(key(row.title));
+    const id = existing.get(row.appId) || steamVisualNovelId(row.appId, connection) || catalogue[row.appId] || names.get(key(row.title));
     if (id) suggestions.set(row.appId, id);
   }
   return suggestions;
@@ -97,13 +136,13 @@ function steamNovelFields(entry: Record<string, unknown>, steamId: string, row: 
   const previous = journal.steamPlaytime;
   const { vnJournal, vnPlaytimeHours } = vnJournalFields({ ...journal, steamPlaytime: {
     appId: row.appId, steamId, minutes: row.minutes, include: confirmed || previous?.include === true,
-    override: confirmed || previous?.override === true,
+    override: confirmed || previous?.override === true, updatedAt: Date.now(),
   } });
   return { vnJournal, vnPlaytimeHours };
 }
 
 export async function linkSteamNovel(db: Firestore, appId: string, uid: string, connection: SteamConnection, row: SteamGame,
-  choice: NovelChoice, unlink = false) {
+  choice: NovelChoice, unlink = false, create?: { id: string; title: string; imageUrl: string; gameRevision: number }, otherEditions: number[] = []) {
   if (!choice || !/^v[1-9]\d*$/.test(choice.id) || !Number.isSafeInteger(row.appId) || row.appId <= 0 ||
       !Number.isSafeInteger(row.minutes) || row.minutes < 0 || row.minutes > 6000000) throw new Error('Review the Steam release and choose a saved VN.');
   const vnId = choice.id;
@@ -116,10 +155,25 @@ export async function linkSteamNovel(db: Firestore, appId: string, uid: string, 
     if (!current || current.link !== connection.link || current.steamId !== connection.steamId || (current.lease?.expires || 0) > Date.now()) {
       throw new Error('Steam is syncing or the connection changed. Review your library again.');
     }
-    const entry = novel.data();
+    let entry = novel.data();
     const log = game.data();
+    if (create && !unlink) {
+      if (log?.steamPlaytime?.steamId && log.steamPlaytime.steamId !== current.steamId)
+        throw new Error('This game belongs to another Steam account. Reconnect that account before converting it.');
+      if (entry || create.id !== vnId || (log?.updatedAt || 0) !== create.gameRevision || log?.linkedVnId)
+        throw new Error('This title changed. Review your Steam library again.');
+      const status = ['completed', 'planned', 'paused', 'dropped'].includes(log?.status) ? log.status :
+        log || row.minutes ? 'watching' : 'planned';
+      entry = { kitsuId: vnId, title: create.title, imageUrl: create.imageUrl || '', mediaType: 'vn',
+        provider: 'vndb', showType: 'Visual Novel', status, watchedEpisodes: status === 'completed' ? 100 : 0,
+        totalEpisodes: 0, score: log?.score || 0, notes: log?.notes || '', shareNoteActivity: false,
+        completedAt: log?.completedAt || null, updatedAt: Date.now(), vnPlaytimeHours: (log?.playtimeMinutes || 0) / 60,
+        ...(log?.hiddenFromStats ? { hiddenFromStats: true } : {}),
+        ...(log?.franchiseName ? { franchiseName: log.franchiseName } : {}) };
+    }
     const journal = readVnJournal(entry);
     const previous = journal.steamPlaytime;
+    if (previous && previous.steamId !== current.steamId) throw new Error('Reconnect the original Steam account and unlink this VN first.');
     const links = { ...current.novelLinks };
     const apps = new Set(current.visualNovels || []);
     if ((apps.has(row.appId) && steamVisualNovelId(row.appId, current) !== vnId) ||
@@ -127,9 +181,14 @@ export async function linkSteamNovel(db: Firestore, appId: string, uid: string, 
         (previous && previous.appId !== row.appId) || [...apps].some(id => id !== row.appId && steamVisualNovelId(id, current) === vnId)) {
       throw new Error('A different release or VN is already linked. Unlink it first.');
     }
-    if (entry && (journal.revision !== choice.revision || vnTotals(journal).minutes !== choice.minutes)) {
+    if (!create && entry && (journal.revision !== choice.revision || vnTotals(journal).minutes !== choice.minutes)) {
       throw new Error('Your journal changed. Review the new hours and confirm again.');
     }
+    // Track archived editions on the private game record, never on the public VN.
+    // Unlink must also work if an edition disappeared from the current Steam library.
+    const archived = new Set<number>(Array.isArray(log?.archivedEditions) ? log.archivedEditions : []);
+    const editionIds = [...new Set(unlink ? archived : otherEditions)].filter(id => Number.isSafeInteger(id) && id > 0 && id !== row.appId);
+    const editions = await Promise.all(editionIds.map(id => transaction.get(doc(db, root(appId, uid), `game:steam:${id}`))));
     const updatedAt = Math.max(Date.now(), (log?.updatedAt || 0) + 1);
     if (unlink) {
       if (previous) {
@@ -137,9 +196,14 @@ export async function linkSteamNovel(db: Firestore, appId: string, uid: string, 
         const { vnJournal, vnPlaytimeHours } = vnJournalFields(journal);
         transaction.update(novelRef, { vnJournal, vnPlaytimeHours });
       }
+      for (const edition of editions) {
+        if (edition.data()?.linkedVnId === vnId) transaction.update(edition.ref, {
+          linkedVnId: null, hiddenFromStats: true, shareOnProfile: false, updatedAt,
+        });
+      }
       if (log?.linkedVnId === vnId) {
         if (log.linkOnly) transaction.delete(gameRef);
-        else transaction.update(gameRef, { linkedVnId: null, hiddenFromStats: true, shareOnProfile: false, updatedAt });
+        else transaction.update(gameRef, { archivedEditions: [], linkedVnId: null, hiddenFromStats: true, shareOnProfile: false, updatedAt });
       }
       delete links[row.appId];
       apps.delete(row.appId);
@@ -149,12 +213,26 @@ export async function linkSteamNovel(db: Firestore, appId: string, uid: string, 
           (log?.steamPlaytime?.steamId === current.steamId && log.steamPlaytime.minutes > row.minutes)) {
         throw new Error('Newer Steam hours are available. Review your library again.');
       }
-      if (links[row.appId] === vnId && previous?.steamId === current.steamId && previous.override && previous.include &&
+      const duplicates = editions.filter((edition, i) => {
+        const copy = edition.data();
+        return copy?.steamPlaytime?.steamId === current.steamId && !copy.linkedVnId && !apps.has(editionIds[i]);
+      });
+      if (!duplicates.length && links[row.appId] === vnId && previous?.steamId === current.steamId && previous.override && previous.include &&
           log?.linkedVnId === vnId && vnSteamIsCurrent(entry, journal, row)) return;
-      transaction.update(novelRef, steamNovelFields(entry, current.steamId, row, true));
+      for (const edition of duplicates) {
+        const copy = edition.data();
+        archived.add(Number(edition.id.split(':').pop()));
+        transaction.update(edition.ref, { linkedVnId: vnId, shareOnProfile: false, hiddenFromStats: true,
+          updatedAt: Math.max(updatedAt, (copy.updatedAt || 0) + 1) });
+        if (copy.shareOnProfile) transaction.delete(doc(sharedGames(db, appId, uid), edition.id));
+      }
+      const fields = steamNovelFields(entry, current.steamId, row, true);
+      if (create) transaction.set(novelRef, { ...entry, ...fields });
+      else transaction.update(novelRef, fields);
+      transaction.set(steamPreferencesRef(db, appId, uid, current.steamId), { games: arrayRemove(row.appId) }, { merge: true });
       // Reserve this Steam ID even if no game existed. Keep any private notes and ratings.
       transaction.set(gameRef, { ...(!log ? { mediaType: 'game', title: row.title, linkOnly: true } : {}),
-        linkedVnId: vnId, shareOnProfile: false, hiddenFromStats: true, updatedAt }, { merge: true });
+        archivedEditions: [...archived], linkedVnId: vnId, shareOnProfile: false, hiddenFromStats: true, updatedAt }, { merge: true });
       if (log?.shareOnProfile) transaction.delete(doc(sharedGames(db, appId, uid), `game:steam:${row.appId}`));
       links[row.appId] = vnId;
       apps.add(row.appId);
@@ -251,7 +329,7 @@ export async function syncSteamGames(db: Firestore, appId: string, uid: string, 
           if (!entry) return;
           const journal = readVnJournal(entry);
           const existing = journal.steamPlaytime;
-          if (existing?.steamId !== connection.steamId || existing.appId !== row.appId || vnSteamIsCurrent(entry, journal, row)) return;
+          if (existing?.steamId !== connection.steamId || existing.appId !== row.appId || existing.minutes > row.minutes || vnSteamIsCurrent(entry, journal, row)) return;
           transaction.update(snapshot.ref, steamNovelFields(entry, connection.steamId, row));
         });
       });

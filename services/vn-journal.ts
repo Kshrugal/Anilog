@@ -9,7 +9,7 @@ export type VnRoute = { id: string; name: string; state: keyof typeof VN_ROUTE_S
 export type VnSession = { id: string; date: string; minutes: number; routeId: string; progress?: number };
 export type VnEnding = { id: string; name: string; unlocked: boolean };
 export type VnRun = { id: string; name: string; platform: string; milestone: keyof typeof VN_MILESTONES; bookmark: string; routes: VnRoute[]; endings: VnEnding[]; sessions: VnSession[] };
-export type VnSteamPlaytime = { appId: number; steamId: string; minutes: number; include: boolean; override?: boolean };
+export type VnSteamPlaytime = { appId: number; steamId: string; minutes: number; include: boolean; updatedAt?: number; override?: boolean };
 export type VnJournal = { version: 1; revision: number; baselineMinutes: number; baselineEndings: number; activeId: string; runs: VnRun[]; steamPlaytime?: VnSteamPlaytime };
 
 const bounded = (value: unknown, max: number) => typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(0, Math.round(value))) : 0;
@@ -31,7 +31,7 @@ export function readVnJournal(entry?: Record<string, any> | null): VnJournal {
   if (saved?.version === 1) {
     const steam = saved.steamPlaytime;
     const steamPlaytime = Number.isSafeInteger(steam?.appId) && steam.appId > 0 && typeof steam.steamId === 'string' && /^\d{17}$/.test(steam.steamId)
-      ? { appId: steam.appId, steamId: steam.steamId, minutes: bounded(steam.minutes, 6_000_000), include: steam.include === true, override: steam.override === true } : null;
+      ? { appId: steam.appId, steamId: steam.steamId, minutes: bounded(steam.minutes, 6_000_000), include: steam.include === true, ...(Number.isSafeInteger(steam.updatedAt) ? { updatedAt: steam.updatedAt } : {}), override: steam.override === true } : null;
     const runs = unique<VnRun>(list(saved.runs).filter(run => validId(run?.id)).slice(0, VN_RUN_LIMIT).map(run => {
       const routes = unique<VnRoute>(list(run.routes).filter(route => validId(route?.id) && clean(route.name, 80)).slice(0, VN_ROUTE_LIMIT).map(route => ({
         id: route.id, name: clean(route.name, 80), state: Object.hasOwn(VN_ROUTE_STATES, route.state) ? route.state : 'planned',
