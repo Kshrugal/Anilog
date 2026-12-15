@@ -26,6 +26,8 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
   const [form, setForm] = useState({ title: game.title, status: 'planned', hours: '', score: 0, platform: '', notes: '', completedAt: '' });
   const [canShare, setCanShare] = useState<boolean | null>(null);
   const [shareOnProfile, setShareOnProfile] = useState(false);
+  const [franchiseName, setFranchiseName] = useState('');
+  const [hidden, setHidden] = useState(false);
   const [postActivity, setPostActivity] = useState(false);
   const [steamMode, setSteamMode] = useState<SteamPlaytimeMode>('steam');
   const [saved, setSaved] = useState<GameLog | null>(null);
@@ -51,6 +53,8 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
       if (!active) return;
       setSaved(log);
       setSteamMode(log?.steamPlaytime?.mode || 'steam');
+      setFranchiseName(log?.franchiseName || '');
+      setHidden(Boolean(log?.hiddenFromStats));
       setShareOnProfile(Boolean(log?.shareOnProfile));
       setForm(log ? { title: log.title, status: log.status, hours: hoursText(log.steamPlaytime?.mode === 'additional' ? log.steamPlaytime.manualMinutes : log.playtimeMinutes),
         score: log.score, platform: log.platform, notes: log.notes, completedAt: validCompletionDate(log.completedAt) ? log.completedAt : '' }
@@ -77,9 +81,9 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
       const source = data && saved?.steamPlaytime ? { ...saved.steamPlaytime, mode: steamMode, manualMinutes: data.playtimeMinutes } : null;
       if (source) data.playtimeMinutes = totalSteamPlaytime(source);
       await saveGameLog(db, appId, uid, game.id, saved, data ? {
-        ...data, shareOnProfile, ...(source ? { steamPlaytime: source } : {}), ...(form.completedAt ? { completedAt: form.completedAt } : {}),
+        ...data, franchiseName: franchiseName.trim(), hiddenFromStats: hidden, shareOnProfile: !hidden && shareOnProfile, ...(source ? { steamPlaytime: source } : {}), ...(form.completedAt ? { completedAt: form.completedAt } : {}),
       } : null, {
-        imageUrl: game.imageUrl, username, postActivity,
+        imageUrl: game.imageUrl, username, postActivity: !hidden && postActivity,
       });
       onSaved(remove);
     } catch (failure) {
@@ -184,15 +188,22 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
                 {(form.status === 'completed' || (form.status === 'replaying' && form.completedAt)) && <label className="grid gap-1.5 text-sm sm:col-span-2">Completion date
                   <input type="date" className="anilog-control w-full sm:w-fit" value={form.completedAt} onChange={event => update('completedAt', event.target.value)} />
                 </label>}
+                <label className="grid gap-1.5 text-sm sm:col-span-2">Franchise
+                  <input maxLength={120} className="anilog-control w-full" placeholder={game.franchise || 'Automatic'} value={franchiseName} onChange={event => setFranchiseName(event.target.value)} />
+                  <span className="text-xs text-gray-400">Enter an existing or new group for Stats. Shared games show this name on your profile. Clear to reset.</span>
+                </label>
                 <label className="grid gap-1.5 text-sm sm:col-span-2">Private notes
                   <textarea rows={3} maxLength={2000} className="anilog-control w-full resize-y" value={form.notes} onChange={event => update('notes', event.target.value)} />
                 </label>
                 <div className="grid gap-2 border-t border-white/10 pt-3 sm:col-span-2">
-                  {canShare ? <label className="flex items-center gap-2 text-sm">
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={hidden} onChange={event => setHidden(event.target.checked)} /> Hide from Stats and profile
+                  </label>
+                  {hidden ? <p className="text-xs text-gray-400">Kept in your personal library. Saving turns off profile sharing for this game.</p> : canShare ? <label className="flex items-center gap-2 text-sm">
                     <input type="checkbox" checked={shareOnProfile} onChange={event => setShareOnProfile(event.target.checked)} /> Show this game on my profile
                   </label> : canShare === false && <p className="text-xs text-gray-400">Game profile sharing is unavailable on this environment.</p>}
-                  {shareOnProfile && <p className="text-xs text-gray-400">This game follows your library visibility.</p>}
-                  {hasActivity && <label className="flex items-center gap-2 text-sm">
+                  {!hidden && shareOnProfile && <p className="text-xs text-gray-400">This game follows your library visibility.</p>}
+                  {!hidden && hasActivity && <label className="flex items-center gap-2 text-sm">
                     <input type="checkbox" checked={postActivity} onChange={event => setPostActivity(event.target.checked)} /> Post this update to followers
                   </label>}
                 </div>

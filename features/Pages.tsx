@@ -103,6 +103,7 @@ import { AccountAppearance } from './AccountAppearance';
 import { resumeQueue, libraryStatusCounts, homeStatusLabel, normalizeSavedViews } from '../services/home-library';
 import { PublicProfileHeader, PublicProfileOverview, ProfileOwnerTools } from './PublicProfile';
 import { ProfileCompare } from './ProfileCompare';
+import { updateFranchise } from '../services/franchise-settings';
 import { analyze, runtimeFor, timeFor, exactTime } from '../services/analytics';
 import { formatFillerEpisodes, parseFillerEpisodes } from '../services/anime-filler';
 import { AnimeFillerEditor } from './AnimeFillerEditor';
@@ -2156,7 +2157,7 @@ export function StatsPage({ db, userId, username, gameState = { entries: [], una
   const selectedId = selectedAnimeData && profileMediaId(selectedAnimeData);
   return <>
     {gameState.unavailable && <p className="mb-4 text-sm text-amber-200" role="status">Game stats are temporarily unavailable.</p>}
-    <AnalyticsDashboard key={userId} entries={entries} userId={userId} onSelect={setSelectedAnimeData} />
+    <AnalyticsDashboard onChangeGroup={(items, change) => updateFranchise(db, appId, userId, items, change)} key={userId} entries={entries} userId={userId} onSelect={setSelectedAnimeData} />
     {selectedAnimeData && (isGameId(selectedId)
       ? <GameDetails key={selectedId} game={gameTitle(selectedId, selectedAnimeData.title)} db={db} appId={appId} uid={userId} username={username}
           onClose={() => setSelectedAnimeData(null)} onSaved={removed => {
@@ -2565,13 +2566,14 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
   const stats = useMemo(() => {
       const summary = analyze(activeTab === 'overview' ? myList : [], {}, false, { catalogue });
       const completed = summary.statuses.completed;
+      const total = myList.filter(entry => !entry.hiddenFromStats).length;
       return { 
-          total: myList.length,
+          total,
           daysWatched: (summary.minutes / 1440).toFixed(1),
           timePending: runtimeState.loading && summary.missingAnimeTime > 0,
           meanScore: summary.mean.toFixed(1),
           completed,
-          completionRate: myList.length ? Math.round((completed / myList.length) * 100) : 0
+          completionRate: total ? Math.round((completed / total) * 100) : 0
       };
   }, [activeTab, myList, catalogue, runtimeState.loading]);
 
@@ -2605,7 +2607,7 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
       </nav>
       {activeTab !== 'settings' && accountDataError && <p role="alert" className="text-sm text-rose-300">{accountDataError}</p>}
       {activeTab !== 'settings' && accountLoading && <p role="status" className="text-sm text-gray-400">Loading account data…</p>}
-      {activeTab === 'statistics' && !accountLoading && !accountDataError && <AnalyticsDashboard key={userId} entries={myList} userId={userId} onSelect={setProfileSelection} />}
+      {activeTab === 'statistics' && !accountLoading && !accountDataError && <AnalyticsDashboard onChangeGroup={(items, change) => updateFranchise(db, appId, userId, items, change)} key={userId} entries={myList} userId={userId} onSelect={setProfileSelection} />}
       {profileSelection && <AnimeDetailsModal key={profileSelection.kitsuId || profileSelection.id} anime={profileSelection} onClose={() => setProfileSelection(null)} db={db} userId={userId} ownerId={userId} username={username} />}
       {activeTab === 'overview' && !accountLoading && !accountDataError && <section className="border-b border-white/10 pb-6"><div className="flex items-center justify-between gap-4 mb-4"><h3 className="text-lg font-semibold">Library activity</h3><button onClick={() => openTab('statistics')} className="text-sm text-cyan-200 hover:text-white">View statistics</button></div><div className="grid grid-cols-2 sm:grid-cols-5 gap-3">{Object.entries(analyze(myList, {}, false, { catalogue }).statuses).map(([status, count]) => <div key={status} className="border-l-2 border-cyan-300/40 pl-3"><p className="text-2xl font-semibold">{count}</p><p className="text-xs text-gray-400 capitalize">{status === 'watching' ? 'Watching / reading' : status}</p></div>)}</div><div className="mt-5 flex flex-wrap gap-3">{myList.filter(entry => entry.status === 'watching').map(entry => <button key={entry.kitsuId || entry.id} onClick={() => setProfileSelection(entry)} className="flex items-center gap-3 text-left min-w-0 max-w-full"><img src={entry.imageUrl} alt="" className="w-10 h-14 object-cover rounded" /><span className="text-sm break-words">{entry.title}</span></button>)}</div></section>}
       
@@ -2777,7 +2779,12 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
     const visibleGames = useGameLogs(db, appId, visitor && !visitorPreview && loadedTarget?.targetUid === targetUid && !loading && !libraryPrivate && !loadError ? targetUid : null, true);
     const otherGames = visitorPreview ? (targetLibraryPublic ? gameLogs.filter(game => game.shareOnProfile) : []) : visibleGames.entries;
     const gameEntries = visitor ? otherGames : gameLogs;
-    const combinedLibrary = useMemo(() => [...list, ...gameEntries], [list, gameEntries]);
+    const profileEntries = useMemo(() => [...list, ...gameEntries], [list, gameEntries]);
+    const combinedLibrary = useMemo(() => profileEntries.filter(entry => !entry.hiddenFromStats), [profileEntries]);
+    const profileActivity = useMemo(() => {
+      const hidden = new Set(profileEntries.filter(entry => entry.hiddenFromStats).map(profileMediaId));
+      return activityData.filter(item => !hidden.has(item.animeKitsuId));
+    }, [activityData, profileEntries]);
     const showSavedFillerNotice = previewFiller && list.some((entry, index) => entry !== libraryEntries[index]);
 
     useEffect(() => {
@@ -2910,7 +2917,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
         };
     }, [combinedLibrary, catalogue, runtimeState.loading]);
 
-    const comparison = useMemo(() => compareOpen && myList ? compareProfileLibraries([...myList, ...gameLogs], combinedLibrary, catalogue) : null, [compareOpen, myList, gameLogs, combinedLibrary, catalogue]);
+    const comparison = useMemo(() => compareOpen && myList ? compareProfileLibraries([...myList, ...gameLogs].filter(entry => !entry.hiddenFromStats), combinedLibrary, catalogue) : null, [compareOpen, myList, gameLogs, combinedLibrary, catalogue]);
     const selectedOwnLog = selectedAnimeData ? comparison?.titles.find(pair => profileMediaId(pair.theirs) === profileMediaId(selectedAnimeData))?.mine : undefined;
     const modalEntry = selectedOwnLog || selectedAnimeData;
 
@@ -2938,7 +2945,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
       {(['anime', 'vn', 'characters']).includes(module) && <IdentityShowcase kind={module as 'anime' | 'vn' | 'characters'} identity={identity} />}
       {!visitor && module === 'activity' && <div className="grid lg:grid-cols-2 gap-8 border-t border-white/10 pt-7">
         <section className="min-w-0"><h2 className="text-lg font-semibold mb-4">Recent activity</h2>
-          {activityLoading ? <p className="text-sm text-gray-400">Loading activity…</p> : activityError ? <p role="alert" className="text-sm text-gray-400">{activityError}</p> : groupProgressActivity(activityData).slice(0, 5).map(item => {
+          {activityLoading ? <p className="text-sm text-gray-400">Loading activity…</p> : activityError ? <p role="alert" className="text-sm text-gray-400">{activityError}</p> : groupProgressActivity(profileActivity).slice(0, 5).map(item => {
             const media = activityTitle(item);
             return <div key={item.id} className="flex gap-3 py-3 border-b border-white/10 min-w-0">
               {item.animeImageUrl && <img src={item.animeImageUrl} alt="" loading="lazy" decoding="async" className="w-9 h-12 rounded object-cover shrink-0" />}
@@ -2951,9 +2958,9 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
               </div>
             </div>;
           })}
-          {!activityLoading && !activityError && !activityData.length && <p className="text-sm text-gray-500">No recent activity.</p>}
+          {!activityLoading && !activityError && !profileActivity.length && <p className="text-sm text-gray-500">No recent activity.</p>}
         </section>
-        <section className="min-w-0"><h2 className="text-lg font-semibold mb-4">Activity</h2><div className="overflow-x-auto">{!activityLoading && !activityError && <ActivityHeatmap data={activityData} />}</div><p className="text-xs text-gray-500 mt-3">Based on the most recent 20 activity events.</p></section>
+        <section className="min-w-0"><h2 className="text-lg font-semibold mb-4">Activity</h2><div className="overflow-x-auto">{!activityLoading && !activityError && <ActivityHeatmap data={profileActivity} />}</div><p className="text-xs text-gray-500 mt-3">Based on the most recent 20 activity events.</p></section>
       </div>}
       </React.Fragment>)}
     </div>}
@@ -2978,7 +2985,12 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
                     </div>
                 </div>
             )}
-    {tab === 'stats' && !libraryPrivate && !loadError && (loading ? <p role="status" className="py-12 text-gray-400">Loading statistics…</p> : <AnalyticsDashboard key={targetUid} entries={combinedLibrary} userId={targetUid} title={visitor ? `${targetUsername}'s Statistics` : 'Your Stats'} editableGroups={!visitor} onSelect={openEntry} />)}
+    {tab === 'stats' && !libraryPrivate && !loadError && (loading ? <p role="status" className="py-12 text-gray-400">Loading statistics…</p> : <AnalyticsDashboard key={targetUid} entries={visitor ? combinedLibrary : profileEntries}
+      onChangeGroup={visitor ? undefined : async (items, change) => {
+        await updateFranchise(db, appId, targetUid, items, change);
+        const ids = new Set(items.map(item => item.id));
+        setList(previous => previous.map(entry => ids.has(entry.id) ? { ...entry, ...change } : entry));
+      }} userId={targetUid} title={visitor ? `${targetUsername}'s Statistics` : 'Your Stats'} editableGroups={!visitor} onSelect={openEntry} />)}
     {compareOpen && (compareError
         ? <div role="alert" className="stats-panel flex flex-wrap items-center gap-3 text-sm text-rose-200">{compareError}
             <button type="button" className="anilog-control" onClick={() => setCompareAttempt(value => value + 1)}>Retry comparison</button>

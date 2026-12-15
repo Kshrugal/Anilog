@@ -44,7 +44,7 @@ function other(id: string, title: string, details: GameDetails): GameTitle {
 }
 
 // Starter catalogue. Steam entries use their store AppID and direct artwork URLs.
-export const gameCatalogue: GameTitle[] = [
+const titles: GameTitle[] = [
   steam(1902690, 'Fate/Samurai Remnant', { ...fate, platforms: 'PC · PlayStation · Switch',
     synopsis: 'An action RPG set in Edo, where swordsman Miyamoto Iori and Saber fight in a new Holy Grail War.' }),
   other('fate-grand-order', 'Fate/Grand Order', { ...fate, platforms: 'iOS · Android', synonyms: ['FGO'],
@@ -97,6 +97,8 @@ export const gameCatalogue: GameTitle[] = [
   steam(477160, 'Human Fall Flat'),
 ];
 
+// Keep discovery independent of the order in which titles were added.
+export const gameCatalogue = titles.sort((a, b) => a.title.localeCompare(b.title, 'en', { numeric: true, sensitivity: 'base' }));
 const catalogueById = new Map(gameCatalogue.map(game => [game.id, game]));
 
 export function gameTitle(id: string, title: string): GameTitle {

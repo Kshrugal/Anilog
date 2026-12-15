@@ -169,3 +169,36 @@ test('a saved game completion date requires a real calendar date', () => {
   assert.equal(helpers.validCompletionDate('2025-02-29'), false);
   assert.equal(helpers.validCompletionDate('0000-01-01'), false);
 });
+
+test('hidden games leave every stats view and only owners get restore controls', () => {
+  const hidden = { id: 'game:steam:123', title: 'Private game', hiddenFromStats: true,
+    mediaType: 'game', status: 'completed', score: 10, playtimeMinutes: 1000, completedAt: '2025-04-01' };
+  assert.deepEqual(analyze([...entries, hidden]), analyze(entries));
+  for (const tab of ['overview', 'ratings', 'timeline', 'franchises']) {
+    assert.doesNotMatch(render(tab, 'game', [hidden], { editableGroups: false }), /Private game|Restore|Hide from Stats/);
+  }
+  assert.match(render('franchises', 'all', [hidden]), /Restore/);
+});
+
+test('custom games join existing series across formats without a duplicate ranking', () => {
+  const game = { id: 'game:steam:777', title: 'An unrelated display title', mediaType: 'game', franchiseName: 'naruto', playtimeMinutes: 35 };
+  const show = { id: 'anilist:20', title: 'Naruto', durationMinutes: 24, watchedEpisodes: 2, status: 'watching' };
+  for (const grouping of ['franchise', 'universe']) {
+    const result = analyze([game, show], {}, false, { grouping });
+    assert.equal(result.groups.length, 1);
+    assert.equal(result.groups[0].minutes, 83);
+    assert.equal(result.groups[0].name, 'Naruto');
+  }
+  assert.equal(analyze([{ ...game, franchiseName: '' }, show]).groups.length, 2);
+});
+
+test('game browsing is alphabetical while search keeps title and franchise matches', async () => {
+  const url = code => 'data:text/javascript;base64,' + Buffer.from(compile(code)).toString('base64');
+  const search = url(await readFile(new URL('../services/title-search.ts', import.meta.url), 'utf8'));
+  const catalogue = await readFile(new URL('../services/game-catalogue.ts', import.meta.url), 'utf8');
+  const { gameCatalogue, searchGames } = await import(url(catalogue.replace('./title-search', search)));
+  const titles = gameCatalogue.map(item => item.title);
+  assert.deepEqual(titles, [...titles].sort(new Intl.Collator('en', { numeric: true, sensitivity: 'base' }).compare));
+  assert.ok(searchGames('Persona').length >= 3);
+  assert.ok(searchGames('FGO').some(game => game.title === 'Fate/Grand Order'));
+});

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { BarChart3, CalendarDays, ChevronDown, Pencil, RotateCcw, Search, Settings2, Star, X, Clock3, Layers3, Check, BookOpen, Tv, Gamepad2 } from 'lucide-react';
 import { analyticsMedia, analyze, entryId, exactTime, gameBacklog, statusOf, type LibraryEntry } from '../services/analytics';
 import { useFranchiseCatalogue } from './useFranchiseCatalogue';
+import type { FranchiseChange } from '../services/franchise-settings';
 import { StatsRatings } from './StatsInsights';
 
 const hours = (minutes: number) => minutes > 0 && minutes < 6 ? exactTime(minutes) : `${(minutes / 60).toLocaleString(undefined, { maximumFractionDigits: 1 })}h`;
@@ -68,7 +69,7 @@ function GameBacklog({ entries, minutesFor, renderEntries }: {
   </section>;
 }
 
-export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your Stats', editableGroups = true }: { entries: LibraryEntry[]; userId: string; onSelect: (entry: LibraryEntry) => void; title?: string; editableGroups?: boolean }) {
+export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your Stats', editableGroups = true, onChangeGroup }: { onChangeGroup?: (items: LibraryEntry[], change: FranchiseChange) => Promise<void>; entries: LibraryEntry[]; userId: string; onSelect: (entry: LibraryEntry) => void; title?: string; editableGroups?: boolean }) {
   const preferencesKey = `anilog:stats-view:${userId}`;
   const [savedPreferences] = useState(() => {
     if (!editableGroups) return null;
@@ -79,7 +80,9 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
   });
   const [tab, setTab] = useState('overview');
   const [grouping, setGrouping] = useState<'franchise' | 'universe'>(savedPreferences?.grouping === 'franchise' ? 'franchise' : 'universe');
-  const { catalogue, state: catalogueState, retry: retryCatalogue } = useFranchiseCatalogue(entries);
+  const visibleEntries = useMemo(() => entries.filter(entry => !entry.hiddenFromStats), [entries]);
+  const hidden = useMemo(() => editableGroups ? entries.filter(entry => entry.hiddenFromStats) : [], [editableGroups, entries]);
+  const { catalogue, state: catalogueState, retry: retryCatalogue } = useFranchiseCatalogue(visibleEntries);
   const [format, setFormat] = useState<string>(formats.includes(savedPreferences?.format) ? savedPreferences.format : 'all');
   const [repeats, setRepeats] = useState(savedPreferences?.repeats === true);
   const [gameStatus, setGameStatus] = useState('all');
@@ -90,7 +93,7 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
   const [editing, setEditing] = useState<LibraryEntry | null>(null);
   const [groupDraft, setGroupDraft] = useState('');
   const [storageError, setStorageError] = useState('');
-  const [overrides, setOverrides] = useState<Record<string, string>>(() => {
+  const [overrides] = useState<Record<string, string>>(() => {
     if (!editableGroups) return {};
     try { const parsed = JSON.parse(localStorage.getItem(`anilog:franchises:${userId}`) || '{}'); return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? Object.fromEntries(Object.entries(parsed).filter(([, value]) => typeof value === 'string')) as Record<string, string> : {}; } catch { return {}; }
   });
@@ -118,7 +121,7 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
     setGameStatus('all');
     setYear('all');
   }
-  const filtered = useMemo(() => entries.filter(e => format === 'all' || analyticsMedia(e) === format), [entries, format]);
+  const filtered = useMemo(() => visibleEntries.filter(e => format === 'all' || analyticsMedia(e) === format), [visibleEntries, format]);
   const stats = useMemo(() => analyze(filtered, overrides, repeats, { catalogue, grouping }), [filtered, overrides, repeats, catalogue, grouping]);
   const groups = useMemo(() => stats.groups.filter(g => `${g.name} ${g.entries.map(e => e.title).join(' ')}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())).sort((a, b) => metric === 'titles' ? b.entries.length - a.entries.length : metric === 'score' ? average(b.scores) - average(a.scores) : b.minutes - a.minutes), [stats, query, metric]);
   const timePending = catalogueState.loading && stats.missingAnimeTime > 0;
@@ -151,12 +154,27 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
     ...(format === 'game' && playedGames.length ? [{ label: 'Median logged playtime', value: exactTime(medianPlaytime), Icon: BarChart3 }] : []),
     { label: 'Mean score', value: stats.rated ? stats.mean.toFixed(2) : '—', Icon: Star },
   ];
-  const saveGroup = (reset = false) => {
-    const next = { ...overrides };
-    if (reset) delete next[entryId(editing)]; else if (groupDraft.trim()) next[entryId(editing)] = groupDraft.trim().slice(0, 120); else return;
-    setOverrides(next); setEditing(null);
-    try { localStorage.setItem(`anilog:franchises:${userId}`, JSON.stringify(next)); setStorageError(''); } catch { setStorageError('Grouping changes are temporary because browser storage is unavailable.'); }
-  };
+  const [busy, setBusy] = useState(false);
+  const [hiding, setHiding] = useState<LibraryEntry[]>([]);
+  const [hiddenSearch, setHiddenSearch] = useState('');
+  async function changeGroup(items: LibraryEntry[], change: FranchiseChange) {
+    if (!editableGroups || !onChangeGroup || busy) return;
+    setBusy(true);
+    setStorageError('');
+    try {
+      await onChangeGroup(items, change);
+      setEditing(null);
+      setHiding([]);
+    } catch {
+      setStorageError(items.length > 250 ? 'Use the media filter to hide up to 250 titles at once.' : 'Could not save these changes. Refresh your library and try again.');
+    } finally { setBusy(false); }
+  }
+  function dismissEditor() {
+    if (busy) return;
+    setStorageError('');
+    setEditing(null);
+    setHiding([]);
+  }
   const titleList = (items: LibraryEntry[], showDate = false, showPlaytime = false) => <div className="divide-y divide-white/10">
     {items.map(entry => {
       const score = Number(entry.score);
@@ -266,7 +284,17 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
     {tab === 'franchises' && <section className="stats-panel space-y-3">
       <div className="stats-panel-heading"><h2>Franchise rankings</h2><span>{grouping === 'universe' ? countLabel(groups.length, 'universe') : `${groups.length.toLocaleString()} series`}</span></div>
       <div className="stats-controls"><label className="anilog-search-field"><Search size={16} aria-hidden="true" /><input aria-label="Search franchises" placeholder="Search franchises or titles" className={input} value={query} onChange={e => setQuery(e.target.value)} /></label><select aria-label="Rank franchises by" value={metric} onChange={e => setMetric(e.target.value)} className={input}><option value="time">Time invested</option><option value="titles">Title count</option><option value="score">Mean score</option></select></div>
-      {storageError && <p role="alert" className="text-amber-300 text-sm">{storageError}</p>}
+      {editableGroups && hidden.length > 0 && <details className="stats-disclosure text-sm">
+        <summary>Hidden from Stats and profile · {hidden.length}</summary>
+        <div className="px-4 pb-4 space-y-2">
+          <p className="text-xs text-gray-300">Restored titles follow your library visibility. For games, turn sharing back on separately in the game log.</p>
+          {hidden.length > 6 && <input className="anilog-control w-full" type="search" aria-label="Find hidden titles" placeholder="Find hidden titles" value={hiddenSearch} onChange={e => setHiddenSearch(e.target.value)} />}
+          <div className="max-h-72 overflow-y-auto divide-y divide-white/10">{hidden.filter(e => hidden.length <= 6 || e.title.toLowerCase().includes(hiddenSearch.toLowerCase())).map(e =>
+            <div key={entryId(e)} className="flex items-center justify-between gap-3 py-2"><span className="min-w-0 break-words">{e.title} <small className="text-gray-400">{mediaLabels[analyticsMedia(e)]}</small></span>
+              <button className="anilog-control shrink-0" disabled={busy} onClick={() => changeGroup([e], { hiddenFromStats: false })}>Restore</button></div>)}</div>
+        </div>
+      </details>}
+      {storageError && !editing && !hiding.length && <p role="alert" className="text-amber-300 text-sm">{storageError}</p>}
       {groups.map(g => <details key={g.id} className="stats-franchise">
         <summary className="stats-franchise-heading">
           <ChevronDown size={15} className="stats-franchise-chevron shrink-0" aria-hidden="true" />
@@ -278,6 +306,7 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
           <span className="text-sm font-semibold shrink-0 text-right tabular-nums">{g.minutes || !g.unknownTimeCount ? hours(g.minutes) : 'Unlogged'}{g.unknownTimeCount > 0 && <span className="block text-[11px] font-normal text-amber-200 mt-1">{g.unknownTimeCount} missing time</span>}</span>
         </summary>
         <div className="px-2 sm:px-4 pb-3">
+          {editableGroups && <button type="button" className="anilog-control mb-3" onClick={event => { setEditorTrigger(event.currentTarget); setHiding(g.entries); }}>Hide from Stats and profile</button>}
           {g.franchises.length > 1 && <p className="text-xs text-gray-400 mb-3">{g.franchises.join(' · ')}</p>}
           {g.minutesByMedia.game > 0 && Object.values(g.minutesByMedia).filter(minutes => minutes > 0).length > 1 &&
             <dl aria-label="Time by media" className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-300">
@@ -287,12 +316,12 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
           {g.entries.map(e => { const time = stats.times[entryId(e)]; return <div key={entryId(e)} className="flex gap-1 sm:gap-2 items-center border-t border-white/10">
             <div className="flex-1 min-w-0">{titleList([e])}</div>
             <span title={time.basis} className={`text-xs whitespace-nowrap tabular-nums ${time.unknown ? 'text-amber-200/80' : 'text-gray-300'}`}>{time.unknown ? analyticsMedia(e) !== 'anime' ? 'Not logged' : 'Unknown' : exactTime(time.minutes)}</span>
-            {editableGroups && <button className="grid size-10 place-items-center rounded-lg text-gray-300 hover:bg-white/5 hover:text-white shrink-0" title="Edit franchise group" aria-label={`Edit group for ${e.title}`} onClick={event => { setEditorTrigger(event.currentTarget); setEditing(e); setGroupDraft(overrides[entryId(e)] || g.name); }}><Pencil size={15} /></button>}
+            {editableGroups && <button className="grid size-10 place-items-center rounded-lg text-gray-300 hover:bg-white/5 hover:text-white shrink-0" title="Edit franchise group" aria-label={`Edit group for ${e.title}`} onClick={event => { setEditorTrigger(event.currentTarget); setEditing(e); setGroupDraft((e.franchiseName ?? overrides[entryId(e)]) || g.name); }}><Pencil size={15} /></button>}
           </div>; })}
           <details className="mt-3 text-xs text-gray-400"><summary className="cursor-pointer py-2">Grouping evidence</summary><div className="divide-y divide-white/5">{g.entries.map(e => { const membership = stats.memberships[entryId(e)]; return <div key={entryId(e)} className="py-3 space-y-1"><p className="text-gray-200">{e.title}</p><p>{membership.basis}{membership.creators.length ? ` · ${membership.creators.join(', ')}` : ''}</p>{membership.source && <a href={membership.source} target="_blank" rel="noreferrer" className="text-cyan-300 underline">Source</a>}</div>; })}</div></details>
         </div>
       </details>)}{!groups.length && <p className="text-gray-400 py-4">No matching franchises.</p>}
-      <details className="stats-disclosure text-xs"><summary>How rankings work</summary><p className="px-4 pb-3 text-gray-300">Only saved library entries contribute to totals.{editableGroups ? ' Custom group edits stay in this browser.' : ''}</p></details>
+      <details className="stats-disclosure text-xs"><summary>How rankings work</summary><p className="px-4 pb-3 text-gray-300">Only saved library entries contribute to totals.{editableGroups ? ' Custom names follow each title’s sharing settings.' : ''}</p></details>
     </section>}
     {tab === 'timeline' && <section className="stats-panel space-y-4">
       <div className="stats-panel-heading">
@@ -320,20 +349,34 @@ export function AnalyticsDashboard({ entries, userId, onSelect, title = 'Your St
     <details className="stats-disclosure text-xs text-gray-300"><summary>Counting & estimates</summary><div className="space-y-3 px-4 pb-4 leading-relaxed max-w-3xl">
       <p>Completed anime counts each distinct anime marked Completed. Verified AniList and Kitsu records for the same release count once. Separately catalogued seasons, films, and specials each count as a title. Manga, visual novels, and games have their own counters. Library mix and Timeline show saved entries.</p>
       {stats.completedAnimeListings !== stats.completedAnime && <p>{stats.completedAnimeListings.toLocaleString()} completed anime entries correspond to {countLabel(stats.completedAnime, 'distinct anime title')} after matching catalogue IDs.</p>}
-      <p>Grouping uses AniList source, adaptation, sequel and spin-off relationships, official VNDB relations, exact provider mappings, and reviewed franchise aliases. Universe view includes larger umbrellas such as TYPE-MOON; Series view separates Fate, Tsukihime and its other branches. Reviewed game identities join the same franchise and universe totals. External catalogue entries are relationship context only and never add untracked titles or time.</p>
-      <p>Original creators and VN developers provide supporting evidence. A shared director, animation studio, composer, character cameo or generic OTHER relationship never automatically merges franchises. Unconfirmed title fallbacks remain explicitly identified under Grouping evidence; catalogue coverage is not a guarantee of perfect taxonomy. {editableGroups ? 'Custom grouping overrides stay in this browser and do not alter the saved library.' : 'This public view does not apply a visitor’s personal grouping overrides.'}</p>
+      <p>Grouping uses AniList source, adaptation, sequel and spin-off relationships, official VNDB relations, exact provider mappings, and reviewed franchise aliases. Universe view brings related series together. Series view separates the individual branches. Reviewed game identities join the same franchise and universe totals. External catalogue entries are relationship context only and never add untracked titles or time.</p>
+      <p>Original creators and VN developers provide supporting evidence. A shared director, animation studio, composer, character cameo or generic OTHER relationship never automatically merges franchises. Unconfirmed title fallbacks remain explicitly identified under Grouping evidence; catalogue coverage is not a guarantee of perfect taxonomy. {editableGroups ? 'Save a custom name to use it across devices and on shared titles.' : 'This public view does not apply a visitor’s personal grouping overrides.'}</p>
       <p>The old title-based counter would group your completed anime into {stats.legacyCompletedGroups} series. This figure is shown for comparison.</p>
       <p>Anime time uses each listing’s catalogue runtime and episode count, with saved duration metadata only when the catalogue is missing a runtime. Completed finished listings count their full episode total; in-progress listings count recorded episodes only. Airing shows never add future unaired episodes. Series use the catalogue’s general per-episode duration, so unusual-length episodes, skipped credits, and unlogged rewatches can differ from actual viewing time. There is no universal 24-minute assumption. {repeats ? 'Logged repeat counts add full known finished anime episode totals.' : 'Rewatches are excluded unless enabled above.'}</p>
       <p>Game time uses saved playtime. Playing and Replaying both count as in progress. A game appears on the completion timeline once it has a saved finish date and is marked Completed.</p>
       <p>Visual-novel time uses logged playtime only, never reading percentage or guessed length. {stats.missingVnTime} non-planned novels have no logged hours. Ratings exclude zero, invalid and out-of-range values; decimal scores stay exact. Histogram bins are (0,1], (1,2], and so on.</p>
     </div></details>
-    {editing && <FranchiseEditor returnFocus={editorTrigger} onDismiss={() => setEditing(null)}>
-      <form onSubmit={e => { e.preventDefault(); saveGroup(); }} className="p-5 space-y-4">
-        <div className="flex justify-between gap-3"><h2 className="font-semibold">Franchise group</h2><button type="button" onClick={() => setEditing(null)} aria-label="Close group editor"><X size={18} /></button></div>
+    {hiding.length > 0 && <FranchiseEditor returnFocus={editorTrigger} onDismiss={dismissEditor}>
+      <div className="p-5 space-y-4">
+        <h2 className="font-semibold">Hide {countLabel(hiding.length, 'title')} from Stats and profile?</h2>
+        <ul className="max-h-48 overflow-auto text-sm text-gray-300">{hiding.map(e => <li key={entryId(e)} className="break-words">{e.title}</li>)}</ul>
+        <p className="text-sm text-gray-300">These titles stay in your library. They won’t count toward totals or appear on your profile or Compare. Past Social posts stay visible.</p>
+        {hiding.some(e => analyticsMedia(e) === 'game') && <p className="text-sm text-gray-300">Game sharing will turn off. Steam sync continues.</p>}
+        {storageError && <p role="alert">{storageError}</p>}
+        <div className="flex justify-end gap-2"><button className="anilog-control" disabled={busy} onClick={dismissEditor}>Cancel</button>
+          <button className="anilog-control !bg-white !text-black" disabled={busy} onClick={() => changeGroup(hiding, { hiddenFromStats: true })}>{busy ? 'Saving…' : 'Hide'}</button></div>
+      </div>
+    </FranchiseEditor>}
+    {editing && !hiding.length && <FranchiseEditor returnFocus={editorTrigger} onDismiss={dismissEditor}>
+      <form onSubmit={e => { e.preventDefault(); if (groupDraft.trim()) changeGroup([editing], { franchiseName: groupDraft.trim() }); }} className="p-5 space-y-4">
+        <div className="flex justify-between gap-3"><h2 className="font-semibold">Franchise group</h2><button type="button" onClick={dismissEditor} aria-label="Close group editor"><X size={18} /></button></div>
         <p className="text-sm text-gray-400 break-words">{editing.title}</p>
+        <p className="text-sm text-gray-300">Choose an existing group or type a new name. It applies to both views and is visible wherever you share this title.</p>
         <input autoFocus required maxLength={120} aria-label="Franchise name" list="franchise-names" value={groupDraft} onChange={e => setGroupDraft(e.target.value)} className={`${input} w-full`} />
         <datalist id="franchise-names">{[...new Set(stats.groups.map(g => g.name))].map(name => <option key={name} value={name} />)}</datalist>
-        <div className="flex justify-between gap-3"><button type="button" onClick={() => saveGroup(true)} className={`${button} flex gap-2 items-center text-gray-400`}><RotateCcw size={15} />Reset</button><button type="submit" className={`${button} bg-cyan-300 text-black flex gap-2 items-center`}><Check size={15} />Save group</button></div>
+        <button type="button" className="stats-link text-sm" disabled={busy} onClick={() => setHiding([editing])}>Hide this title from Stats and profile</button>
+        {storageError && <p role="alert">{storageError}</p>}
+        <div className="flex justify-between gap-3"><button type="button" disabled={busy} onClick={() => changeGroup([editing], { franchiseName: '' })} className={`${button} flex gap-2 items-center text-gray-400`}><RotateCcw size={15} />Reset</button><button type="submit" disabled={busy || !groupDraft.trim()} className={`${button} bg-cyan-300 text-black flex gap-2 items-center`}><Check size={15} />Save group</button></div>
       </form>
     </FranchiseEditor>}
   </div>;

@@ -119,7 +119,21 @@ function countCompletedAnime(entries: LibraryEntry[], catalogue: Catalogue = {})
 }
 
 export function analyze(entries: LibraryEntry[], overrides: Record<string, string> = {}, repeats = false, options: { catalogue?: Catalogue; grouping?: 'franchise' | 'universe' } = {}) {
+  entries = entries.filter(entry => !entry.hiddenFromStats);
   const memberships = resolveMemberships(entries, options.catalogue);
+  const universe = options.grouping !== 'franchise';
+  // An explicit assignment can join an existing group, but ambiguous names
+  // must never silently merge unrelated catalogue identities.
+  const targets = new Map<string, { key: string; name: string } | null>();
+  for (const membership of Object.values(memberships)) {
+    const name = universe ? membership.universe : membership.franchise;
+    const key = universe ? membership.universeKey : membership.franchiseKey;
+    for (const alias of universe ? [name, membership.franchise] : [name]) {
+      const label = alias.trim().toLowerCase();
+      if (!targets.has(label)) targets.set(label, { key, name });
+      else if (targets.get(label)?.key !== key) targets.set(label, null);
+    }
+  }
   const groups = new Map<string, { id: string; name: string; entries: LibraryEntry[]; minutes: number; unknownTimeCount: number; completed: number; scores: number[]; franchises: string[]; minutesByMedia: Partial<Record<ReturnType<typeof analyticsMedia>, number>> }>();
   const times: Record<string, ReturnType<typeof timeFor>> = {};
   const statuses: Record<string, number> = { watching: 0, completed: 0, planned: 0, paused: 0, dropped: 0 };
@@ -150,10 +164,10 @@ export function analyze(entries: LibraryEntry[], overrides: Record<string, strin
     const score = finite(entry.score);
     if (score > 0 && score <= 10) { scores.push(score); buckets[Math.max(0, Math.ceil(score) - 1)].push(entry); }
     const membership = memberships[entryId(entry)];
-    const custom = overrides[entryId(entry)]?.trim();
-    const universe = options.grouping !== 'franchise';
-    const name = custom || (universe ? membership.universe : membership.franchise);
-    const key = custom ? `custom:${custom.toLocaleLowerCase()}` : universe ? membership.universeKey : membership.franchiseKey;
+    const custom = (entry.franchiseName ?? overrides[entryId(entry)])?.trim();
+    const target = custom && targets.get(custom.toLowerCase());
+    const name = target?.name || custom || (universe ? membership.universe : membership.franchise);
+    const key = target?.key || (custom ? `custom:${custom.toLowerCase()}` : universe ? membership.universeKey : membership.franchiseKey);
     const group = groups.get(key) || { id: key, name, entries: [], minutes: 0, unknownTimeCount: 0, completed: 0, scores: [], franchises: [], minutesByMedia: {} };
     if (!group.franchises.includes(membership.franchise)) group.franchises.push(membership.franchise);
     group.minutesByMedia[media] = (group.minutesByMedia[media] || 0) + time.minutes;

@@ -20,6 +20,8 @@ export type GameLog = {
   updatedAt: number;
   completedAt?: string;
   shareOnProfile?: boolean;
+  hiddenFromStats?: boolean;
+  franchiseName?: string;
   steamPlaytime?: SteamPlaytime;
 };
 
@@ -81,9 +83,9 @@ export async function saveGameLog(db: Firestore, appId: string, uid: string, id:
     if (next) transaction.set(ref, { ...next, updatedAt });
     else transaction.delete(ref);
 
-    if (next?.shareOnProfile) {
+    if (next?.shareOnProfile && !next.hiddenFromStats) {
       const { title, mediaType, status, score, playtimeMinutes, completedAt } = next;
-      transaction.set(published, { title, mediaType, status, score, playtimeMinutes, updatedAt, ...(completedAt ? { completedAt } : {}) });
+      transaction.set(published, { title, mediaType, status, score, playtimeMinutes, updatedAt, ...(next.franchiseName ? { franchiseName: next.franchiseName } : {}), ...(completedAt ? { completedAt } : {}) });
     } else if (current?.shareOnProfile) transaction.delete(published);
 
     if (activityRef) transaction.set(activityRef, {

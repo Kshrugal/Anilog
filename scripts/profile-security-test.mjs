@@ -72,6 +72,16 @@ try {
   await denied(updateDoc(doc(owner.firestore(), `${userPath}/publicLibrary/anilist:20`), { notes: 'leak' }));
   await denied(updateDoc(doc(owner.firestore(), `${userPath}/publicLibrary/anilist:20`), { personalTags: ['leak'] }));
   const narutoPublic = client => doc(client.firestore(), `${userPath}/publicLibrary/anilist:20`);
+  for (const path of [projectionPath, `${userPath}/publicLibrary/anilist:20`]) {
+    const ref = doc(owner.firestore(), path);
+    if (path === projectionPath) await allowed(setDoc(ref, sharedGame));
+    await allowed(updateDoc(ref, { franchiseName: 'My series' }));
+    assert.equal((await allowed(getDoc(doc(guest.firestore(), path)))).get('franchiseName'), 'My series');
+    await denied(updateDoc(doc(stranger.firestore(), path), { franchiseName: 'Other' }));
+    for (const franchiseName of [' ', 'x'.repeat(121), { notes: 'secret' }, 42]) await denied(updateDoc(ref, { franchiseName }));
+    await denied(updateDoc(ref, { hiddenFromStats: true }));
+    if (path === projectionPath) await allowed(deleteDoc(ref));
+  }
   await denied(updateDoc(narutoPublic(owner), { skipFillerOnRewatches: true }));
   for (const patch of [
     { skippedAnimeFiller: { notes: 'leak' } }, { skippedAnimeFiller: '26, note' }, { skippedAnimeFiller: '26, 0' },

@@ -69,7 +69,12 @@ Public statistics receive only the target profile's already-authorized library.
 The private-library gate also guards statistics, media dialogs, and cover art.
 Visitors can explore filters and estimates but cannot edit grouping overrides.
 Personal browser overrides are not applied to somebody else's public statistics.
-An owner's existing local overrides remain independent from account/library data.
+Legacy browser overrides stay local until explicitly saved. New assignments follow the
+title’s library visibility. A unique group name joins its existing ranking. Hiding
+applies to the selected saved listings across media filters. It excludes them from
+Stats and profiles and removes their shared copies. Restoring games requires a
+separate opt-in to share again. Steam sync and personal tracking continue.
+Existing Social posts and separately curated showcases are independent.
 
 ## Sources
 

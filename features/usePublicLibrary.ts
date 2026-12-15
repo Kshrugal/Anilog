@@ -22,7 +22,7 @@ export function usePublicLibrary(db: any, appId: string, uid: string) {
           published = new Map(existing.docs.map(d => [d.id, d.data()]));
         }
         if (!active) return;
-        const rows = snapshot.docs.map(d => ({ id: d.id, entry: { kitsuId: d.id, ...d.data() } }));
+        const rows = snapshot.docs.filter(d => !d.data().hiddenFromStats).map(d => ({ id: d.id, entry: { kitsuId: d.id, ...d.data() } }));
         const old = published;
         const project = (includeFiller: boolean) => new Map(rows.map(({ id, entry }) => [id, publicLibraryEntry(entry, includeFiller)]));
         const sync = async (desired: Map<string, Record<string, any>>) => {
