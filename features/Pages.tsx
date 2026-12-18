@@ -25,7 +25,6 @@ import {
   getDocs,
   limit,
   serverTimestamp,
-  writeBatch,
   orderBy,
   addDoc,
   deleteDoc,
@@ -121,6 +120,9 @@ import { GameDetails } from './GameDetails';
 import { GameLibrary, gameGrid } from './GameLibrary';
 import { gameCatalogue, gameTitle, searchGames, type GameTitle } from '../services/game-catalogue';
 import { gameLibraryQuery, sharedGames } from '../services/game-library';
+import { GamePrivacy } from './GamePrivacy';
+import { ActivityHeatmap } from './ActivityHeatmap';
+import { updateSelection, type BulkAction } from '../services/bulk-library';
 import { useGameLogs, type GameEntry } from './useGameLogs';
 
 export function AuthPage({ db, setPage, showToast, onContinueGuest }) {
@@ -240,6 +242,7 @@ export function HomePage({ db, userId, username, showToast, gameLogs = [] as Gam
   
   // Decider Modal
   const [showDecider, setShowDecider] = useState(false);
+  const closeDecider = useCallback(() => setShowDecider(false), []);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
   const [savedViews, setSavedViews] = useState(() => {
@@ -354,24 +357,29 @@ export function HomePage({ db, userId, username, showToast, gameLogs = [] as Gam
     setStatusFilter(view.config.statusFilter); setMediaFilter(view.config.mediaFilter); setCollectionFilter(view.config.collectionFilter); setTagFilter(view.config.tagFilter); setSortBy(view.config.sortBy); setViewMode(view.config.viewMode);
   };
 
-  const runBulkUpdate = async (changes) => {
-    if (!selectedIds.length) return;
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const selected = useMemo(() => filteredList.filter(entry => selectedIds.includes(entry.id)), [filteredList, selectedIds]);
+  const gameCount = selected.filter(entry => isGameId(entry.id)).length;
+  const runBulkUpdate = async (action: BulkAction) => {
+    if (bulkBusy || !selected.length || selected.length > 100) return;
+    setBulkBusy(true);
     try {
-      const batch = writeBatch(db);
-      selectedIds.forEach(id => batch.update(doc(db, `artifacts/${appId}/public/data/users/${userId}/animeList/${id}`), { ...changes, updatedAt: Date.now() }));
-      await batch.commit();
-      showToast(`Updated ${selectedIds.length} ${selectedIds.length === 1 ? 'title' : 'titles'}.`);
+      await updateSelection(db, appId, userId, selected, action);
+      showToast(`Updated ${selected.length} ${selected.length === 1 ? 'title' : 'titles'}.`);
       setSelectedIds([]); setSelectionMode(false);
-    } catch (error) { console.error(error); showToast('Bulk update failed. Nothing was changed.', 'error'); }
+    } catch (error) {
+      console.error(error);
+      showToast('Could not update the selection. Check for changes and try again.', 'error');
+    } finally { setBulkBusy(false); }
   };
 
   const libraryCards = useMemo(() => filteredList.map((anime) => (
-                    <div key={anime.id} className="relative">{selectionMode && anime.mediaType !== 'game' && <button onClick={() => setSelectedIds(current => current.includes(anime.id) ? current.filter(id => id !== anime.id) : [...current, anime.id])} aria-label={"Select " + anime.title} aria-pressed={selectedIds.includes(anime.id)} className={`absolute left-2 top-2 z-30 grid h-7 w-7 place-items-center rounded-md border text-xs font-black shadow-lg ${selectedIds.includes(anime.id) ? 'border-blue-400 bg-blue-500 text-white' : 'border-white/30 bg-black/70 text-transparent'}`}>✓</button>}<AnimeCard
+                    <div key={anime.id} className="relative">{selectionMode && <button onClick={() => setSelectedIds(current => current.includes(anime.id) ? current.filter(id => id !== anime.id) : [...current, anime.id])} aria-label={"Select " + anime.title} aria-pressed={selectedIds.includes(anime.id)} className={`absolute left-2 top-2 z-30 grid h-7 w-7 place-items-center rounded-md border text-xs font-black shadow-lg ${selectedIds.includes(anime.id) ? 'border-blue-400 bg-blue-500 text-white' : 'border-white/30 bg-black/70 text-transparent'}`}>✓</button>}<AnimeCard
                         key={anime.id}
                         anime={anime}
                         catalogueMeta={anime.mediaType === 'game' ? { mediaLabel: 'Game' } : undefined}
-                        onCardClick={() => selectionMode && anime.mediaType !== 'game' ? setSelectedIds(current => current.includes(anime.id) ? current.filter(id => id !== anime.id) : [...current, anime.id]) : setSelectedAnimeKitsuId(anime.kitsuId)}
-                        onQuickIncrement={anime.status === 'watching' ? () => handleQuickIncrement(anime) : undefined}
+                        onCardClick={() => selectionMode ? setSelectedIds(current => current.includes(anime.id) ? current.filter(id => id !== anime.id) : [...current, anime.id]) : setSelectedAnimeKitsuId(anime.kitsuId)}
+                        onQuickIncrement={!selectionMode && anime.status === 'watching' ? () => handleQuickIncrement(anime) : undefined}
                         incrementPending={pendingProgress.includes(String(anime.id))}
                         viewMode={viewMode === 'journal' ? 'list' : viewMode}
                     /></div>
@@ -379,7 +387,7 @@ export function HomePage({ db, userId, username, showToast, gameLogs = [] as Gam
 
   const gridVariants = { hidden: { opacity: 0 }, show: { opacity: 1 } };
 
-  const plannedList = myList.filter(a => a.status === 'planned');
+  const plannedList = useMemo(() => profileLibrary(personalLibrary, mediaFilter, 'planned').items, [personalLibrary, mediaFilter]);
   const availableTags = useMemo(() => [...new Set(myList.flatMap(item => Array.isArray(item.personalTags) ? item.personalTags : []))].sort(), [myList]);
   const greeting = useMemo(() => {
     const hour = new Date().getHours();
@@ -420,15 +428,12 @@ export function HomePage({ db, userId, username, showToast, gameLogs = [] as Gam
             {/* The Oracle Trigger */}
             <motion.button 
                 onClick={() => {
-                    if (plannedList.length < 2) {
-                        showToast("Add more 'Planned' anime first!", "error");
-                        return;
-                    }
+                    if (plannedList.length === 1) return setSelectedAnimeKitsuId(profileMediaId(plannedList[0]));
                     setShowDecider(true);
                 }}
-                aria-label="Decide what to watch"
+                disabled={!plannedList.length} aria-label="Pick a planned title"
                 className="anilog-control home-decide"
-                title="Decide what to watch"
+                title={plannedList.length ? "Pick a planned title" : "No planned titles in this filter"}
             >
                 <DiceIcon size={19} aria-hidden="true" />
             </motion.button>
@@ -521,7 +526,13 @@ export function HomePage({ db, userId, username, showToast, gameLogs = [] as Gam
         <button onClick={() => { setSelectionMode(value => !value); setSelectedIds([]); }} aria-pressed={selectionMode} className="anilog-control">{selectionMode ? 'Cancel select' : 'Select multiple'}</button>
         </div>
 
-        {selectionMode && <div className="flex flex-wrap items-center gap-2 rounded-xl border border-blue-500/20 bg-blue-500/[0.06] p-3"><span className="mr-auto text-xs font-bold text-blue-200">{selectedIds.length} selected</span><button disabled={!selectedIds.length} onClick={() => runBulkUpdate({ status: 'watching' })} className="rounded-lg bg-white/5 px-3 py-2 text-xs font-bold text-gray-300 disabled:opacity-30">Watching</button><button disabled={!selectedIds.length} onClick={() => runBulkUpdate({ status: 'completed', completedAt: new Date().toISOString().slice(0, 10) })} className="rounded-lg bg-white/5 px-3 py-2 text-xs font-bold text-gray-300 disabled:opacity-30">Completed</button><button disabled={!selectedIds.length} onClick={() => runBulkUpdate({ status: 'planned' })} className="rounded-lg bg-white/5 px-3 py-2 text-xs font-bold text-gray-300 disabled:opacity-30">Planned</button><button disabled={!selectedIds.length} onClick={() => runBulkUpdate({ favorite: true })} className="rounded-lg bg-pink-500/15 px-3 py-2 text-xs font-bold text-pink-300 disabled:opacity-30">Favorite</button></div>}
+        {selectionMode && <fieldset disabled={bulkBusy || !selected.length || selected.length > 100} className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-white/5 p-3">
+          <span className="mr-auto text-xs font-bold text-gray-200" role="status">{bulkBusy ? 'Saving…' : selected.length > 100 ? 'Select up to 100 titles' : selected.length + ' visible titles selected'}</span>
+          {(['watching', 'completed', 'planned', ...(!gameCount ? ['favorite'] : gameCount === selected.length ? ['hide'] : [])] as BulkAction[]).map(action =>
+            <button key={action} className="anilog-control text-xs disabled:opacity-40" onClick={() => runBulkUpdate(action)}>
+              {{ watching: 'In progress', completed: 'Completed', planned: 'Planned', favorite: 'Favorite', hide: 'Hide from Stats & profile' }[action]}
+            </button>)}
+        </fieldset>}
 
 
           </div>
@@ -578,10 +589,10 @@ export function HomePage({ db, userId, username, showToast, gameLogs = [] as Gam
       {showDecider && (
           <DeciderModal 
             list={plannedList} 
-            onClose={() => setShowDecider(false)} 
+            onClose={closeDecider}
             onSelect={(anime) => {
                 setShowDecider(false);
-                setSelectedAnimeKitsuId(anime.kitsuId);
+                setSelectedAnimeKitsuId(profileMediaId(anime));
             }} 
           />
       )}
@@ -2511,7 +2522,8 @@ function LibraryResetPanel({ db, userId, username, onReset, showToast }) {
 export function ProfilePage({ db, userId, username, setUsername, showToast, openUserProfile, steamStatus = null as ReturnType<typeof useSteamConnection> }) {
   const { theme, viewMode, density, showTrail, showAmbient, backdrop, reduceEffects, solidSurfaces } = useContext(ThemeContext);
   const [newUsername, setNewUsername] = useState(username);
-  const [activityData, setActivityData] = useState([]); 
+  const [activityCursor, setActivityCursor] = useState<QueryDocumentSnapshot | null>(null);
+  const [activityData, setActivityData] = useState([]);
   const [myList, setMyList] = useState([]);
   const [exporting, setExporting] = useState(false);
   const exportPending = useRef(false);
@@ -2572,7 +2584,10 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
     if (!db || !userId || activeTab !== 'overview') return;
     setActivityError(false);
     const recent = query(collection(db, `artifacts/${appId}/public/data/activity`), where('userId', '==', userId), orderBy('timestamp', 'desc'), limit(100));
-    return onSnapshot(recent, snapshot => setActivityData(snapshot.docs.map(entry => entry.data())), () => setActivityError(true));
+    return onSnapshot(recent, snapshot => {
+      setActivityCursor(snapshot.size === 100 ? snapshot.docs.at(-1) : null);
+      setActivityData(snapshot.docs.map(entry => entry.data()));
+    }, () => setActivityError(true));
   }, [db, userId, activeTab]);
 
   const handleExport = async () => {
@@ -2606,20 +2621,23 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
     finally { namePending.current = false; setNameSaving(false); }
   };
 
-  const { catalogue, state: runtimeState } = useFranchiseCatalogue(activeTab === 'overview' ? myList : []);
+  const accountGames = useGameLogs(db, appId, ['overview', 'statistics'].includes(activeTab) ? userId : null);
+  const accountEntriesWithHidden = useMemo(() => [...myList, ...accountGames.entries], [myList, accountGames.entries]);
+  const accountEntries = useMemo(() => accountEntriesWithHidden.filter(entry => !entry.hiddenFromStats), [accountEntriesWithHidden]);
+  const { catalogue, state: runtimeState } = useFranchiseCatalogue(activeTab === 'overview' ? accountEntries : []);
   const stats = useMemo(() => {
-      const summary = analyze(activeTab === 'overview' ? myList : [], {}, false, { catalogue });
+      const summary = analyze(activeTab === 'overview' ? accountEntries : [], {}, false, { catalogue });
       const completed = summary.statuses.completed;
-      const total = myList.filter(entry => !entry.hiddenFromStats).length;
+      const total = accountEntries.length;
       return { 
-          total,
+          total, statuses: summary.statuses,
           daysWatched: (summary.minutes / 1440).toFixed(1),
           timePending: runtimeState.loading && summary.missingAnimeTime > 0,
           meanScore: summary.mean.toFixed(1),
           completed,
           completionRate: total ? Math.round((completed / total) * 100) : 0
       };
-  }, [activeTab, myList, catalogue, runtimeState.loading]);
+  }, [activeTab, accountEntries, catalogue, runtimeState.loading]);
 
   const handleLibraryVisibility = async (next: LibraryVisibility) => {
       if (!db || !userId || privacySaving || next === libraryVisibility) return;
@@ -2651,11 +2669,13 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
       </nav>
       {activeTab !== 'settings' && accountDataError && <p role="alert" className="text-sm text-rose-300">{accountDataError}</p>}
       {activeTab !== 'settings' && accountLoading && <p role="status" className="text-sm text-gray-400">Loading account data…</p>}
-      {activeTab === 'statistics' && !accountLoading && !accountDataError && <AnalyticsDashboard onChangeGroup={(items, change) => updateFranchise(db, appId, userId, items, change)} key={userId} entries={myList} userId={userId} onSelect={setProfileSelection} />}
-      {profileSelection && <AnimeDetailsModal key={profileSelection.kitsuId || profileSelection.id} anime={profileSelection} onClose={() => setProfileSelection(null)} db={db} userId={userId} ownerId={userId} username={username} />}
-      {activeTab === 'overview' && !accountLoading && !accountDataError && <section className="border-b border-white/10 pb-6"><div className="flex items-center justify-between gap-4 mb-4"><h3 className="text-lg font-semibold">Library activity</h3><button onClick={() => openTab('statistics')} className="text-sm text-cyan-200 hover:text-white">View statistics</button></div><div className="grid grid-cols-2 sm:grid-cols-5 gap-3">{Object.entries(analyze(myList, {}, false, { catalogue }).statuses).map(([status, count]) => <div key={status} className="border-l-2 border-cyan-300/40 pl-3"><p className="text-2xl font-semibold">{count}</p><p className="text-xs text-gray-400 capitalize">{status === 'watching' ? 'Watching / reading' : status}</p></div>)}</div><div className="mt-5 flex flex-wrap gap-3">{myList.filter(entry => entry.status === 'watching').map(entry => <button key={entry.kitsuId || entry.id} onClick={() => setProfileSelection(entry)} className="flex items-center gap-3 text-left min-w-0 max-w-full"><img src={entry.imageUrl} alt="" className="w-10 h-14 object-cover rounded" /><span className="text-sm break-words">{entry.title}</span></button>)}</div></section>}
+      {accountGames.loading && <p role="status">Loading games…</p>}
+      {accountGames.unavailable && <p role="status">Game data is unavailable. Totals exclude games.</p>}
+      {activeTab === 'statistics' && !accountLoading && !accountGames.loading && !accountDataError && <AnalyticsDashboard onChangeGroup={(items, change) => updateFranchise(db, appId, userId, items, change)} key={userId} entries={accountEntries} userId={userId} onSelect={setProfileSelection} />}
+      {profileSelection && isGameId(profileMediaId(profileSelection)) ? <GameDetails game={gameTitle(profileMediaId(profileSelection), profileSelection.title)} {...{ db, appId, uid: userId, username }} onClose={() => setProfileSelection(null)} onSaved={() => setProfileSelection(null)} /> : profileSelection && <AnimeDetailsModal key={profileSelection.kitsuId || profileSelection.id} anime={profileSelection} onClose={() => setProfileSelection(null)} db={db} userId={userId} ownerId={userId} username={username} />}
+      {activeTab === 'overview' && !accountLoading && !accountGames.loading && !accountDataError && <section className="border-b border-white/10 pb-6"><div className="flex items-center justify-between gap-4 mb-4"><h3 className="text-lg font-semibold">Library activity</h3><button onClick={() => openTab('statistics')} className="text-sm text-cyan-200 hover:text-white">View statistics</button></div><div className="grid grid-cols-2 sm:grid-cols-5 gap-3">{Object.entries(stats.statuses).map(([status, count]) => <div key={status} className="border-l-2 border-cyan-300/40 pl-3"><p className="text-2xl font-semibold">{count}</p><p className="text-xs text-gray-400 capitalize">{status === 'watching' ? 'In progress' : status}</p></div>)}</div><div className="mt-5 flex flex-wrap gap-3">{profileLibrary(accountEntries, 'all', 'watching').items.map(entry => <button key={entry.kitsuId || entry.id} onClick={() => setProfileSelection(entry)} className="flex items-center gap-3 text-left min-w-0 max-w-full">{entry.imageUrl && <img src={entry.imageUrl} alt="" className="w-10 h-14 object-cover rounded" />}<span className="text-sm break-words">{entry.title}</span></button>)}</div></section>}
       
-      {activeTab === 'overview' && !accountLoading && !accountDataError && (
+      {activeTab === 'overview' && !accountLoading && !accountGames.loading && !accountDataError && (
           <div className="anilog-stats space-y-4">
             <section className="stats-panel space-y-4">
                 <h3 className="font-semibold">Library summary</h3>
@@ -2671,7 +2691,7 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
             </section>
             <section className="stats-panel">
                 <div className="stats-panel-heading mb-3"><h3 className="font-semibold">Activity heatmap</h3><span>Last 60 days</span></div>
-                {activityError ? <p role="status" className="text-sm text-gray-400">Recent activity could not be loaded.</p> : <ActivityHeatmap data={activityData} />}
+                {activityError ? <p role="status" className="text-sm text-gray-400">Recent activity could not be loaded.</p> : <ActivityHeatmap key={activityCursor?.id} db={db} appId={appId} uid={userId} entries={accountEntriesWithHidden} cursor={activityCursor} data={activityData} />}
             </section>
           </div>
       )}
@@ -2691,6 +2711,7 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
         <div key={settingsSection} className="anilog-panel-enter">
           {settingsSection === 'appearance' && <AccountAppearance />}
           {settingsSection === 'privacy' && <div className="account-settings-grid">
+            <GamePrivacy db={db} appId={appId} uid={userId} />
             <section className="account-panel">
               <h3>Display name</h3>
               <form onSubmit={handleUpdate} className="account-form">
@@ -2725,7 +2746,7 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
               libraryReady={libraryRequested && !accountLoading && !accountDataError} libraryError={accountDataError} db={db} appId={appId} uid={userId} status={steamStatus} />
             <section className="account-panel">
               <h3>Export your data</h3>
-              <p className="text-sm text-gray-400">Download your anime, manga, visual novels, private notes, activity, profile, and display preferences.</p>
+              <p className="text-sm text-gray-400">Download your anime, manga, visual novels, games, private notes, activity, profile, and display preferences.</p>
               <button type="button" className="anilog-control w-fit" onClick={handleExport} disabled={exporting} aria-busy={exporting}>
                 <DownloadIcon size={17} aria-hidden="true" />{exporting ? 'Preparing export…' : 'Export my data'}
               </button>
@@ -2739,46 +2760,6 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
       </div>
     </div>
   );
-}
-
-function ActivityHeatmap({ data }) {
-    const days = useMemo(() => {
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-        const d = Array.from({ length: 60 }, (_, index) => {
-            const date = new Date(today);
-            date.setDate(today.getDate() - (59 - index));
-            return { count: 0, key: date.toISOString().slice(0, 10), label: date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) };
-        });
-        const dayMap = new Map(d.map(day => [day.key, day]));
-        data.forEach(item => {
-             const raw = item.timestamp?.toDate?.() || (item.timestamp ? new Date(item.timestamp) : null);
-             if (!raw || Number.isNaN(raw.getTime())) return;
-             const key = new Date(raw.getFullYear(), raw.getMonth(), raw.getDate()).toISOString().slice(0, 10);
-             const day = dayMap.get(key);
-             if (day) day.count++;
-        });
-        return d;
-    }, [data]);
-
-    return (
-        <div className="flex gap-1 flex-wrap">
-            {days.map(day => {
-                let color = "bg-white/5";
-                if(day.count > 0) color = "bg-blue-900";
-                if(day.count > 2) color = "bg-blue-600";
-                if(day.count > 5) color = "bg-blue-400";
-                
-                return (
-                    <div
-                        key={day.key}
-                        className={`w-3 h-3 rounded-sm ${color}`} 
-                        title={`${day.label}: ${day.count} ${day.count === 1 ? 'activity' : 'activities'}`}
-                    />
-                )
-            })}
-        </div>
-    )
 }
 
 export function UserProfilePage({ db, currentUserId, currentUsername, targetUser, showToast, setPage, onLogout = undefined, readOnly = false, customize = false, gameLogs = [] as GameEntry[], ownFillerPreview = null as ReadonlyMap<string, SharedFillerSelection> | null }) {
@@ -2812,6 +2793,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
     const [searchQuery, setSearchQuery] = useState(""); 
     const { theme } = useContext(ThemeContext);
     const [isFriend, setIsFriend] = useState(false);
+    const [activityCursor, setActivityCursor] = useState<QueryDocumentSnapshot | null>(null);
     const [activityData, setActivityData] = useState([]);
     const [libraryPrivate, setLibraryPrivate] = useState(false);
     const [targetLibraryPublic, setTargetLibraryPublic] = useState(false);
@@ -2883,7 +2865,10 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
         if (!visitor) {
           const activityQ = query(collection(db, `artifacts/${appId}/public/data/activity`), where('userId', '==', targetUid), orderBy('timestamp', 'desc'), limit(20));
           getDocs(activityQ).then(snapshot => {
-            if (isMounted) setActivityData(snapshot.docs.map(d => ({ ...d.data(), id: d.id })));
+            if (isMounted) {
+              setActivityCursor(snapshot.size === 20 ? snapshot.docs.at(-1) : null);
+              setActivityData(snapshot.docs.map(d => ({ ...d.data(), id: d.id })));
+            }
           }).catch(() => {
             if (isMounted) setActivityError('Recent activity is unavailable.');
           }).finally(() => { if (isMounted) setActivityLoading(false); });
@@ -3005,7 +2990,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
           })}
           {!activityLoading && !activityError && !profileActivity.length && <p className="text-sm text-gray-500">No recent activity.</p>}
         </section>
-        <section className="min-w-0"><h2 className="text-lg font-semibold mb-4">Activity</h2><div className="overflow-x-auto">{!activityLoading && !activityError && <ActivityHeatmap data={profileActivity} />}</div><p className="text-xs text-gray-500 mt-3">Based on the most recent 20 activity events.</p></section>
+        <section className="min-w-0"><h2 className="text-lg font-semibold mb-4">Activity</h2><div className="overflow-x-auto">{!activityLoading && !activityError && <ActivityHeatmap key={activityCursor?.id} db={db} appId={appId} uid={targetUid} entries={profileEntries} cursor={activityCursor} data={activityData} />}</div></section>
       </div>}
       </React.Fragment>)}
     </div>}

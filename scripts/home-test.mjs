@@ -83,3 +83,25 @@ test('outgoing library grids remain animated but cannot receive input or screen-
     assert.equal(html.includes('inert=""'), !present); assert.equal(html.includes('aria-hidden="true"'), !present); assert.equal(html.includes('pointer-events:none'), !present);
   }
 });
+
+test('calendar uses local dates, counts beyond 100 events and marks the cursor day incomplete', async () => {
+  const { calendarDays } = await import(url(await readFile(new URL('../services/activity-days.ts', import.meta.url), 'utf8')));
+  const today = new Date(2026, 2, 30, 12);
+  const timestamp = new Date(2026, 2, 29, 23, 59);
+  const events = [...Array.from({ length: 150 }, () => ({ timestamp })), { timestamp: { toDate: () => new Date(today) } }, {}, { timestamp: new Date(2025, 1, 1) }];
+  const days = calendarDays(today, events, timestamp.getTime());
+  assert.equal(days.length, 60);
+  assert.equal(new Set(days.map(day => day.date.toDateString())).size, 60);
+  assert.equal(days.at(-2).count, 150);
+  assert.equal(days.at(-2).partial, true);
+  assert.equal(days.at(-1).count, 1);
+  assert.equal(days.at(-1).partial, false);
+  assert.equal(calendarDays(today, events).some(day => day.partial), false);
+});
+
+test('planned picker includes games and respects the active medium', () => {
+  const library = [{ id: 'game:steam:11', mediaType: 'game', status: 'planned' },
+    { id: 'v3', mediaType: 'vn', status: 'planned' }, { id: 'game:steam:12', mediaType: 'game', status: 'playing' }];
+  assert.equal(profile.profileLibrary(library, 'all', 'planned').items.length, 2);
+  assert.deepEqual(profile.profileLibrary(library, 'game', 'planned').items.map(profile.profileMediaId), ['game:steam:11']);
+});

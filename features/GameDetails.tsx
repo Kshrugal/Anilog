@@ -4,7 +4,8 @@ import { motion, useReducedMotion } from 'framer-motion';
 import { ExternalLink, X } from 'lucide-react';
 import type { Firestore } from 'firebase/firestore';
 import { ThemeContext } from '../App';
-import { gameActivity, gameLog, gameSharingAvailable, gameStatuses, loadGameLog, saveGameLog, type GameLog } from '../services/game-library';
+import { readOptions } from '../services/account-options';
+import { gameActivity, gameLog, gameStatuses, loadGameLog, saveGameLog, type GameLog } from '../services/game-library';
 import { validCompletionDate } from '../services/analytics';
 import { totalSteamPlaytime, type SteamPlaytimeMode } from '../services/steam-playtime';
 import { gameTime } from '../services/profile';
@@ -24,10 +25,10 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
   const reduceMotion = useReducedMotion() || reduceEffects;
   const custom = game.id.startsWith('game:custom:');
   const [form, setForm] = useState({ title: game.title, status: 'planned', hours: '', score: 0, platform: '', notes: '', completedAt: '' });
-  const [canShare, setCanShare] = useState<boolean | null>(null);
   const [shareOnProfile, setShareOnProfile] = useState(false);
   const [franchiseName, setFranchiseName] = useState('');
   const [hidden, setHidden] = useState(false);
+  const [defaultReady, setDefaultReady] = useState(false);
   const [postActivity, setPostActivity] = useState(false);
   const [steamMode, setSteamMode] = useState<SteamPlaytimeMode>('steam');
   const [saved, setSaved] = useState<GameLog | null>(null);
@@ -47,8 +48,18 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
   useEffect(() => {
     if (!uid) return;
     let active = true;
-    void gameSharingAvailable(db, appId, uid, game.id).then(available => { if (active) setCanShare(available); });
-    if (!game.title) return () => { active = false; };
+    setPostActivity(false);
+    let pending = true;
+    const timer = window.setTimeout(() => { pending = false; setDefaultReady(true); }, 3000);
+    setDefaultReady(false);
+    void readOptions(db, appId, uid).then(options => {
+      if (active && pending) setPostActivity(options.postGames);
+    }).catch(() => {}).finally(() => {
+      window.clearTimeout(timer);
+      if (active) setDefaultReady(true);
+    });
+    const cleanup = () => { active = false; window.clearTimeout(timer); };
+    if (!game.title) return cleanup;
     loadGameLog(db, appId, uid, game.id).then(log => {
       if (!active) return;
       setSaved(log);
@@ -63,7 +74,7 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
     }).catch(() => {
       if (active) { setLoadError(true); setLoading(false); }
     });
-    return () => { active = false; };
+    return cleanup;
   }, [appId, attempt, db, game.id, game.title, uid]);
 
   async function submit(event: FormEvent) {
@@ -83,7 +94,7 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
       await saveGameLog(db, appId, uid, game.id, saved, data ? {
         ...data, franchiseName: franchiseName.trim(), hiddenFromStats: hidden, shareOnProfile: !hidden && shareOnProfile, ...(source ? { steamPlaytime: source } : {}), ...(form.completedAt ? { completedAt: form.completedAt } : {}),
       } : null, {
-        imageUrl: game.imageUrl, username, postActivity: !hidden && postActivity,
+        imageUrl: game.imageUrl, username, postActivity: defaultReady && !hidden && postActivity,
       });
       onSaved(remove);
     } catch (failure) {
@@ -200,12 +211,12 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
                   <label className="flex items-center gap-2 text-sm">
                     <input type="checkbox" checked={hidden} onChange={event => setHidden(event.target.checked)} /> Hide from Stats and profile
                   </label>
-                  {hidden ? <p className="text-xs text-gray-400">Kept in your personal library. Saving turns off profile sharing for this game.</p> : canShare ? <label className="flex items-center gap-2 text-sm">
+                  {hidden ? <p className="text-xs text-gray-400">Kept in your personal library. Saving turns off profile sharing for this game.</p> : <label className="flex items-center gap-2 text-sm">
                     <input type="checkbox" checked={shareOnProfile} onChange={event => setShareOnProfile(event.target.checked)} /> Show this game on my profile
-                  </label> : canShare === false && <p className="text-xs text-gray-400">Game profile sharing is unavailable on this environment.</p>}
+                  </label>}
                   {!hidden && shareOnProfile && <p className="text-xs text-gray-400">This game follows your library visibility.</p>}
                   {!hidden && hasActivity && <label className="flex items-center gap-2 text-sm">
-                    <input type="checkbox" checked={postActivity} onChange={event => setPostActivity(event.target.checked)} /> Post this update to followers
+                    <input type="checkbox" disabled={!defaultReady} checked={postActivity} onChange={event => setPostActivity(event.target.checked)} /> Post this update to followers
                   </label>}
                 </div>
               </fieldset>}

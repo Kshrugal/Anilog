@@ -15,6 +15,7 @@ import { getAniListMedia } from "./services/anilist";
 import { mediaDetailsCache } from "./services/media-cache";
 import { profileMediaType, profileProgress } from './services/profile';
 import { sharedTitleId } from './services/title-links';
+import { useDialogFocus } from './features/useDialogFocus';
 import { MediaPoster } from './features/MediaPoster';
 import { fetchVnDetails } from "./services/vndb";
 import { useSteamConnection } from './features/useSteamConnection';
@@ -946,48 +947,57 @@ function CommandPalette({ isOpen, onClose, setPage, setThemeId, userId }) {
 
 // "The Oracle" Randomizer Modal
 export function DeciderModal({ list, onClose, onSelect }) {
+    const { reduceEffects } = useContext(ThemeContext);
+    const dialog = useDialogFocus(onClose);
     const [shuffling, setShuffling] = useState(true);
     const [current, setCurrent] = useState(null);
     const [winner, setWinner] = useState(null);
 
     useEffect(() => {
-        if(list.length === 0) return;
+        if (!list.length) { onClose(); return; }
+        if (reduceEffects || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            setWinner(list[Math.floor(Math.random() * list.length)]);
+            setShuffling(false);
+            return;
+        }
         
         // Shuffle Animation
         const interval = setInterval(() => {
             const random = list[Math.floor(Math.random() * list.length)];
             setCurrent(random);
-        }, 100);
+        }, 170);
 
-        // Stop after 2.5 seconds
+
         const timeout = setTimeout(() => {
             clearInterval(interval);
             const final = list[Math.floor(Math.random() * list.length)];
             setWinner(final);
             setShuffling(false);
-        }, 2500);
+        }, 1050);
 
         return () => {
             clearInterval(interval);
             clearTimeout(timeout);
         }
-    }, [list]);
+    }, [list, reduceEffects, onClose]);
 
     return (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/90 backdrop-blur-xl p-4" onClick={onClose}>
              <motion.div 
-                initial={{ scale: 0.8, opacity: 0 }}
+                ref={dialog} role="dialog" aria-modal="true" aria-label="Pick a planned title" tabIndex={-1}
+                initial={{ scale: 0.98, opacity: 0 }}
                 animate={{ scale: 1, opacity: 1 }}
-                className="w-full max-w-md bg-gray-900 border border-white/10 rounded-3xl p-8 text-center shadow-2xl overflow-hidden relative"
+                className="w-full max-w-md bg-zinc-950/85 backdrop-blur-xl border border-white/10 rounded-3xl p-8 text-center shadow-2xl max-h-[90dvh] overflow-y-auto relative"
                 onClick={e => e.stopPropagation()}
              >
                  <div className="absolute top-0 left-0 w-full h-2 bg-gradient-to-r from-blue-500 via-purple-500 to-pink-500 animate-pulse" />
                  
+                 <button aria-label="Close picker" onClick={onClose} className="absolute right-3 top-3 anilog-toolbar-icon">×</button>
                  <h3 className="text-2xl font-black text-white uppercase tracking-tighter mb-8 flex items-center justify-center gap-2">
                      <DiceIcon /> The Oracle Speaks
                  </h3>
 
-                 <div className="h-64 flex items-center justify-center mb-8 relative">
+                 <div className="min-h-80 flex items-center justify-center mb-8 relative">
                      <AnimatePresence mode="wait">
                         {shuffling && current && (
                             <motion.div 
@@ -998,20 +1008,20 @@ export function DeciderModal({ list, onClose, onSelect }) {
                                 transition={{ duration: 0.1 }}
                                 className="absolute inset-0 flex flex-col items-center justify-center"
                             >
-                                <img src={current.imageUrl} className="w-32 h-48 object-cover rounded-xl shadow-2xl mb-4 grayscale opacity-50" referrerPolicy="no-referrer" />
+                                <MediaPoster alt="" kind={current.mediaType === 'game' ? 'game' : undefined} src={current.imageUrl} className="w-32 h-48 object-cover rounded-xl shadow-2xl mb-4 grayscale opacity-50" />
                                 <h4 className="text-xl font-bold text-gray-500 truncate w-full px-4">{current.title}</h4>
                             </motion.div>
                         )}
                         {!shuffling && winner && (
                             <motion.div 
                                 key="winner"
-                                initial={{ scale: 0.5, opacity: 0 }}
+                                initial={reduceEffects ? false : { scale: 0.96, opacity: 0 }}
                                 animate={{ scale: 1, opacity: 1 }}
-                                transition={{ type: "spring", bounce: 0.5 }}
+                                transition={{ duration: 0.18 }}
                                 className="absolute inset-0 flex flex-col items-center justify-center z-10"
                             >
-                                <img src={winner.imageUrl} className="w-40 h-56 object-cover rounded-xl shadow-blue-500/50 shadow-2xl mb-4 border-2 border-white" referrerPolicy="no-referrer" />
-                                <h4 className="text-2xl font-black text-white px-4">{winner.title}</h4>
+                                <MediaPoster alt="" kind={winner.mediaType === 'game' ? 'game' : undefined} src={winner.imageUrl} className="w-40 h-56 object-cover rounded-xl shadow-blue-500/50 shadow-2xl mb-4 border-2 border-white" />
+                                <h4 className="text-2xl font-black text-white px-4 line-clamp-2 break-words">{winner.title}</h4>
                                 <p className="text-blue-400 text-sm font-bold mt-2 uppercase">Your next mission</p>
                             </motion.div>
                         )}
@@ -1025,7 +1035,7 @@ export function DeciderModal({ list, onClose, onSelect }) {
                         onClick={() => onSelect(winner)}
                         className="w-full py-4 bg-white text-black font-black uppercase tracking-widest rounded-xl hover:bg-gray-200 transition-colors"
                      >
-                         Accept Destiny
+                         View title
                      </motion.button>
                  )}
              </motion.div>
@@ -1610,7 +1620,7 @@ export default function App() {
         <ToastContainer toasts={toasts.filter(toast => !toast.action || (!guestMode && toast.action.userId === userId))} removeToast={removeToast} />
         <CommandPalette isOpen={isCmdOpen} onClose={() => setIsCmdOpen(false)} setPage={setPage} setThemeId={setThemeId} userId={guestMode ? null : userId} />
         
-        {!guestMode && userId && <ReleaseNotes key={userId} uid={userId}
+        {!guestMode && userId && <ReleaseNotes db={db} appId={appId} key={userId} uid={userId}
           automatic={page === 'home' && !isCmdOpen && !isNotificationsOpen}
           requested={releaseReader === userId} onClose={() => setReleaseReader(null)} />}
         {isNotificationsOpen && !guestMode && <NotificationCenter key={userId} onReleaseNotes={() => setReleaseReader(userId)} db={db} userId={userId} onClose={closeNotifications} setPage={setPage} openUserProfile={openUserProfile} onOpenActivity={id => navigate(`/social?activity=${encodeURIComponent(id)}`)} notices={followInbox.notices} noticeError={followInbox.error} />}

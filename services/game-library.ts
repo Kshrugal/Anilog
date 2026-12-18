@@ -41,15 +41,6 @@ const journal = (db: Firestore, appId: string, uid: string) => collection(db, `a
 export const gameLibraryQuery = (db: Firestore, appId: string, uid: string) => query(journal(db, appId, uid), where('mediaType', '==', 'game'));
 export const sharedGames = (db: Firestore, appId: string, uid: string) => collection(db, `artifacts/${appId}/public/data/users/${uid}/sharedGames`);
 
-export async function gameSharingAvailable(db: Firestore, appId: string, uid: string, id: string) {
-  try {
-    await getDocFromServer(doc(sharedGames(db, appId, uid), id));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export async function loadGameLog(db: Firestore, appId: string, uid: string, id: string) {
   const snapshot = await getDocFromServer(doc(journal(db, appId, uid), id));
   return snapshot.exists() ? snapshot.data() as GameLog : null;

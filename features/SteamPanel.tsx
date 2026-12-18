@@ -6,7 +6,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { gameTime } from '../services/profile';
 import { fetchVnDetails } from '../services/vndb';
 import { loadGameLog, type GameLog } from '../services/game-library';
-import { restoreSteamConnection, steamPreferencesRef, keepSteamGame, linkSteamNovel, steamConnectionRef, savedNovelChoices, suggestNovels, steamRequest, steamVisualNovelId, syncSteamGames, type SteamConnection, type SteamGame } from '../services/steam-sync';
+import { nextSteamSync, restoreSteamConnection, steamPreferencesRef, keepSteamGame, linkSteamNovel, steamConnectionRef, savedNovelChoices, suggestNovels, steamRequest, steamVisualNovelId, syncSteamGames, type SteamConnection, type SteamGame } from '../services/steam-sync';
 import { titleLinkPath } from '../services/title-links';
 import type { useSteamConnection } from './useSteamConnection';
 
@@ -189,6 +189,7 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
           <span className="font-semibold text-white">Connected</span>
           <a href={`https://steamcommunity.com/profiles/${linked.steamId}`} target="_blank" rel="noreferrer" className="underline underline-offset-2">View Steam profile</a>
           {linked.lastSyncAt && <span>Last synced {new Date(linked.lastSyncAt).toLocaleString()}</span>}
+          {linked.autoSync && linked.imported && <span>Auto-sync every 6 hours while AniLog is open and online. {nextSteamSync(linked) > Date.now() ? 'Next check ' + new Date(nextSteamSync(linked)).toLocaleString() : 'Check due now.'}</span>}
         </div>
         <label className="flex items-center gap-2 text-sm text-gray-200">
           <input type="checkbox" checked={linked.autoSync} disabled={busy}

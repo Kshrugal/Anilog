@@ -20,6 +20,9 @@ export type SteamConnection = {
   lease?: { id: string; expires: number };
 };
 export const steamSyncInterval = 6 * 60 * 60_000;
+export function nextSteamSync(connection: SteamConnection) {
+  return Math.max((connection.lastSyncAt || 0) + steamSyncInterval, connection.retryAfter || 0, connection.lease?.expires || 0);
+}
 const steamConfigDoc = import.meta.env.VITE_DEPLOY_ENV === 'preview' ? 'steam-connection-preview' : 'steam-connection';
 const root = (appId: string, uid: string) => `artifacts/${appId}/privateUsers/${uid}/journal`;
 export const steamConnectionRef = (db: Firestore, appId: string, uid: string) => doc(db, root(appId, uid), steamConfigDoc);
@@ -281,7 +284,7 @@ export async function syncSteamGames(db: Firestore, appId: string, uid: string, 
     const saved = new Map(current.docs.map(item => [item.id, item.data() as GameLog] as const));
     const changes = [...byApp].filter(([id, row]) => {
       const existing = saved.get(id);
-      if (existing?.linkedVnId) return false;
+      if (existing?.linkedVnId || (existing?.steamPlaytime?.steamId === connection.steamId && existing.steamPlaytime.minutes > row.minutes)) return false;
       return selected ? existing?.steamPlaytime?.steamId !== connection.steamId || existing.steamPlaytime.minutes !== row.minutes
         : existing && existing.steamPlaytime?.minutes !== row.minutes;
     });
@@ -299,7 +302,7 @@ export async function syncSteamGames(db: Firestore, appId: string, uid: string, 
           const [id, row] = batch[index];
           if (currentLog?.linkedVnId) return;
           if (!selected && currentLog?.steamPlaytime?.steamId !== connection.steamId) return;
-          if (currentLog?.steamPlaytime?.steamId === connection.steamId && currentLog.steamPlaytime.minutes === row.minutes) return;
+          if (currentLog?.steamPlaytime?.steamId === connection.steamId && currentLog.steamPlaytime.minutes >= row.minutes) return;
           const source = mergeSteamPlaytime(connection.steamId, row.minutes, currentLog?.steamPlaytime, currentLog?.playtimeMinutes);
           const updatedAt = Math.max(Date.now(), (currentLog?.updatedAt || 0) + 1);
           const playtimeMinutes = totalSteamPlaytime(source);
@@ -341,7 +344,7 @@ export async function syncSteamGames(db: Firestore, appId: string, uid: string, 
       const current = (await transaction.get(connectionRef)).data() as SteamConnection | undefined;
       if (current?.lease?.id !== lease.id) return;
       transaction.update(connectionRef, completed
-        ? { lease: null, lastSyncAt: Date.now(), retryAfter: 0, imported: true, libraryFingerprint: fingerprint }
+        ? { lease: null, ...(!selected || !current.imported ? { lastSyncAt: Date.now() } : {}), retryAfter: 0, imported: true, libraryFingerprint: fingerprint }
         : { lease: null, retryAfter: Date.now() + 60 * 60_000 });
     });
   }

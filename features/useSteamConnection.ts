@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { onSnapshot, type Firestore } from 'firebase/firestore';
-import { restoreSteamConnection, steamAvailable, steamConnectionRef, steamSyncInterval, syncSteamGames, type SteamConnection } from '../services/steam-sync';
+import { restoreSteamConnection, steamAvailable, steamConnectionRef, nextSteamSync, syncSteamGames, type SteamConnection } from '../services/steam-sync';
 
 export function useSteamConnection(db: Firestore, appId: string, uid: string | null) {
   const [result, setResult] = useState<{ uid: string; available: boolean; linked?: SteamConnection | null; error?: string } | null>(null);
@@ -31,25 +31,35 @@ export function useSteamConnection(db: Firestore, appId: string, uid: string | n
     }
     if (!linked.autoSync || !linked.imported) return;
     let running = false;
+    let stopped = false;
+    let timer: number;
     const refresh = () => {
-      const now = Date.now();
-      if (running || document.hidden || !navigator.onLine || now - (linked.lastSyncAt || 0) < steamSyncInterval ||
-        (linked.lease?.expires || 0) > now || (linked.retryAfter || 0) > now) return;
+      window.clearTimeout(timer);
+      if (stopped || running || document.hidden || !navigator.onLine) return;
+      const delay = nextSteamSync(linked) - Date.now();
+      if (delay > 0) {
+        timer = window.setTimeout(refresh, Math.min(delay, 2_147_483_647));
+        return;
+      }
       running = true;
       void syncSteamGames(db, appId, uid, linked, 'auto').catch(() => {
         // Connection settings expose manual retry when an automatic refresh fails.
-      }).finally(() => { running = false; });
+      }).finally(() => {
+        running = false;
+        // A connection snapshot normally replaces this effect. Back off on network failure.
+        if (!stopped) timer = window.setTimeout(refresh, 60 * 60_000);
+      });
     };
     refresh();
     window.addEventListener('focus', refresh);
     window.addEventListener('online', refresh);
     document.addEventListener('visibilitychange', refresh);
-    const interval = window.setInterval(refresh, 60 * 60_000);
     return () => {
       window.removeEventListener('focus', refresh);
       window.removeEventListener('online', refresh);
       document.removeEventListener('visibilitychange', refresh);
-      clearInterval(interval);
+      stopped = true;
+      window.clearTimeout(timer);
     };
   }, [db, appId, uid, linked]);
 
