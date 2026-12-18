@@ -11,10 +11,10 @@ import { totalSteamPlaytime, type SteamPlaytimeMode } from '../services/steam-pl
 import { gameTime } from '../services/profile';
 import type { GameTitle } from '../services/game-catalogue';
 import { SteamAchievements } from './SteamAchievements';
+import { MediumIcon, ScoreControl, LogSkeleton } from './TitleControls';
 import { MediaPoster } from './MediaPoster';
 import { useDialogFocus } from './useDialogFocus';
 
-const ratings = Array.from({ length: 20 }, (_, index) => (index + 1) / 2);
 const localDate = (date: Date) => [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
 const hoursText = (minutes: number) => String(Number((minutes / 60).toFixed(2)));
 
@@ -38,8 +38,17 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [removing, setRemoving] = useState(false);
-  const dialog = useDialogFocus(onClose, busy);
+  const [dirty, setDirty] = useState(false);
+  const [discard, setDiscard] = useState(false);
+  const requestClose = () => {
+    if (busy) return;
+    if (removing) setRemoving(false);
+    else if (dirty) setDiscard(value => !value);
+    else onClose();
+  };
+  const dialog = useDialogFocus(requestClose, busy);
   const update = <K extends keyof typeof form>(field: K, value: typeof form[K]) => {
+    setDirty(true);
     setForm(current => ({ ...current, [field]: value }));
     setError('');
     setRemoving(false);
@@ -48,6 +57,8 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
   useEffect(() => {
     if (!uid) return;
     let active = true;
+    setDirty(false);
+    setDiscard(false);
     setPostActivity(false);
     let pending = true;
     const timer = window.setTimeout(() => { pending = false; setDefaultReady(true); }, 3000);
@@ -83,7 +94,7 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
   }
 
   async function persist(remove: boolean) {
-    if (!uid || busy || loading || loadError) return;
+    if (!uid || busy || loading || loadError || discard || saved?.linkedVnId || (removing && !remove)) return;
     setBusy(true);
     setError('');
     try {
@@ -122,24 +133,30 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
   const title = game.title || 'Add a game';
   return createPortal(<div className="media-detail-overlay">
     <motion.div className="media-detail-scene" initial={reduceMotion ? false : { opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.16 }}>
-      <div className="anilog-scrim absolute inset-0" onClick={() => { if (!busy) onClose(); }} />
+      <div className="anilog-scrim absolute inset-0" onClick={requestClose} />
       <motion.div ref={dialog} className="media-detail-dialog" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}
         style={{ '--title-accent': theme?.scrollbarThumb } as CSSProperties}
         initial={reduceMotion ? false : { scale: 0.99, y: 8 }} animate={{ scale: 1, y: 0 }} transition={{ duration: 0.18 }}>
-        <button type="button" disabled={busy} onClick={onClose} className="anilog-toolbar-icon media-detail-close" aria-label="Close details"><X size={20} /></button>
+        <button type="button" disabled={busy} onClick={requestClose} className="anilog-toolbar-icon media-detail-close" aria-label="Close details"><X size={20} /></button>
         <div className="media-detail-sidebar hidden w-56 shrink-0 flex-col gap-4 p-5 md:flex">
           <MediaPoster kind="game" src={game.imageUrl} alt={game.title} className="aspect-[2/3] w-full rounded-lg border border-white/10 object-cover" />
           {game.steamAppId && <a href={`https://store.steampowered.com/app/${game.steamAppId}/`} target="_blank" rel="noreferrer" className="anilog-control w-fit">
             <ExternalLink size={15} aria-hidden="true" /> Steam
           </a>}
         </div>
-        <form className="media-detail-main" onSubmit={submit}>
+        <form className="media-detail-main" onSubmit={submit} onChangeCapture={() => setDirty(true)}
+          onKeyDown={event => {
+            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !busy && uid && !discard && !removing && !saved?.linkedVnId) {
+              event.preventDefault();
+              event.currentTarget.requestSubmit();
+            }
+          }}>
           <div className="media-detail-content min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain">
             <header className="media-detail-heading" data-media="game">
-              {game.bannerUrl && <div className="media-detail-art" aria-hidden="true"><img src={game.bannerUrl} alt="" referrerPolicy="no-referrer" decoding="async" data-wide="true" /></div>}
+              {(game.bannerUrl || game.imageUrl) && <div className="media-detail-art" aria-hidden="true"><img src={game.bannerUrl || game.imageUrl} alt="" referrerPolicy="no-referrer" decoding="async" data-wide={Boolean(game.bannerUrl)} /></div>}
               <MediaPoster kind="game" src={game.imageUrl} alt="" loading="eager" className="h-24 w-16 shrink-0 rounded-lg border border-white/10 object-cover md:hidden" />
               <div className="min-w-0 space-y-1">
-                <p className="media-detail-kind">Game{game.franchise && ` · ${game.franchise}`}</p>
+                <p className="media-detail-kind"><MediumIcon kind="game" />Game{game.franchise && ` · ${game.franchise}`}</p>
                 <h2 className="break-words text-2xl font-bold sm:text-3xl">{title}</h2>
                 {game.platforms && <p className="text-xs text-gray-300">{game.platforms}</p>}
               </div>
@@ -150,7 +167,7 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
               <h3 className="text-sm font-semibold">{shared.username}’s game log</h3>
               <p className="text-xs text-gray-300">{gameStatuses[shared.status]} · {gameTime(shared.playtimeMinutes)} played{shared.score > 0 && ` · ${shared.score}/10`}</p>
             </div>}
-            {loading ? <p role="status" className="text-sm text-gray-300">Loading your game log…</p> : loadError
+            {loading ? <LogSkeleton label="Loading your game log…" /> : loadError
               ? <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-rose-200">Could not load your game log. <button type="button" className="anilog-control" onClick={reload}>Retry</button></div>
               : saved?.linkedVnId ? <p className="anilog-surface rounded-xl p-4 text-sm">This release is tracked in your VN journal. Manage the link in Settings → Import &amp; export → Steam.</p>
               : uid && <fieldset disabled={busy} className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
@@ -188,12 +205,7 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
                     </label>}
                   </div>
                 </div>}
-                <label className="grid gap-1.5 text-sm">Rating
-                  <select className="anilog-control w-full" value={form.score} onChange={event => update('score', Number(event.target.value))}>
-                    <option value={0}>Unrated</option>
-                    {ratings.map(score => <option key={score} value={score}>{score}/10</option>)}
-                  </select>
-                </label>
+                <div className="sm:col-span-2"><ScoreControl score={form.score} onChange={score => update('score', score)} /></div>
                 <label className="grid gap-1.5 text-sm">Platform
                   <input maxLength={60} placeholder="PC, Switch, PlayStation…" className="anilog-control w-full" value={form.platform} onChange={event => update('platform', event.target.value)} />
                 </label>
@@ -227,13 +239,17 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
           </div>
           <div className="media-detail-actions flex flex-wrap items-center justify-between gap-2">
             {uid && !loading && !loadError && !saved?.linkedVnId ? <>
-              {removing ? <div className="flex flex-wrap items-center gap-2 text-sm">
+              {discard ? <div className="discard-controls" role="group" aria-label="Unsaved game changes">
+                <p role="status">Discard unsaved changes?</p>
+                <button type="button" className="anilog-control" autoFocus onClick={() => setDiscard(false)}>Keep editing</button>
+                <button type="button" className="anilog-control !text-rose-200" onClick={onClose}>Discard</button>
+              </div> : removing ? <div className="flex flex-wrap items-center gap-2 text-sm">
                 <span>Remove this game from your library?</span>
                 <button type="button" className="anilog-control !text-rose-200" disabled={busy} onClick={() => void persist(true)}>Remove game</button>
                 <button type="button" className="anilog-control" disabled={busy} onClick={() => setRemoving(false)}>Cancel</button>
               </div> : <>
                 {saved && <button type="button" className="anilog-control !text-rose-200" disabled={busy} onClick={() => setRemoving(true)}>Remove</button>}
-                <button type="submit" className="anilog-control ml-auto !bg-white !text-black" disabled={busy}>{busy ? 'Saving…' : saved ? 'Update log' : 'Add to my games'}</button>
+                <button type="submit" aria-keyshortcuts="Meta+Enter Control+Enter" title="Save with ⌘ or Ctrl + Enter" className="anilog-control ml-auto !bg-white !text-black" disabled={busy}>{busy ? 'Saving…' : saved ? 'Update log' : 'Add to my games'}</button>
               </>}
             </> : !uid && onSignIn && <button type="button" onClick={onSignIn} className="anilog-control">Sign in to track</button>}
           </div>

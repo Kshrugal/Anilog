@@ -121,6 +121,7 @@ import { GameLibrary, gameGrid } from './GameLibrary';
 import { gameCatalogue, gameTitle, searchGames, type GameTitle } from '../services/game-catalogue';
 import { gameLibraryQuery, sharedGames } from '../services/game-library';
 import { GamePrivacy } from './GamePrivacy';
+import { MediumIcon, ScoreControl, LogSkeleton } from './TitleControls';
 import { ActivityHeatmap } from './ActivityHeatmap';
 import { updateSelection, type BulkAction } from '../services/bulk-library';
 import { useGameLogs, type GameEntry } from './useGameLogs';
@@ -557,10 +558,11 @@ export function HomePage({ db, userId, username, showToast, gameLogs = [] as Gam
                 {error && <p className="text-red-400 col-span-full text-center py-8 bg-red-900/20 rounded-xl border border-red-900/50">{error}</p>}
                 
                 {!loading && !error && filteredList.length === 0 && (
-                    <motion.div initial={{opacity: 0}} animate={{opacity: 1}} className="col-span-full flex flex-col items-center justify-center py-20 text-gray-600">
-                        <div className="text-7xl mb-4 opacity-50 grayscale">📺</div>
+                    <motion.div initial={{opacity: 0}} animate={{opacity: 1}} className="col-span-full flex flex-col items-center justify-center py-16 text-gray-300">
+                        <div className="anilog-surface mb-3 rounded-xl p-3 text-gray-300"><MediumIcon kind={mediaFilter} /></div>
                         <p className="text-lg font-medium">{localQuery || mediaFilter !== 'all' || collectionFilter !== 'all' || tagFilter !== 'all' ? 'Nothing matches these filters.' : statusFilter === 'all' ? 'Your library is empty.' : `No ${homeStatusLabel(statusFilter, mediaFilter).toLowerCase()} titles.`}</p>
-                        {(localQuery || mediaFilter !== 'all' || collectionFilter !== 'all' || tagFilter !== 'all') && <button onClick={() => { setMediaFilter('all'); setCollectionFilter('all'); setTagFilter('all'); setLocalQuery(''); }} className="mt-3 rounded-lg bg-white/5 px-3 py-2 text-xs font-bold text-gray-300 transition-colors hover:bg-white/10 hover:text-white">Clear filters</button>}
+                        {!localQuery && mediaFilter === 'all' && collectionFilter === 'all' && tagFilter === 'all' && <button type="button" className="anilog-control mt-4" onClick={() => setPage('search')}>Browse titles</button>}
+                        {(localQuery || mediaFilter !== 'all'  || collectionFilter !== 'all' || tagFilter !== 'all') && <button onClick={() => { setMediaFilter('all'); setCollectionFilter('all'); setTagFilter('all'); setLocalQuery(''); }} className="mt-3 rounded-lg bg-white/5 px-3 py-2 text-xs font-bold text-gray-300 transition-colors hover:bg-white/10 hover:text-white">Clear filters</button>}
                     </motion.div>
                 )}
                 {!loading && !error && libraryCards}
@@ -575,7 +577,7 @@ export function HomePage({ db, userId, username, showToast, gameLogs = [] as Gam
                 setSelectedAnimeKitsuId(null); setSelectedAnimeData(null);
                 showToast(removed ? 'Game removed.' : 'Game log saved.', 'success');
             }} />
-        : <AnimeDetailsModal
+        : <TitleStack
             key={selectedAnimeData.kitsuId || selectedAnimeData.id}
             anime={selectedAnimeData} 
             onClose={() => { setSelectedAnimeKitsuId(null); setSelectedAnimeData(null); }} 
@@ -811,7 +813,7 @@ export function SearchPage({ db, userId, username, showToast = undefined, onConf
             }} />}
         {linkedTitle !== null ? <SharedTitlePopup key={linkedTitle} id={sharedTitleId(linkedTitle)} onClose={closeLinkedTitle}
             {...{ db, userId, username, onConfetti, onSignIn, readOnly }} /> :
-            selected && <AnimeDetailsModal key={selected.kitsuId || selected.id} anime={selected} db={db} userId={userId} ownerId={userId} username={username}
+            selected && <TitleStack key={selected.kitsuId || selected.id} anime={selected} db={db} userId={userId} ownerId={userId} username={username}
                 onClose={() => setSelected(null)} onComplete={onConfetti} onSignIn={onSignIn} readOnly={readOnly} />}
     </div>;
 }
@@ -831,7 +833,7 @@ function SharedTitlePopup({ id, db, userId, username, onConfetti, onSignIn, read
         return () => { active = false; };
     }, [id, attempt]);
 
-    if (media) return <AnimeDetailsModal anime={media} preloaded db={db} userId={userId} ownerId={userId} username={username}
+    if (media) return <TitleStack anime={media} preloaded db={db} userId={userId} ownerId={userId} username={username}
         readOnly={readOnly} onSignIn={onSignIn} onComplete={onConfetti} onClose={onClose} />;
 
     return <div className="flex flex-wrap items-center gap-3 rounded-xl border border-white/10 bg-white/5 p-4 text-sm">
@@ -1268,7 +1270,7 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
                         setSelectedTitle(null);
                         showToast(removed ? 'Game removed.' : 'Game log saved.', 'success');
                     }} />
-                : <AnimeDetailsModal key={selectedTitle.kitsuId} anime={selectedTitle} db={db} userId={userId} ownerId={userId} username={username} readOnly={readOnly} onClose={() => setSelectedTitle(null)} />)}
+                : <TitleStack key={selectedTitle.kitsuId} anime={selectedTitle} db={db} userId={userId} ownerId={userId} username={username} readOnly={readOnly} onClose={() => setSelectedTitle(null)} />)}
         </div>
     )
 }
@@ -1284,7 +1286,17 @@ function DetailBanner({ src }: { src: string }) {
     </div>;
 }
 
-function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onComplete = undefined, readOnly = false, hideFollowing = false, sharedProgress = undefined, visitorPreviewLog = undefined, preloaded = false, onSignIn = undefined }) {
+function TitleStack(props: React.ComponentProps<typeof AnimeDetailsModal>) {
+    const [trail, setTrail] = useState<any[]>([]);
+    const current = trail.at(-1);
+    const open = (entry: any) => setTrail(history => [...history.slice(-11), entry]);
+    return <AnimeDetailsModal {...props} key={trail.length + ":" + (current?.id || props.anime.kitsuId || props.anime.id)}
+        {...(current ? { anime: current, sharedProgress: undefined, visitorPreviewLog: undefined, preloaded: false } : {})}
+        onRelated={props.hideFollowing ? undefined : open}
+        onPrevious={current ? () => setTrail(history => history.slice(0, -1)) : undefined} />;
+}
+
+function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onComplete = undefined, readOnly = false, hideFollowing = false, sharedProgress = undefined, visitorPreviewLog = undefined, preloaded = false, onSignIn = undefined, onRelated = undefined, onPrevious = undefined }) {
     const { theme, reduceEffects } = useContext(ThemeContext);
     const systemReducedMotion = useReducedMotion();
     const reducedMotion = reduceEffects || systemReducedMotion;
@@ -1293,7 +1305,6 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
     const [status, setStatus] = useState("watching");
     const [episodes, setEpisodes] = useState(0);
     const [score, setScore] = useState(0);
-    const [hoverScore, setHoverScore] = useState(null);
     const [notes, setNotes] = useState("");
     const [favorite, setFavorite] = useState(false);
     const [priority, setPriority] = useState("normal");
@@ -1328,10 +1339,26 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
         if (reducedMotion) onClose();
         else setClosing(true);
     }, [reducedMotion, onClose]);
+    const original = existingData || {};
+    const originalStatus = ({ reading: 'watching', planning: 'planned', on_hold: 'paused' })[original.status] || original.status || 'watching';
+    const edited = logLoaded && !readOnly && userId === ownerId && (
+        status !== originalStatus || episodes !== Number(original.watchedEpisodes || 0) || score !== Number(original.score || 0) ||
+        notes !== (original.notes || '') || favorite !== Boolean(original.favorite) || priority !== (original.priority || 'normal') ||
+        repeatCount !== Number(original.repeatCount || 0) || startedAt !== (original.startedAt || '') || completedAt !== (original.completedAt || '') ||
+        skippedFiller !== (original.skippedAnimeFiller || '') || skipFillerOnRewatches !== (original.skipFillerOnRewatches === true) ||
+        shareNoteActivity !== (original.shareNoteActivity === true) || Boolean(tagDraft.trim()) ||
+        JSON.stringify(personalTags) !== JSON.stringify(original.personalTags || []));
+    const pendingNavigation = useRef<() => void>(null);
+    const navigateTitle = useCallback((next: () => void) => {
+        if (journalDirty || edited) {
+            pendingNavigation.current = next;
+            setDiscardJournal(true);
+        } else next();
+    }, [edited, journalDirty]);
     const requestClose = useCallback(() => {
-        if (journalDirty) setDiscardJournal(current => !current);
-        else closeDetails();
-    }, [journalDirty, closeDetails]);
+        if (discardJournal) setDiscardJournal(false);
+        else navigateTitle(closeDetails);
+    }, [discardJournal, navigateTitle, closeDetails]);
     const dialogRef = useDialogFocus(requestClose, loading || closing);
     const title = anime.title || anime.canonicalTitle || hydratedMedia?.attributes?.canonicalTitle || anime.attributes?.canonicalTitle;
     const poster = hydratedMedia?.attributes?.posterImage?.original || hydratedMedia?.attributes?.posterImage?.large || anime.imageUrl ||
@@ -1642,26 +1669,27 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
           {!closing && <motion.div className="media-detail-scene" exit={{ opacity: 0, transition: { duration: 0.14 } }}>
             <motion.div className="anilog-scrim absolute inset-0" aria-hidden="true" initial={{ opacity: 0.82 }} animate={{ opacity: 1 }} />
             <motion.div 
-                initial={{ scale: 0.99, y: 8 }}
-                animate={{ scale: 1, y: 0 }}
+                initial={reducedMotion ? false : { scale: 0.99, y: 8, opacity: 0.7 }}
+                animate={{ scale: 1, y: 0, opacity: 1 }} transition={{ duration: 0.18 }}
                 exit={{ scale: 0.995, y: 4, transition: { duration: 0.14 } }}
                 className="media-detail-dialog"
-                style={{ '--title-accent': theme.scrollbarThumb } as React.CSSProperties}
+                style={{ '--title-accent': /^#[0-9a-f]{6}$/i.test(details.artworkColor) ? details.artworkColor : theme.scrollbarThumb } as React.CSSProperties}
                 role="dialog"
                 ref={dialogRef}
                 tabIndex={-1}
                 aria-modal="true"
                 aria-label={title || 'Media details'}
                 onClick={e => e.stopPropagation()}
+                onKeyDown={event => {
+                    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && isOwner && !discardJournal && !journalDirty && logLoaded && !loading) {
+                        event.preventDefault();
+                        void handleSave();
+                    }
+                }}
             >
                 <button onClick={requestClose} disabled={loading} aria-label="Close details" title="Close details" className="anilog-toolbar-icon media-detail-close">
                     <CloseIcon size={20} aria-hidden="true" />
                 </button>
-                {discardJournal && <div role="group" aria-label="Unsaved journal changes" className="absolute inset-x-3 bottom-3 z-30 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/20 bg-[#141722] p-3 shadow-xl sm:inset-x-auto sm:right-4">
-                    <p role="status" className="text-sm text-white">Discard unsaved journal changes?</p>
-                    <div className="flex gap-2"><button type="button" onClick={() => setDiscardJournal(false)} className="rounded-md bg-white/10 px-3 py-2 text-xs font-semibold text-white">Keep editing</button><button type="button" onClick={closeDetails} className="rounded-md px-3 py-2 text-xs font-semibold text-rose-200 hover:bg-white/10">Discard</button></div>
-                </div>}
-
                 <div className="media-detail-sidebar hidden md:flex relative w-56 flex-col gap-4 p-5 flex-shrink-0 [@media(max-height:450px)]:hidden">
                     <MediaPoster src={poster} alt={title || ''} className="w-full aspect-[2/3] object-cover rounded-lg border border-white/10 shadow-xl" />
                     <p className="text-xs font-medium text-gray-400 uppercase">{isVn ? 'Visual novel' : isManga ? 'Manga' : String(details.showType || anime.showType || 'Anime').replaceAll('_', ' ')}</p>
@@ -1682,7 +1710,8 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                 {banner && <DetailBanner key={banner} src={banner} />}
                                 <MediaPoster src={poster} alt="" loading="eager" className="md:hidden w-16 sm:w-20 h-24 sm:h-28 shrink-0 object-cover rounded-lg border border-white/15 [@media(max-height:450px)]:hidden" />
                                 <div className="min-w-0">
-                                    <p className="media-detail-kind">{isVn ? 'Visual novel' : isManga ? 'Manga' : String(details.showType || anime.showType || 'Anime').replaceAll('_', ' ')}</p>
+                                    {onPrevious && <button type="button" className="title-back" disabled={loading} onClick={() => navigateTitle(onPrevious)}>← Back</button>}
+                                    <p className="media-detail-kind"><MediumIcon kind={mediaType} />{isVn ? 'Visual novel' : isManga ? 'Manga' : String(details.showType || anime.showType || 'Anime').replaceAll('_', ' ')}</p>
                                     <h2 className="text-2xl sm:text-3xl font-bold text-white leading-tight [overflow-wrap:anywhere]">{title}</h2>
                                     {!reading && resolvedRuntime.duration > 0 && <p className="text-xs text-gray-300 mt-3 flex items-center gap-2"><ClockIcon size={13} aria-hidden="true" />{resolvedRuntime.film ? `${exactTime(resolvedRuntime.duration)} film` : `${resolvedRuntime.duration} min / episode${resolvedRuntime.total ? ` · ${resolvedRuntime.total} episodes` : ''}`}</p>}
                                 </div>
@@ -1767,12 +1796,20 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                         {relatedMedia.length > 0 && (
                             <div>
                                 <h4 className="mb-3 text-xs font-bold uppercase tracking-widest text-gray-500">Franchise & related</h4>
-                                <div className="grid gap-2 sm:grid-cols-2">{relatedMedia.slice(0, 8).map(({ relationType, media }) => <a key={`${relationType}-${media.id}`} href={media.attributes.siteUrl} target="_blank" rel="noopener noreferrer" className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 p-2 text-left hover:bg-white/10"><img src={media.attributes.posterImage.medium} alt="" className="h-14 w-10 rounded-lg object-cover" /><span className="min-w-0"><span className="block text-[9px] font-black uppercase text-blue-400">{String(relationType).replaceAll('_', ' ')}</span><span className="block truncate text-xs font-bold text-white">{media.attributes.canonicalTitle}</span></span></a>)}</div>
+                                <div className="grid gap-2 sm:grid-cols-2">{relatedMedia.slice(0, 8).map(({ relationType, media }) => <a key={`${relationType}-${media.id}`} href={media.attributes.siteUrl} onClick={event => {
+                                    if (!onRelated || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                                    event.preventDefault();
+                                    if (!loading) navigateTitle(() => onRelated(media));
+                                }} target="_blank" rel="noopener noreferrer" className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 p-2 text-left hover:bg-white/10"><img src={media.attributes.posterImage.medium} alt="" className="h-14 w-10 rounded-lg object-cover" /><span className="min-w-0"><span className="block text-[9px] font-black uppercase text-blue-400">{String(relationType).replaceAll('_', ' ')}</span><span className="block truncate text-xs font-bold text-white">{media.attributes.canonicalTitle}</span></span></a>)}</div>
                             </div>
                         )}
 
                         {recommendations.length > 0 && (
-                            <div><h4 className="mb-3 text-xs font-bold uppercase tracking-widest text-gray-500">You may also like</h4><div className="flex gap-3 overflow-x-auto pb-2 no-scrollbar">{recommendations.map(media => <div key={media.id} className="w-24 shrink-0"><img src={media.attributes.posterImage.medium} alt="" className="aspect-[2/3] w-full rounded-xl object-cover" referrerPolicy="no-referrer" /><p className="mt-2 line-clamp-2 text-[10px] font-bold text-white">{media.attributes.canonicalTitle}</p></div>)}</div></div>
+                            <div><h4 className="mb-3 text-xs font-bold uppercase tracking-widest text-gray-500">You may also like</h4><div className="flex gap-3 overflow-x-auto pb-2 no-scrollbar">{recommendations.map(media => <a key={media.id} href={media.attributes.siteUrl} target="_blank" rel="noopener noreferrer" className="w-24 shrink-0" onClick={event => {
+                                if (!onRelated || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                                event.preventDefault();
+                                if (!loading) navigateTitle(() => onRelated(media));
+                            }}><img src={media.attributes.posterImage.medium} alt="" className="aspect-[2/3] w-full rounded-xl object-cover" referrerPolicy="no-referrer" /><p className="mt-2 line-clamp-2 text-[10px] font-bold text-white">{media.attributes.canonicalTitle}</p></a>)}</div></div>
                         )}
                         </div></details>}
 
@@ -1791,12 +1828,12 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                             <fieldset disabled={!logLoaded || loading} className="min-w-0 space-y-6 border-t border-white/10 pt-6 disabled:opacity-60">
                                 {logError && !logLoaded && <legend className="px-2"><button onClick={() => setLoadAttempt(value => value + 1)} className="text-xs font-bold text-blue-300 hover:text-white">Retry loading log</button></legend>}
                                 {sharedProgress && <h3 className="text-sm font-semibold text-white">Your log</h3>}
-                                {!logLoaded && !logError && <p role="status" className="text-sm text-gray-400">Loading your log...</p>}
+                                {!logLoaded && !logError && <LogSkeleton label="Loading your log…" />}
                                 {logError && (!isVn || !logLoaded) && <div role="alert" className="text-sm text-red-300">{logError}</div>}
                                 <div className="flex justify-between items-center">
-                                    <label className="text-xs font-bold text-gray-500 uppercase tracking-widest">Status</label>
+                                    <label className="text-xs font-bold text-gray-300 uppercase tracking-widest">Status</label>
                                 </div>
-                                <div className="anilog-segments" role="group" aria-label="Tracking status">
+                                <div className="anilog-segments log-status" role="group" aria-label="Tracking status">
                                         {['watching', 'completed', 'planned', 'paused', 'dropped'].map(s => (
                                             <button 
                                                 key={s} 
@@ -1809,7 +1846,10 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                         ))}
                                     </div>
 
-                                <div className={isVn ? 'max-w-sm' : 'grid grid-cols-1 sm:grid-cols-2 gap-6'}>
+                                {(isVn || (isManga && totalEps > 0)) && <div className="log-progress" aria-hidden="true">
+                                    <span style={{ transform: `scaleX(${Math.max(0, Math.min(1, episodes / (isVn ? 100 : totalEps)))})` }} />
+                                </div>}
+                                <div className={isVn ? 'max-w-sm' : 'log-fields'}>
                                     {isManga ? <div className="space-y-3">
                                         <label htmlFor="manga-chapters" className="block text-xs font-semibold text-gray-200">Chapters read</label>
                                         <div className="flex flex-wrap items-center gap-2">
@@ -1821,52 +1861,23 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                         <p className="text-xs text-gray-400">{totalEps ? `${totalEps} total chapters` : 'Total chapters unknown'}</p>
                                     </div> : !isVn && (
                                         <div className="space-y-3">
-                                            <label className="text-xs font-bold text-gray-500 uppercase tracking-widest flex justify-between">
-                                                <span>Progress</span>
-                                                <span className="text-white">{episodes} / {totalEps || '?'}</span>
-                                            </label>
-                                            <input 
-                                                type="range" 
-                                                min="0" 
-                                                max={totalEps || 100} 
-                                                value={episodes}
-                                                onChange={(e) => setEpisodes(Number(e.target.value))}
-                                                className={`w-full h-2 rounded-lg appearance-none cursor-pointer ${theme.progressbar.replace('bg-', 'bg-')}/30`}
-                                                aria-label="Episodes watched"
-                                            />
-                                            <div className="flex gap-2">
-                                                <button type="button" aria-label="Decrease episodes" title="Decrease episodes" onClick={() => setEpisodes(Math.max(0, episodes - 1))} className="anilog-control flex-1"><MinusIcon size={15} /></button>
-                                                <button type="button" aria-label="Increase episodes" title="Increase episodes" onClick={() => setEpisodes(Math.min(Number(totalEps) > 0 ? Number(totalEps) : Infinity, episodes + 1))} className="anilog-control flex-1"><PlusIcon size={15} /></button>
+                                            <label htmlFor="episode-number" className="block text-xs font-semibold text-gray-200">Episodes watched</label>
+                                            <div className="flex items-center gap-2">
+                                                <input id="episode-number" className="anilog-control w-24" type="number" inputMode="numeric"
+                                                  value={episodes} min={0} max={totalEps || undefined} step={1} onFocus={event => event.target.select()}
+                                                  onChange={event => setEpisodes(Math.min(Number(totalEps) || Number.MAX_SAFE_INTEGER, Math.max(0, Math.floor(Number(event.target.value) || 0))))} />
+                                                <span className="text-xs tabular-nums text-gray-300">/ {totalEps || '?'}</span>
+                                                <button type="button" disabled={episodes <= 0} aria-label="Decrease episodes" title="Decrease episodes" onClick={() => setEpisodes(Math.max(0, episodes - 1))} className="anilog-control flex-1"><MinusIcon size={15} /></button>
+                                                <button type="button" disabled={Number(totalEps) > 0 && episodes >= Number(totalEps)} aria-label="Increase episodes" title="Increase episodes" onClick={() => setEpisodes(Math.min(Number(totalEps) > 0 ? Number(totalEps) : Infinity, episodes + 1))} className="anilog-control flex-1"><PlusIcon size={15} /></button>
                                             </div>
+                                            {Number(totalEps) > 0 && <input type="range" min="0" max={totalEps} value={episodes}
+                                                onChange={event => setEpisodes(Number(event.target.value))}
+                                                className="w-full h-8 cursor-pointer" style={{ accentColor: 'var(--title-accent)' }}
+                                                aria-label="Episodes watched" />}
                                         </div>
                                     )}
 
-                                    <div className="space-y-3">
-                                        <label className="text-xs font-bold text-gray-500 uppercase tracking-widest flex justify-between">
-                                            <span>Score</span>
-                                            <span className={score > 0 ? "text-yellow-400" : "text-gray-600"}>{score > 0 ? score : '-'}</span>
-                                        </label>
-                                        <div className="grid grid-cols-10 gap-1 h-10" onMouseLeave={() => setHoverScore(null)}>
-                                            {[1,2,3,4,5,6,7,8,9,10].map(s => (
-                                                <button 
-                                                    key={s}
-                                                    onMouseEnter={() => setHoverScore(s)}
-                                                    onClick={() => setScore(s)}
-                                                    aria-label={`Rate ${s} out of 10`}
-                                                    aria-pressed={s === score}
-                                                    title={`${s}/10`}
-                                                    className={`h-10 w-full min-w-0 rounded text-[10px] font-semibold transition-colors ${s <= (hoverScore ?? score) ? 'bg-yellow-300 text-black shadow-sm' : 'bg-white/5 text-gray-500 hover:bg-white/10'}`}
-                                                >
-                                                    {s}
-                                                </button>
-                                            ))}
-                                        </div>
-                                        <div className="flex flex-wrap items-center gap-2 text-xs text-gray-300">
-                                            <button type="button" aria-label="Decrease score by half a point" disabled={score <= 0} onClick={() => setScore(value => Math.max(0, (Math.ceil(value * 2) - 1) / 2))} className="anilog-control">−0.5</button>
-                                            <button type="button" aria-label="Increase score by half a point" disabled={score >= 10} onClick={() => setScore(value => Math.min(10, (Math.floor(value * 2) + 1) / 2))} className="anilog-control">+0.5</button>
-                                            {score > 0 && <button type="button" onClick={() => setScore(0)} className="anilog-control">Clear rating</button>}
-                                        </div>
-                                    </div>
+                                    <ScoreControl score={score} onChange={setScore} />
                                 </div>
 
                                 {supportsFiller && logLoaded && <AnimeFillerEditor
@@ -1934,8 +1945,14 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                         )}
                     </div>
                 </div>
-                {isOwner && <div className="media-detail-actions">
-                    <motion.button type="button" whileTap={{ scale: 0.98 }} onClick={() => handleSave()} disabled={loading || !logLoaded}
+                {discardJournal ? <div className="media-detail-actions">
+                    <div className="discard-controls" role="group" aria-label="Unsaved changes">
+                        <p role="status">Discard unsaved {journalDirty ? 'journal ' : ''}changes?</p>
+                        <button type="button" className="anilog-control" autoFocus onClick={() => setDiscardJournal(false)}>Keep editing</button>
+                        <button type="button" className="anilog-control !text-rose-200" onClick={() => pendingNavigation.current?.()}>Discard</button>
+                    </div>
+                </div> : isOwner && <div className="media-detail-actions">
+                    <motion.button type="button" aria-keyshortcuts="Meta+Enter Control+Enter" title="Save with ⌘ or Ctrl + Enter" whileTap={{ scale: 0.98 }} onClick={() => handleSave()} disabled={loading || !logLoaded}
                         className={`min-h-11 w-full rounded-lg px-4 py-2.5 font-bold text-white disabled:opacity-50 ${theme.button}`}>
                         {loading ? "Saving..." : "Update Log"}
                     </motion.button>
@@ -2168,7 +2185,7 @@ export function SchedulePage({ db, userId, username, readOnly = false }) {
         {error && <div className="rounded-xl border border-red-500/20 bg-red-500/5 p-6 text-sm text-red-300">{error}</div>}
         {!loading && !error && groupedDays.length === 0 && <div className="rounded-xl border border-dashed border-white/10 p-12 text-center"><CalendarIcon className="mx-auto h-7 w-7 text-gray-700" /><p className="mt-3 font-bold text-white">Nothing scheduled here yet</p><p className="mt-1 text-sm text-gray-500">Try All airing, or add currently-airing shows to your library.</p></div>}
         <div className="space-y-8">{groupedDays.map(([day, daySlots]) => <section key={day}><div className="mb-3 flex items-baseline gap-3"><h2 className="text-lg font-black text-white">{new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long' })}</h2><span className="text-xs text-gray-600">{new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span></div><div className="grid gap-2 lg:grid-cols-2">{daySlots.map(slot => { const media = slot.media.attributes; const tracked = myIds.has(String(slot.media.id)); return <button key={slot.id} onClick={() => setSelectedAnime(slot.media)} className="group flex min-w-0 items-center gap-4 rounded-xl border border-white/10 bg-white/5 backdrop-blur-md p-3 text-left hover:border-white/15 hover:bg-white/10"><img src={media.posterImage.medium || media.posterImage.original} alt="" className="h-20 w-14 shrink-0 rounded-lg object-cover" referrerPolicy="no-referrer" /><span className="min-w-0 flex-1"><span className="line-clamp-2 text-sm font-bold text-white">{media.canonicalTitle}</span><span className="mt-1 block text-xs text-gray-500">Episode {slot.episode} · {new Date(slot.airingAt * 1000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</span>{tracked && <span className={`mt-2 inline-block text-[9px] font-black uppercase tracking-wider ${theme.accentText}`}>In your library</span>}</span><ClockIcon className="h-4 w-4 shrink-0 text-gray-700 group-hover:text-gray-400" /></button>})}</div></section>)}</div>
-        {selectedAnime && <AnimeDetailsModal anime={selectedAnime} onClose={() => setSelectedAnime(null)} db={db} userId={userId} ownerId={userId} username={username} readOnly={readOnly} />}
+        {selectedAnime && <TitleStack anime={selectedAnime} onClose={() => setSelectedAnime(null)} db={db} userId={userId} ownerId={userId} username={username} readOnly={readOnly} />}
     </div>;
 }
 
@@ -2211,7 +2228,7 @@ export function StatsPage({ db, userId, username, gameState = { entries: [], una
             setSelectedAnimeData(null);
             showToast?.(removed ? 'Game removed.' : 'Game log saved.', 'success');
           }} />
-      : <AnimeDetailsModal key={selectedId} anime={selectedAnimeData} onClose={() => setSelectedAnimeData(null)} db={db} userId={userId} ownerId={userId} username={username} />)}
+      : <TitleStack key={selectedId} anime={selectedAnimeData} onClose={() => setSelectedAnimeData(null)} db={db} userId={userId} ownerId={userId} username={username} />)}
   </>;
 }
 
@@ -2672,7 +2689,7 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
       {accountGames.loading && <p role="status">Loading games…</p>}
       {accountGames.unavailable && <p role="status">Game data is unavailable. Totals exclude games.</p>}
       {activeTab === 'statistics' && !accountLoading && !accountGames.loading && !accountDataError && <AnalyticsDashboard onChangeGroup={(items, change) => updateFranchise(db, appId, userId, items, change)} key={userId} entries={accountEntries} userId={userId} onSelect={setProfileSelection} />}
-      {profileSelection && isGameId(profileMediaId(profileSelection)) ? <GameDetails game={gameTitle(profileMediaId(profileSelection), profileSelection.title)} {...{ db, appId, uid: userId, username }} onClose={() => setProfileSelection(null)} onSaved={() => setProfileSelection(null)} /> : profileSelection && <AnimeDetailsModal key={profileSelection.kitsuId || profileSelection.id} anime={profileSelection} onClose={() => setProfileSelection(null)} db={db} userId={userId} ownerId={userId} username={username} />}
+      {profileSelection && isGameId(profileMediaId(profileSelection)) ? <GameDetails game={gameTitle(profileMediaId(profileSelection), profileSelection.title)} {...{ db, appId, uid: userId, username }} onClose={() => setProfileSelection(null)} onSaved={() => setProfileSelection(null)} /> : profileSelection && <TitleStack key={profileSelection.kitsuId || profileSelection.id} anime={profileSelection} onClose={() => setProfileSelection(null)} db={db} userId={userId} ownerId={userId} username={username} />}
       {activeTab === 'overview' && !accountLoading && !accountGames.loading && !accountDataError && <section className="border-b border-white/10 pb-6"><div className="flex items-center justify-between gap-4 mb-4"><h3 className="text-lg font-semibold">Library activity</h3><button onClick={() => openTab('statistics')} className="text-sm text-cyan-200 hover:text-white">View statistics</button></div><div className="grid grid-cols-2 sm:grid-cols-5 gap-3">{Object.entries(stats.statuses).map(([status, count]) => <div key={status} className="border-l-2 border-cyan-300/40 pl-3"><p className="text-2xl font-semibold">{count}</p><p className="text-xs text-gray-400 capitalize">{status === 'watching' ? 'In progress' : status}</p></div>)}</div><div className="mt-5 flex flex-wrap gap-3">{profileLibrary(accountEntries, 'all', 'watching').items.map(entry => <button key={entry.kitsuId || entry.id} onClick={() => setProfileSelection(entry)} className="flex items-center gap-3 text-left min-w-0 max-w-full">{entry.imageUrl && <img src={entry.imageUrl} alt="" className="w-10 h-14 object-cover rounded" />}<span className="text-sm break-words">{entry.title}</span></button>)}</div></section>}
       
       {activeTab === 'overview' && !accountLoading && !accountGames.loading && !accountDataError && (
@@ -3037,7 +3054,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
                 setSelectedAnimeData(null); setSelectedOwnerId(null);
                 showToast(removed ? 'Game removed.' : 'Game log saved.', 'success');
             }} />
-        : <AnimeDetailsModal
+        : <TitleStack
                     key={modalEntry.kitsuId || modalEntry.id}
                     anime={modalEntry}
                     onClose={() => { setSelectedAnimeData(null); setSelectedOwnerId(null); }}

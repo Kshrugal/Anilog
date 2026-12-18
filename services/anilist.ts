@@ -72,6 +72,7 @@ export function mapAniListMedia(media: any) {
     mediaType,
     attributes: {
       canonicalTitle: title,
+      artworkColor: media.coverImage?.color || undefined,
       titles: media.title,
       synonyms: media.synonyms || [],
       posterImage: { original: poster, large: poster, medium: media.coverImage?.medium || poster, small: media.coverImage?.medium || poster, tiny: media.coverImage?.medium || poster },

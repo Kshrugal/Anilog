@@ -97,7 +97,7 @@ function renderProfile(state, props = {}) {
     AnalyticsDashboard: props => React.createElement('div', { 'data-public-statistics': props.title, 'data-editable': String(props.editableGroups), 'data-counted-minutes': analytics.analyze(props.entries).minutes }),
     ProfileIdentityEditor: () => React.createElement('div', { 'data-profile-editor': 'open' }),
     ActivityHeatmap: () => React.createElement('div'), groupProgressActivity: items => items, LockIcon: icons.Lock, SettingsIcon: icons.Settings, LogoutIcon: icons.LogOut,
-    AnimeDetailsModal: props => React.createElement('div', { 'data-log-owner': props.ownerId, 'data-log-read-only': String(props.readOnly), 'data-shared-progress': props.sharedProgress?.username, 'data-preview-filler': props.visitorPreviewLog?.skippedAnimeFiller, 'data-log-title': props.anime.kitsuId }),
+    TitleStack: props => React.createElement('div', { 'data-log-owner': props.ownerId, 'data-log-read-only': String(props.readOnly), 'data-shared-progress': props.sharedProgress?.username, 'data-preview-filler': props.visitorPreviewLog?.skippedAnimeFiller, 'data-log-title': props.anime.kitsuId }),
   };
   const Page = new Function(...Object.keys(bound), `${compile(component.getText(ast).replace(/^export /, ''))};return UserProfilePage;`)(...Object.values(bound));
   return renderToStaticMarkup(React.createElement(Page, { db: {}, currentUserId: 'me', targetUser: { uid: 'friend', username: 'Friend' }, readOnly: false, ...props }));

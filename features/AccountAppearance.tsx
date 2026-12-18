@@ -1,4 +1,5 @@
 import React, { useContext } from 'react';
+import { SurfaceSettings } from './SurfaceSettings';
 import { Check } from 'lucide-react';
 import { THEMES, ThemeContext } from '../App';
 
@@ -17,7 +18,7 @@ export function AccountAppearance() {
   const {
     theme, setThemeId, viewMode, setViewMode, density, setDensity,
     backdrop, setBackdrop, showAmbient, setShowAmbient, showTrail, setShowTrail,
-    solidSurfaces, setSolidSurfaces, reduceEffects, setReduceEffects,
+    surface, setSurface, solidSurfaces, setSolidSurfaces, reduceEffects, setReduceEffects,
   } = useContext(ThemeContext);
   return <div className="account-settings-grid">
     <section className="account-panel">
@@ -36,12 +37,13 @@ export function AccountAppearance() {
     </section>
     <section className="account-panel">
       <h3>Glass and motion</h3>
-      <p className="text-sm text-gray-400">Surface, backdrop, star, and motion preferences are saved in this browser.</p>
+      <p className="text-sm text-gray-400">Surface, backdrop, star, and motion preferences are saved in this browser. OLED turns off the backdrop, stars and pointer glow.</p>
       <PreferenceGroup label="Surface finish" value={solidSurfaces ? 'solid' : 'glass'} onChange={value => setSolidSurfaces(value === 'solid')} options={[[ 'glass', 'Frosted' ], [ 'solid', 'Solid' ]]} />
+      <SurfaceSettings {...{ surface, setSurface, solid: solidSurfaces }} />
       <PreferenceGroup label="Motion" value={reduceEffects ? 'reduce' : 'system'} onChange={value => setReduceEffects(value === 'reduce')} options={[[ 'system', 'Use system' ], [ 'reduce', 'Reduced' ]]} />
       <PreferenceGroup label="Backdrop" value={backdrop} onChange={setBackdrop} options={[[ 'tinted', 'Theme tint' ], [ 'graphite', 'Graphite' ]]} />
       {([['Ambient stars', showAmbient, setShowAmbient], ['Pointer glow', showTrail, setShowTrail]] as const).map(([label, checked, update]) =>
-        <label key={label} className="account-preference"><span>{label}</span><input type="checkbox" role="switch" className="anilog-switch" checked={checked} onChange={event => update(event.target.checked)} /></label>)}
+        <label key={label} className="account-preference"><span>{label}</span><input type="checkbox" disabled={surface.black} role="switch" className="anilog-switch" checked={!surface.black && checked} onChange={event => update(event.target.checked)} /></label>)}
     </section>
   </div>;
 }

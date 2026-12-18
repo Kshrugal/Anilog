@@ -9,7 +9,9 @@ const source = await readFile(new URL('../features/Pages.tsx', import.meta.url),
 const parsed = ts.createSourceFile('Pages.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const component = parsed.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'AnimeDetailsModal');
 assert.ok(component, 'detail editor must exist');
-const compiled = ts.transpileModule(component.getText(parsed), {
+const controls = await readFile(new URL('../features/TitleControls.tsx', import.meta.url), 'utf8');
+const scoreSource = controls.slice(controls.indexOf('export function ScoreControl')).replace('export function', 'function');
+const compiled = ts.transpileModule(scoreSource + '\n' + component.getText(parsed), {
   compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const compileService = text => ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
@@ -57,7 +59,9 @@ function harness({ failSave = false, missingId = false, mediaPromise, animeOverr
     ...viewer,
   };
   const sandbox = {
-    React: { createElement: (type, attributes, ...children) => ({ type, props: attributes || {}, children }) },
+    MediumIcon: 'MediumIcon', LogSkeleton: 'LogSkeleton',
+    React: { createElement: (type, attributes, ...children) => type?.name === 'ScoreControl'
+      ? type(attributes) : ({ type, props: attributes || {}, children }) },
     motion: { div: 'div', button: 'button' }, AnimatePresence: 'AnimatePresence', DetailBanner: 'DetailBanner', useReducedMotion: () => reducedMotion,
     CloseIcon: 'CloseIcon', StarIcon: 'StarIcon', HeartIcon: 'HeartIcon', ClockIcon: 'ClockIcon', MinusIcon: 'MinusIcon', PlusIcon: 'PlusIcon', ChevronDownIcon: 'ChevronDownIcon', CopyIcon: 'CopyIcon', runtimeFor, exactTime,
     parseFillerEpisodes, formatFillerEpisodes, timeFor, AnimeFillerEditor: 'AnimeFillerEditor',
@@ -379,3 +383,59 @@ const ownerVisitorPreview = harness({ animeOverride: narutoTile, viewer: { readO
 await ownerVisitorPreview.flush();
 assert.ok(sharedSummary(ownerVisitorPreview), 'visitor preview uses the saved selection while the shared mirror lags');
 assert.equal(fillerEditor(ownerVisitorPreview), undefined);
+
+const keyboard = harness();
+keyboard.pendingRead.resolve({ exists: () => true, data: () => saved });
+await keyboard.flush();
+function press(key) {
+  let prevented = false;
+  const active = keyboard.nodes().find(node => node.props['aria-label']?.startsWith('Rate ') && node.props.tabIndex === 0);
+  active.props.onKeyDown({ key, currentTarget: {}, preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, true);
+  keyboard.render();
+}
+press('ArrowLeft');
+assert.equal(keyboard.rateButton(8).props['aria-pressed'], true);
+press('Home');
+press('ArrowLeft');
+assert.equal(keyboard.rateButton(1).props['data-fill'], 'empty');
+press('End');
+press('ArrowRight');
+assert.equal(keyboard.rateButton(10).props['aria-pressed'], true);
+press('ArrowLeft');
+assert.equal(keyboard.rateButton(10).props['data-fill'], 'half');
+keyboard.nodes().find(node => node.props['aria-label'] === 'Close details').props.onClick();
+keyboard.render();
+assert.equal(keyboard.closes, 0);
+keyboard.nodes().find(node => node.children.includes('Keep editing')).props.onClick();
+keyboard.render();
+await keyboard.saveButton().props.onClick();
+assert.equal(keyboard.writes[0].data.score, 9.5);
+assert.equal(keyboard.writes[0].data.notes, saved.notes);
+
+const ongoing = harness({ animeOverride: { id: 'anilist:19', title: 'Ongoing series', mediaType: 'anime' } });
+ongoing.pendingRead.resolve({ exists: () => false });
+await ongoing.flush();
+ongoing.nodes().find(node => node.props.id === 'episode-number').props.onChange({ target: { value: '190' } });
+ongoing.render();
+await ongoing.saveButton().props.onClick();
+assert.equal(ongoing.writes[0].data.watchedEpisodes, 190, 'unknown episode counts have no artificial 100-episode cap');
+
+const sequel = { id: 'anilist:200', attributes: { canonicalTitle: 'Sequel', posterImage: {}, siteUrl: 'https://anilist.co/anime/200' } };
+let opened;
+const relatedEditor = harness({
+  animeOverride: { id: 'anilist:199', title: 'Original', mediaType: 'anime' },
+  mediaPromise: Promise.resolve({ attributes: { relations: [{ relationType: 'SEQUEL', media: sequel }] } }),
+  viewer: { onRelated: item => { opened = item; } },
+});
+relatedEditor.pendingRead.resolve({ exists: () => false });
+await relatedEditor.flush();
+relatedEditor.rateButton(9).props.onClick();
+relatedEditor.render();
+relatedEditor.nodes().find(node => node.props.href === sequel.attributes.siteUrl).props.onClick({ preventDefault() {} });
+relatedEditor.render();
+assert.equal(opened, undefined);
+relatedEditor.nodes().find(node => node.children.includes('Discard')).props.onClick();
+assert.equal(opened, sequel);
+assert.equal(relatedEditor.writes.length, 0);
+console.log('Rating shortcuts, unsaved edits, episode entry and related title navigation passed.');

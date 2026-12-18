@@ -16,6 +16,7 @@ import { mediaDetailsCache } from "./services/media-cache";
 import { profileMediaType, profileProgress } from './services/profile';
 import { sharedTitleId } from './services/title-links';
 import { useDialogFocus } from './features/useDialogFocus';
+import { useSurfaceSettings } from './features/SurfaceSettings';
 import { MediaPoster } from './features/MediaPoster';
 import { fetchVnDetails } from "./services/vndb";
 import { useSteamConnection } from './features/useSteamConnection';
@@ -310,6 +311,8 @@ export const ThemeContext = createContext({
   setBackdrop: (_value: string) => {},
   reduceEffects: false,
   setReduceEffects: (_value: boolean) => {},
+  surface: { black: false, opacity: 85, intensity: 100 },
+  setSurface: (_value: React.SetStateAction<{ black: boolean; opacity: number; intensity: number }>) => {},
   solidSurfaces: false,
   setSolidSurfaces: (_value: boolean) => {},
   setShowTrail: (show) => {},
@@ -711,7 +714,7 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
             }
         },
     };
-    const percentWidth = isVn ? progress : Math.min(100, (progress / (total || 12)) * 100);
+    const percentWidth = Math.max(0, Math.min(100, isVn ? progress : total > 0 ? progress / total * 100 : 0));
 
     const isAiring = kind === 'anime' && [status, anime.attributes?.status].some(value => value === 'current' || value === 'RELEASING');
     const airingAt = anime.nextAiringEpisode?.airingAt ?? anime.attributes?.nextAiringEpisode?.airingAt;
@@ -790,6 +793,13 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
             >
                 <MediaPoster src={image} kind={anime.mediaType === 'game' ? 'game' : undefined} className="anilog-poster-motion w-full h-full object-cover" alt={title} />
                 
+                <div className="poster-preview" aria-hidden="true">
+                    <strong>{title}</strong>
+                    <span>{[kind === 'vn' ? 'Visual novel' : kind, anime.seasonYear || anime.attributes?.seasonYear,
+                        status && String(status).replaceAll('_', ' ')].filter(Boolean).join(' · ')}</span>
+                    {status && <span>{profileProgress(anime)}</span>}
+                    {Array.isArray(anime.genres) && <span>{anime.genres.filter(item => typeof item === 'string').slice(0, 2).join(' · ')}</span>}
+                </div>
                 <motion.div style={{ background: sheenGradient }} className="anilog-poster-sheen absolute inset-0 pointer-events-none z-20" />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent opacity-60 z-10"></div>
                 
@@ -827,9 +837,9 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
                     </div>
                 )}
 
-                {progress > 0 && (
+                {percentWidth > 0 && (
                      <div className="absolute bottom-0 left-0 right-0 h-1 bg-gray-800 z-30">
-                          <div className={`h-full ${theme.progressbar}`} style={{ width: `${percentWidth}%` }}></div>
+                          <div className={`poster-progress h-full ${theme.progressbar}`} style={{ transform: `scaleX(${percentWidth / 100})` }}></div>
                      </div>
                 )}
             </motion.div>
@@ -1331,6 +1341,7 @@ export default function App() {
   const [showAmbient, setShowAmbient] = useState(() => localStorage.getItem('anilog_ambient') !== 'false');
   const [backdrop, setBackdrop] = useState(() => localStorage.getItem('anilog_backdrop') === 'graphite' ? 'graphite' : 'tinted');
   const [reduceEffects, setReduceEffects] = useState(() => localStorage.getItem('anilog_reduce_motion') === 'true');
+  const { surface, setSurface } = useSurfaceSettings();
   const [solidSurfaces, setSolidSurfaces] = useState(() => localStorage.getItem('anilog_solid_surfaces') === 'true');
   const systemReducedMotion = useReducedMotion();
   const reducedMotion = reduceEffects || systemReducedMotion;
@@ -1615,7 +1626,7 @@ export default function App() {
   return (
     <ErrorBoundary>
       <MotionConfig reducedMotion={reducedMotion ? 'always' : 'never'}>
-      <ThemeContext.Provider value={{ theme, setThemeId, viewMode, setViewMode, showTrail, setShowTrail, setPage, sidebarCollapsed, setSidebarCollapsed, density, setDensity, showQuickTip, setShowQuickTip, showAmbient, setShowAmbient, backdrop, setBackdrop, reduceEffects, setReduceEffects, solidSurfaces, setSolidSurfaces }}>
+      <ThemeContext.Provider value={{ theme, setThemeId, viewMode, setViewMode, showTrail, setShowTrail, setPage, sidebarCollapsed, setSidebarCollapsed, density, setDensity, showQuickTip, setShowQuickTip, showAmbient, setShowAmbient, backdrop, setBackdrop, reduceEffects, setReduceEffects, solidSurfaces, setSolidSurfaces, surface, setSurface }}>
       <div className="min-h-screen bg-[#050505] text-gray-100 font-sans flex flex-col relative overflow-x-clip selection:bg-white/20" style={{ '--scene-accent': theme.scrollbarThumb } as React.CSSProperties}>
         <ToastContainer toasts={toasts.filter(toast => !toast.action || (!guestMode && toast.action.userId === userId))} removeToast={removeToast} />
         <CommandPalette isOpen={isCmdOpen} onClose={() => setIsCmdOpen(false)} setPage={setPage} setThemeId={setThemeId} userId={guestMode ? null : userId} />
@@ -1625,8 +1636,8 @@ export default function App() {
           requested={releaseReader === userId} onClose={() => setReleaseReader(null)} />}
         {isNotificationsOpen && !guestMode && <NotificationCenter key={userId} onReleaseNotes={() => setReleaseReader(userId)} db={db} userId={userId} onClose={closeNotifications} setPage={setPage} openUserProfile={openUserProfile} onOpenActivity={id => navigate(`/social?activity=${encodeURIComponent(id)}`)} notices={followInbox.notices} noticeError={followInbox.error} />}
         <div className="anilog-backdrop" data-backdrop={backdrop} aria-hidden="true" />
-        <StarField active={showAmbient && !reducedMotion} />
-        <MouseTrail themeId={themeId} active={showTrail && !reducedMotion} />
+        <StarField active={showAmbient && !surface.black && !reducedMotion} />
+        <MouseTrail themeId={themeId} active={showTrail && !surface.black && !reducedMotion} />
 
         <PreviewBanner />
 

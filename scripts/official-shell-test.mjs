@@ -45,8 +45,8 @@ assert.doesNotMatch(shellStyle.match(/@keyframes anilog-page-enter[\s\S]+?(?=@ke
 assert.match(app, /guestMode \? \['search'\] : \['home', 'search', 'social', 'stats'\]/);
 assert.match(app, /navItem === 'stats' && <StatsIcon/);
 assert.match(app, /onClick=\{\(\) => setPage\(navItem\)\}/);
-assert.match(app, /<MouseTrail themeId=\{themeId\} active=\{showTrail && !reducedMotion\}/);
-assert.match(app, /<StarField active=\{showAmbient && !reducedMotion\}/);
+assert.match(app, /<MouseTrail themeId=\{themeId\} active=\{showTrail && !surface\.black && !reducedMotion\}/);
+assert.match(app, /<StarField active=\{showAmbient && !surface\.black && !reducedMotion\}/);
 assert.match(app, /setShowTrail, setPage, sidebarCollapsed, setSidebarCollapsed, density, setDensity, showQuickTip, setShowQuickTip/);
 assert.match(app, /flex-grow min-w-0 w-full container mx-auto p-4 pb-32 z-10/);
 assert.match(app, /case "schedule": return <SchedulePage/);
