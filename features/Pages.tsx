@@ -1608,7 +1608,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
         const today = new Date().toISOString().slice(0, 10);
         const starting = status === 'watching' && !['watching', 'reading'].includes(existingData?.status);
         const finishing = status === 'completed' && existingData?.status !== 'completed';
-        const resolvedStartedAt = startedAt || ((starting || finishing) && !completedAt ? today : '');
+        const resolvedStartedAt = startedAt || (starting && !completedAt && !Number(existingData?.watchedEpisodes) ? today : '');
         const resolvedCompletedAt = completedAt || (finishing ? today : '');
         const datesChanged = resolvedStartedAt !== (existingData?.startedAt || '') || resolvedCompletedAt !== (existingData?.completedAt || '');
         if ((!session || !existingData) && datesChanged && resolvedStartedAt && resolvedCompletedAt && resolvedCompletedAt < resolvedStartedAt) {

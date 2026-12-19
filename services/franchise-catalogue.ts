@@ -8,7 +8,7 @@ let queue = Promise.resolve();
 const jobs = new Map<string, Promise<Catalogue>>();
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const fields = 'id type idMal format duration episodes status title { romaji english native } synonyms startDate { year }';
-const publicFields = `${fields} nextAiringEpisode { episode } staff(perPage: 25) { edges { role node { id name { full } } } } relations { edges { relationType(version: 3) node { ${fields} } } }`;
+const publicFields = `${fields} averageScore popularity nextAiringEpisode { episode } staff(perPage: 25) { edges { role node { id name { full } } } } relations { edges { relationType(version: 3) node { ${fields} } } }`;
 
 function restore() {
   if (restored) return;
@@ -38,7 +38,7 @@ async function json(url: string, body?: unknown) {
 
 function aniNode(media: any, full = false): CatalogueNode {
   return { key: `anilist:${media.id}`, type: media.type, format: media.format, durationMinutes: Number(media.duration) > 0 ? Number(media.duration) : 0, episodeCount: Number(media.episodes) > 0 ? Number(media.episodes) : 0, status: media.status, airedEpisodes: media.nextAiringEpisode?.episode ? Math.max(0, media.nextAiringEpisode.episode - 1) : undefined, runtimeSource: 'AniList', runtimeChecked: full, title: media.title?.english || media.title?.romaji || media.title?.native || `Media ${media.id}`, titles: [...Object.values(media.title || {}), ...(media.synonyms || [])].filter((v): v is string => typeof v === 'string'), aliases: media.idMal ? [`mal:${media.type === 'MANGA' ? 'manga:' : ''}${media.idMal}`] : [], year: media.startDate?.year || 0, cachedAt: Date.now(),
-    ...(full ? { fetchedAt: Date.now(), creators: (media.staff?.edges || []).filter((e: any) => /^(original (creator|story)|author|story(?:\s*&\s*art)?|scenario)$/i.test(e.role)).map((e: any) => ({ id: String(e.node.id), name: e.node.name.full, role: e.role })), relations: (media.relations?.edges || []).map((e: any) => ({ key: `anilist:${e.node.id}`, type: e.relationType })) } : {}) };
+    ...(full ? { averageScore: media.averageScore, popularity: media.popularity, fetchedAt: Date.now(), creators: (media.staff?.edges || []).filter((e: any) => /^(original (creator|story)|author|story(?:\s*&\s*art)?|scenario)$/i.test(e.role)).map((e: any) => ({ id: String(e.node.id), name: e.node.name.full, role: e.role })), relations: (media.relations?.edges || []).map((e: any) => ({ key: `anilist:${e.node.id}`, type: e.relationType })) } : {}) };
 }
 async function aniBatch(ids: number[], malIds: number[] = []) {
   const data = await json('https://graphql.anilist.co', { query: `query(${malIds.length ? '$mal:[Int]' : '$ids:[Int]'}) { Page(perPage:50) { media(${malIds.length ? 'idMal_in:$mal' : 'id_in:$ids'}, isAdult:false) { ${publicFields} } } }`, variables: malIds.length ? { mal: malIds } : { ids } });

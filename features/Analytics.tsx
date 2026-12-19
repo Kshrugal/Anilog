@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { BarChart3, CalendarDays, ChevronDown, Pencil, RotateCcw, Search, Settings2, Star, X, Clock3, Layers3, Check, BookOpen, Tv, Gamepad2 } from 'lucide-react';
+import { ChartNoAxesCombined, BarChart3, CalendarDays, ChevronDown, Pencil, RotateCcw, Search, Settings2, Star, X, Clock3, Layers3, Check, BookOpen, Tv, Gamepad2 } from 'lucide-react';
 import { analyticsMedia, analyze, entryId, exactTime, gameBacklog, statusOf, type LibraryEntry } from '../services/analytics';
 import { useFranchiseCatalogue } from './useFranchiseCatalogue';
 import type { FranchiseChange } from '../services/franchise-settings';
 import { FranchiseExplorer, FranchiseMap } from './FranchiseExplorer';
+import { StatsPatterns, StatsTimeline } from './StatsHistory';
 import { StatsRatings } from './StatsInsights';
 
 const hours = (minutes: number) => minutes > 0 && minutes < 6 ? exactTime(minutes) : `${(minutes / 60).toLocaleString(undefined, { maximumFractionDigits: 1 })}h`;
@@ -12,11 +13,10 @@ const input = 'anilog-control';
 const cover = (entry: LibraryEntry) => entry.imageUrl || entry.attributes?.posterImage?.small;
 const views = [
   ['overview', 'Overview', BarChart3], ['ratings', 'Ratings', Star], ['franchises', 'Franchises', Layers3],
-  ['timeline', 'Timeline', CalendarDays],
+  ['timeline', 'Timeline', CalendarDays], ['patterns','Insights',ChartNoAxesCombined],
 ] as const;
 const mediaLabels = { anime: 'Anime', manga: 'Manga', vn: 'Visual novels', game: 'Games' } as const;
 const formats = ['all', ...Object.keys(mediaLabels)];
-const completionDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 const countLabel = (count: number, unit: string) => `${count.toLocaleString()} ${unit}${count === 1 ? '' : 's'}`;
 const backlogPageSize = 6;
 
@@ -88,7 +88,6 @@ export function AnalyticsDashboard({ onCompareGroup, initialEntry, entries, user
   const [repeats, setRepeats] = useState(savedPreferences?.repeats === true);
   const [gameStatus, setGameStatus] = useState('all');
   const [bucket, setBucket] = useState<number | null>(null);
-  const [year, setYear] = useState('all');
   const [metric, setMetric] = useState('time');
   const [query, setQuery] = useState('');
   const [editing, setEditing] = useState<LibraryEntry | null>(null);
@@ -123,7 +122,6 @@ export function AnalyticsDashboard({ onCompareGroup, initialEntry, entries, user
     setFormat(next);
     setBucket(null);
     setGameStatus('all');
-    setYear('all');
   }
   const filtered = useMemo(() => visibleEntries.filter(e => format === 'all' || analyticsMedia(e) === format), [visibleEntries, format]);
   const stats = useMemo(() => analyze(filtered, overrides, repeats, { catalogue, grouping }), [filtered, overrides, repeats, catalogue, grouping]);
@@ -151,8 +149,6 @@ export function AnalyticsDashboard({ onCompareGroup, initialEntry, entries, user
   const scoreEntries = bucket === null ? [] : stats.buckets[bucket];
   const maxBucket = Math.max(1, ...stats.buckets.map(b => b.length));
   const genreRows = Object.entries(stats.genres).sort((a, b) => b[1].minutes - a[1].minutes).slice(0, 10);
-  const yearRows = Object.entries(stats.years).sort((a, b) => b[0].localeCompare(a[0]));
-  const maxYear = Math.max(1, ...yearRows.map(([, row]) => row.entries.length));
   const timeGroups = [...stats.groups].filter(group => group.minutes > 0).sort((a, b) => b.minutes - a.minutes).slice(0, 4);
   const playedGames = useMemo(() => format === 'game' ? filtered.filter(entry => stats.times[entryId(entry)].minutes > 0)
     .sort((a, b) => stats.times[entryId(b)].minutes - stats.times[entryId(a)].minutes || String(a.title).localeCompare(String(b.title))) : [], [filtered, format, stats]);
@@ -198,7 +194,7 @@ export function AnalyticsDashboard({ onCompareGroup, initialEntry, entries, user
     setEditing(null);
     setHiding([]);
   }
-  const titleList = (items: LibraryEntry[], showDate = false, showPlaytime = false) => <div className="divide-y divide-white/10">
+  const titleList = (items: LibraryEntry[], showPlaytime = false) => <div className="divide-y divide-white/10">
     {items.map(entry => {
       const score = Number(entry.score);
       return <button key={entryId(entry)} onClick={() => onSelect(entry)} className="stats-title-row">
@@ -206,9 +202,7 @@ export function AnalyticsDashboard({ onCompareGroup, initialEntry, entries, user
         <span className="flex-1 min-w-0">
           <span className="block text-sm [overflow-wrap:anywhere]">{entry.title}</span>
           <span className="text-xs text-gray-400">
-            {({ anime: 'Anime', manga: 'Manga', vn: 'Visual novel', game: 'Game' })[analyticsMedia(entry)]} · {showDate
-              ? <time dateTime={entry.completedAt}>{completionDate.format(new Date(`${entry.completedAt}T00:00:00Z`))}</time>
-              : statusOf(entry) === 'watching' ? 'In progress' : statusOf(entry)}
+            {({ anime: 'Anime', manga: 'Manga', vn: 'Visual novel', game: 'Game' })[analyticsMedia(entry)]} · {statusOf(entry) === 'watching' ? 'In progress' : statusOf(entry)}
           </span>
         </span>
         <span className="text-sm text-gray-300 shrink-0">{showPlaytime ? exactTime(stats.times[entryId(entry)].minutes) : score > 0 && score <= 10 ? `${score.toLocaleString(undefined, { maximumFractionDigits: 2 })}/10` : 'Unrated'}</span>
@@ -297,10 +291,10 @@ export function AnalyticsDashboard({ onCompareGroup, initialEntry, entries, user
           ])].map(([value, label, minutes]) => <button key={value} type="button" aria-pressed={gameStatus === value}
             onClick={() => setGameStatus(String(value))}>{label} <span className="tabular-nums opacity-70">{exactTime(Number(minutes))}</span></button>)}
         </div>
-        {mostPlayed.length ? titleList(mostPlayed, false, true) : <p className="text-sm text-gray-400">No playtime logged for this status.</p>}
+        {mostPlayed.length ? titleList(mostPlayed, true) : <p className="text-sm text-gray-400">No playtime logged for this status.</p>}
       </section>}
       {format === 'game' && filtered.length > 0 && <GameBacklog entries={filtered} minutesFor={entry => stats.times[entryId(entry)].minutes}
-        renderEntries={items => titleList(items, false, true)} />}
+        renderEntries={items => titleList(items, true)} />}
       {genreRows.length > 0 && <section className="stats-panel">
         <div className="stats-panel-heading mb-4"><h2>Time by genre</h2></div>
         <div className="grid gap-x-8 gap-y-4 sm:grid-cols-2">{genreRows.map(([name, row]) => <div key={name} className="space-y-1.5">
@@ -355,28 +349,8 @@ export function AnalyticsDashboard({ onCompareGroup, initialEntry, entries, user
       </details>)}{!groups.length && <p className="text-gray-400 py-4">No matching franchises.</p>}
       <details className="stats-disclosure text-xs"><summary>How rankings work</summary><p className="px-4 pb-3 text-gray-300">Only saved library entries contribute to totals.{editableGroups ? ' Custom names follow each title’s sharing settings.' : ''}</p></details>
     </section>}
-    {tab === 'timeline' && <section className="stats-panel space-y-4">
-      <div className="stats-panel-heading">
-        <h2>Completion timeline</h2>
-        <select aria-label="Completion year" value={year} onChange={e => setYear(e.target.value)} className={input}>
-          <option value="all">All years</option>{yearRows.map(([value]) => <option key={value}>{value}</option>)}
-        </select>
-      </div>
-      {yearRows.length > 0 && <div className="stats-year-grid">
-        {yearRows.map(([value, row]) => <button key={value} onClick={() => setYear(year === value ? 'all' : value)} aria-pressed={year === value} className="stats-year">
-          <span className="text-sm font-semibold">{value}</span>
-          <span className="text-sm text-gray-300">{countLabel(row.entries.length, 'title')} · {hours(row.minutes)}</span>
-          <span className="stats-progress" aria-hidden="true"><span style={{ width: `${row.entries.length / maxYear * 100}%` }} /></span>
-        </button>)}
-      </div>}
-      {yearRows.length ? titleList(yearRows.filter(([value]) => year === 'all' || year === value).flatMap(([, row]) => row.entries)
-        .sort((a, b) => String(b.completedAt).localeCompare(String(a.completedAt))), true)
-        : <p className="text-sm text-gray-400 py-4">No completion dates recorded yet.</p>}
-      <details className="stats-disclosure text-xs">
-        <summary>Timeline coverage · {stats.undatedCompleted} undated</summary>
-        <p className="px-4 pb-3 text-gray-300">{countLabel(stats.undatedCompleted, 'completed listing')} without a valid finish date. Each year groups titles by their saved completion date and shows the total time invested in those titles.</p>
-      </details>
-    </section>}
+    {tab === 'timeline' && <StatsTimeline key={userId+format+editableGroups} entries={filtered} stats={stats} ownerId={editableGroups?userId:undefined} onSelect={onSelect}/>}
+    {tab === 'patterns' && <StatsPatterns entries={filtered} stats={stats} catalogue={catalogue} open={explore} onSelect={onSelect}/>}
     {!filtered.length && <p className="py-4 text-sm text-gray-400">No listings for this media filter yet.</p>}
     <details className="stats-disclosure text-xs text-gray-300"><summary>Counting & estimates</summary><div className="space-y-3 px-4 pb-4 leading-relaxed max-w-3xl">
       <p>Completed anime counts each distinct anime marked Completed. Verified AniList and Kitsu records for the same release count once. Separately catalogued seasons, films, and specials each count as a title. Manga, visual novels, and games have their own counters. Library mix and Timeline show saved entries.</p>

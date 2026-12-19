@@ -334,3 +334,13 @@ test('reset refuses to delete a record edited after its backup was taken', async
   assert.deepEqual(state.deleted, []);
   assert.deepEqual(state.events, ['backup']);
 });
+
+test('quick progress adds a start only on first progress and undo removes it',async()=>{
+  const fixture=quickProgressFixture({watchedEpisodes:0,totalEpisodes:8,title:'New'});
+  const result=await fixture.save();
+  assert.match(fixture.entry().startedAt,/^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(await result.undo(),true);
+  assert.equal(fixture.entry().startedAt,undefined);
+  assert.equal(nextProgress({watchedEpisodes:3,totalEpisodes:4}).changes.startedAt,undefined);
+  assert.equal(nextProgress({watchedEpisodes:0,startedAt:'2020-02-01'}).changes.startedAt,undefined);
+});

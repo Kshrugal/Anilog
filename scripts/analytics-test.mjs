@@ -99,18 +99,25 @@ const insightTree = ts.createSourceFile('StatsInsights.tsx', insightUI, ts.Scrip
 const insightBody = insightTree.statements.filter(node => !ts.isImportDeclaration(node)).map(node => node.getText(insightTree).replace(/^export /, '')).join('\n');
 const insightBindings = { React, ...helpers, ...insights, ArrowUpRight: icons.ArrowUpRight, Star: icons.Star, useMemo: React.useMemo, useState: React.useState };
 const insightViews = new Function(...Object.keys(insightBindings), `${compile(insightBody)}\nreturn {StatsRatings};`)(...Object.values(insightBindings));
+const asModule = code => 'data:text/javascript;base64,' + Buffer.from(code).toString('base64');
+const journalUrl = asModule(compile(await readFile(new URL('../services/vn-journal.ts',import.meta.url),'utf8')));
+const historyLogic = await import(asModule(compile(await readFile(new URL('../services/stats-history.ts',import.meta.url),'utf8'))
+  .replace("from './analytics'", "from '"+analyticsUrl+"'").replace("from './franchises'", "from '"+franchiseUrl+"'").replace("from './vn-journal'", "from '"+journalUrl+"'")));
+const historyUI = await readFile(new URL('../features/StatsHistory.tsx',import.meta.url),'utf8');
+const historyBindings = { React, ...helpers, ...historyLogic, useEffect:React.useEffect, useState:React.useState, useMemo:React.useMemo };
+const historyViews = new Function(...Object.keys(historyBindings),compile(historyUI.replace(/^import .*$/gm,'').replace(/^export /gm,''))+'\nreturn { StatsTimeline, StatsPatterns };')(...Object.values(historyBindings));
 function render(tab, format = 'all', data = entries, { editableGroups = true, preferences } = {}) {
   let index = 0;
   const state = { 1: tab, ...(format ? { 3: format } : {}) };
   const iconBindings = Object.fromEntries(dashboardSource.match(/import \{([^}]+)\} from 'lucide-react'/)[1].split(',').map(name => name.trim()).map(name => [name, icons[name]]));
   const binding = { React, ...helpers, ...iconBindings, useFranchiseCatalogue: () => ({ catalogue: {}, state: { loading: false, done: 0, total: data.length }, retry() {} }), useEffect() {}, useMemo: callback => callback(), useState: initial => [Object.hasOwn(state, index) ? state[index++] : (index++, typeof initial === 'function' ? initial() : initial), () => {}], localStorage: { getItem: key => key === 'anilog:stats-view:test' ? JSON.stringify(preferences) : '{}' } };
   const js = compile(body).replace(/export \{\};?/, '');
-  Object.assign(binding, insightViews);
+  Object.assign(binding, insightViews, historyViews);
   const Dashboard = new Function(...Object.keys(binding), `${js}\nreturn AnalyticsDashboard;`)(...Object.values(binding));
   return renderToStaticMarkup(React.createElement(Dashboard, { entries: data, userId: 'test', editableGroups, onSelect() {} }));
 }
 test('all analytics tabs render real fixture and empty states without invalid numbers', () => {
-  for (const tab of ['overview', 'ratings', 'franchises', 'timeline']) for (const data of [entries, []]) {
+  for (const tab of ['overview', 'ratings', 'franchises', 'timeline', 'patterns']) for (const data of [entries, []]) {
     const html = render(tab, 'all', data); assert.ok(!/NaN|Infinity/.test(html)); assert.match(html, /Counting &amp; estimates/);
   }
   assert.match(render('overview'), /stats-score-chart/);
@@ -174,7 +181,7 @@ test('hidden games leave every stats view and only owners get restore controls',
   const hidden = { id: 'game:steam:123', title: 'Private game', hiddenFromStats: true,
     mediaType: 'game', status: 'completed', score: 10, playtimeMinutes: 1000, completedAt: '2025-04-01' };
   assert.deepEqual(analyze([...entries, hidden]), analyze(entries));
-  for (const tab of ['overview', 'ratings', 'timeline', 'franchises']) {
+  for (const tab of ['overview', 'ratings', 'timeline', 'franchises', 'patterns']) {
     assert.doesNotMatch(render(tab, 'game', [hidden], { editableGroups: false }), /Private game|Restore|Hide from Stats/);
   }
   assert.match(render('franchises', 'all', [hidden]), /Restore/);
@@ -276,4 +283,41 @@ test('VNDB connections distinguish official sequels and same-universe titles fro
   const library=[{id:'v1',title:'Original',vnPlaytimeHours:10}];
   const group=analyze(library,{},false,{catalogue}).groups[0];
   assert.deepEqual(exploreGroup(group,catalogue,library).related.map(r=>r.label),['Sequel','Same universe']);
+});
+
+test('timeline separates private events from shared dates and keeps missing dates undated', () => {
+  const vn = {id:'v44', title:'Novel', status:'completed',startedAt:'2024-02-29',completedAt:'2024-03-01',
+    vnJournal:{ version:1,runs:[{id:'run',sessions:[{id:'s',date:'2024-02-29',minutes:30}]}]}};
+  const library = [vn,{...vn,id:'v45',title:'Secret',hiddenFromStats:true},
+    {id:'2',title:'Undated',status:'completed',completedAt:'2025-02-29',updatedAt:Date.now()}];
+  const observations = ['v44','v45','deleted'].map(id=>({id,day:'2024-03-01',minutes:60}));
+  const owner = historyLogic.timeline(library,true,observations);
+  assert.equal(owner.total,1);
+  assert.deepEqual(owner.undated.map(entry=>entry.title),['Undated']);
+  assert.deepEqual(owner.months.flatMap(([,rows])=>rows.map(r=>r.kind)),['Finished','Steam','Started','Session']);
+  const publicData = historyLogic.timeline(library,false,observations);
+  assert.deepEqual([...publicData.days.values()],[1,1]);
+  assert.equal(publicData.months[0][1][0].milestone,1);
+  assert.doesNotMatch(render('timeline','all',library,{editableGroups:false}),/Steam history|Reading session|Secret/);
+});
+
+test('insights pair direct adaptations once, respect hidden records and skip unknown runtimes', () => {
+  const catalogue = {
+    'anilist:11':{key:'anilist:11',type:'MANGA',title:'Original',year:1999,relations:[{key:'anilist:12',type:'ADAPTATION'}]},
+    'anilist:12':{key:'anilist:12',title:'Show',year:2001,averageScore:70,popularity:5000,relations:[{key:'anilist:11',type:'SOURCE'}]},
+  };
+  const library = [
+    {id:'manga:11',title:'Original',score:7,status:'completed'},
+    {id:'anilist:12',title:'Show',score:8.5,status:'completed',startedAt:'2024-02-28',completedAt:'2024-03-01'},
+    {id:'1',title:'Later',status:'planned',durationMinutes:20,totalEpisodes:8,watchedEpisodes:2},
+    {id:'2',title:'Unknown',status:'planned'},
+    {id:'3',title:'Hidden',status:'planned',durationMinutes:30,totalEpisodes:40,hiddenFromStats:true}
+  ];
+  const result = historyLogic.patterns(library,analyze(library,{},false,{catalogue}),catalogue);
+  assert.equal(result.pairs.length,1);
+  assert.equal(result.pairs[0][0].title,'Original');
+  assert.deepEqual(result.eras.map(([era])=>era),[2000,1990]);
+  assert.equal(result.gems[0].gap,1.5);
+  assert.equal(result.spans[0].days,3);
+  assert.deepEqual([result.plans,result.estimated,result.backlog],[2,1,120]);
 });

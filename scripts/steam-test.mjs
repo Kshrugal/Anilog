@@ -124,7 +124,10 @@ let journalQueries = 0;
 let steamRows = [{ appId: 1902690, title: 'Fate/Samurai Remnant', minutes: 180 }, { appId: 601150, title: 'Devil May Cry 5', minutes: 240 }];
 const snap = ref => ({ ref, id: ref.split('/').at(-1), data: () => docs.get(ref), exists: () => docs.has(ref) });
 const store = (ref, payload) => { writes.push(ref); docs.set(ref, { ...docs.get(ref), ...payload }); };
-const service = runInNewContext((await load('steam-playtime')) + '\n' + (await load('vn-journal')) + '\n' + (await load('steam-sync')) + '\n({ restoreSteamConnection, keepSteamGame, syncSteamGames, steamImportGames, linkSteamNovel, savedNovelChoices, suggestNovels, mergeSteamPlaytime, totalSteamPlaytime });', {
+const browserStore = new Map();
+const service = runInNewContext((await load('steam-history')) + '\n' + (await load('steam-playtime')) + '\n' + (await load('vn-journal')) + '\n' + (await load('steam-sync')) + '\n({ readHistory, setHistory, recordHistory, restoreSteamConnection, keepSteamGame, syncSteamGames, steamImportGames, linkSteamNovel, savedNovelChoices, suggestNovels, mergeSteamPlaytime, totalSteamPlaytime });', {
+  localStorage: {getItem:k=>browserStore.get(k),setItem:(k,v)=>browserStore.set(k,v),removeItem:k=>browserStore.delete(k)},
+  window:{dispatchEvent(){}}, Event,
   Date, crypto, TextEncoder, AbortSignal, fetch: async () => json({ games: steamRows }),
   getAuth: () => fakeAuth, gameTitle: (id, title) => ({ id, title }), sharedGames: () => 'sharedGames',
   arrayRemove: id => ({ id, remove: true }), arrayUnion: id => ({ id }),
@@ -148,6 +151,9 @@ const fakeAuth = { currentUser: { uid: 'owner', getIdToken: async () => 'test-to
 const connection = docs.get('journal/steam-connection-preview');
 const db = { app: {} };
 const sync = games => service.syncSteamGames(db, appId, 'owner', connection, 'manual', games);
+service.recordHistory('owner',[{id:'ignored',minutes:5}]);
+assert.equal(browserStore.size,0,'private history defaults off');
+service.setHistory('owner',true);
 const selected = [{ appId: 1902690, title: 'Fate/Samurai Remnant', minutes: 135 }];
 assert.equal(await sync(selected), 1);
 let record = docs.get('journal/game:steam:1902690');
@@ -185,6 +191,7 @@ assert.equal(docs.get('journal/game:steam:1902690').playtimeMinutes, 200, 'syncs
 assert.ok(writes.every(path => path.startsWith('journal/')));
 assert.equal(service.steamImportGames([{ appId: 2396980 }, { appId: 1902690 }]).length, 1);
 
+assert.equal(service.readHistory('owner').length,0,'imports and manual game overrides do not create minutes');
 const novel = { appId: 303310, title: 'The House in Fata Morgana', minutes: 180 };
 const vnPath = 'animeList/v12402';
 const choice = id => service.savedNovelChoices([{ ...docs.get('animeList/' + id), id }])[0];
@@ -217,6 +224,12 @@ steamRows = steamRows.map(row => row.appId === novel.appId ? { ...row, minutes: 
 await sync();
 assert.equal(docs.get(vnPath).vnPlaytimeHours, 2, 'refresh respects the manual journal override');
 assert.equal(docs.get(vnPath).vnJournal.steamPlaytime.minutes, 480);
+const observations = service.readHistory('owner');
+assert.equal(observations.reduce((n,r)=>n+r.minutes,0),180,'only two increases after initial VN linking, with no manual time');
+assert.ok(observations.every(r=>r.id==='v12402'));
+assert.equal(service.readHistory('visitor'),null);
+service.setHistory('owner',false);
+assert.equal(browserStore.size,0);
 assert.ok(writes.every(path => path.startsWith('journal/') || path === vnPath), 'Steam updates never write activity or Steam details to a public projection');
 console.log('Steam access, silent game and visual novel sync, duplicate checks, and manual playtime checks passed.');
 

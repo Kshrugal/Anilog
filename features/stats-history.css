@@ -1,0 +1,56 @@
+.history { min-width:0; font-size:14px; overflow-wrap:anywhere; container-type:inline-size }
+.history h2 { font-size:16px; font-weight:700 }
+.history p,.history small { display:block; color:#bfc4cf; font-size:12px; line-height:1.55 }
+.history .stats-panel { min-width:0 }
+.history-controls,.history-summary { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
+.history-controls :is(select,input,button) { min-width:0; max-width:100%; flex:1 1 135px }
+.history-controls input { flex:3 1 200px }
+.history-controls strong { flex:2 1 170px; font-size:19px; color:var(--stats-accent) }
+.history .anilog-segments { max-width:100%; flex-wrap:wrap }
+.history-years { display:flex; gap:10px; overflow:auto; padding:4px; scroll-snap-type:x proximity }
+.history-years .stats-year { flex:1 0 155px; min-width:0; display:grid; gap:5px; scroll-snap-align:start; text-align:left; background:var(--stats-surface); padding:14px; border:1px solid var(--stats-border); border-radius:16px }
+.history-years .stats-year[aria-pressed=true] { border-color:var(--stats-accent) }
+.history-years b { font-size:20px; letter-spacing:-.04em }
+.history-month summary span { margin-left:auto; color:var(--stats-accent); font-size:12px }
+.history-month > summary::after { margin-inline-start:5px }
+.history-line { padding:2px 12px 12px }
+.history-row { gap:12px; font-size:13px; padding-block:10px }
+.history-row time { width:52px; flex:none; color:#d3d6df; font-size:12px; font-variant-numeric:tabular-nums }
+.history-line .history-row { position:relative; padding-left:18px }
+.history-line .history-row::before { content:""; position:absolute; left:4px; height:100%; border-left:1px solid var(--stats-border) }
+.history-line .history-row::after { content:""; position:absolute; left:1px; width:7px; height:7px; border-radius:50%; background:var(--stats-accent) }
+.history-row img { width:36px; height:48px; object-fit:cover; border-radius:6px; flex:none }
+.history-row b,.history-summary b,.history-mark { font-size:12px; color:var(--stats-accent); font-variant-numeric:tabular-nums }
+.history-summary b,.history-mark { padding:8px 12px; background:color-mix(in srgb,var(--stats-accent) 8%,transparent); border-radius:10px }
+.history-columns { display:grid; gap:14px; grid-template-columns:repeat(2,minmax(0,1fr)) }
+.history-share { display:grid; grid-template-columns:1fr auto; text-align:left; width:100%; gap:7px 12px; font-size:13px }
+.history-share .stats-progress { grid-column:1/-1 }
+.history-share:hover,.history-bar b { color:var(--stats-accent) }
+.history-bar > summary { display:grid; grid-template-columns:minmax(72px,1fr) minmax(20px,2fr) auto auto; padding:10px }
+.history-bar .stats-progress { width:100% }
+.history-bar .history-row { padding-inline:10px }
+@container (max-width:660px) {
+  .history-columns { grid-template-columns:minmax(0,1fr) }
+  .history .anilog-segments { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); width:100% }
+  .history .anilog-segments button { min-width:0; font-size:12px; padding-inline:4px; white-space:normal }
+  .history-controls input { flex-basis:100% }
+  .history-row { gap:7px }
+  .history-line { padding-inline:6px }
+  .history-row time { width:44px }
+}
+@container (max-width:360px) {
+  .history-line .history-row img { display:none }
+  .history-share { grid-template-columns:minmax(0,1fr) }
+}
+@media(prefers-reduced-motion:no-preference) {
+  :root:not([data-anilog-reduce-motion]) .history :is(.history-line,.stats-panel) { animation:history-enter .18s ease-out }
+}
+@keyframes history-enter { from { opacity:.55; transform:translateY(3px) } }
+@media (max-width:640px) {
+  .anilog-stats .stats-nav.anilog-segments { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); width:100%; border-radius:18px }
+  .anilog-stats .stats-nav.anilog-segments > button { grid-column:span 2; min-width:0; min-height:40px; font-size:12px; padding:0 3px; gap:4px }
+  .anilog-stats .stats-nav.anilog-segments > button:nth-child(n+4) { grid-column:span 3 }
+}
+@media (max-width:390px) {
+  .anilog-stats .stats-nav button svg { display:none }
+}
