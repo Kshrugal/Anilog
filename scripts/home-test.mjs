@@ -105,3 +105,44 @@ test('planned picker includes games and respects the active medium', () => {
   assert.equal(profile.profileLibrary(library, 'all', 'planned').items.length, 2);
   assert.deepEqual(profile.profileLibrary(library, 'game', 'planned').items.map(profile.profileMediaId), ['game:steam:11']);
 });
+
+const discovery = await import(url(await readFile(new URL('../services/discovery.ts', import.meta.url), 'utf8')));
+test('Home keeps its default pair, honors reordering, and safely ignores unknown saved settings', () => {
+  const defaults = discovery.homePreferences();
+  assert.deepEqual(defaults.order.filter(id=>!defaults.hidden.includes(id)), ['resume','activity']);
+  const layout = discovery.homePreferences({ order: ['activity','deleted','activity','next'], hidden: ['resume','deleted'], carousel:true });
+  assert.deepEqual(layout.order.slice(0,2), ['activity','next']);
+  assert.equal(new Set(layout.order).size, defaults.order.length);
+  assert.deepEqual(layout.hidden, ['resume']);
+  assert.equal(layout.carousel, true);
+  assert.deepEqual(discovery.homePreferences(null), defaults);
+});
+
+test('Discover filters use library status separately from release status and preserve original ranking', () => {
+  const items = [
+    {id:'a',attributes:{status:'FINISHED',seasonYear:2026,popularity:220,episodeLength:24}},
+    {id:'b',attributes:{status:'RELEASING',seasonYear:2026,popularity:380,episodeLength:46}},
+    {id:'v2',released:'2025-03-09',minutes:300,attributes:{}},
+  ];
+  const filter = patch => discovery.filterResults(items,{...discovery.emptyFilters,...patch},new Map([['a',{status:'completed'}]])).map(item=>item.id);
+  assert.deepEqual(filter({year:'2026',hideCompleted:true}),['b']);
+  assert.deepEqual(filter({duration:'30'}),['a']);
+  assert.deepEqual(filter({status:'RELEASING'}),['b']);
+  assert.deepEqual(filter({year:'2025'}),['v2']);
+  assert.deepEqual(filter({sort:'popularity'}),['b','a','v2']);
+  assert.deepEqual(filter({}),['a','b','v2']);
+});
+
+test('personal picks explain overlap, reduce dropped signals and skip hidden or consumed entries', () => {
+  const library = [
+    {id:'a',title:'Loved',status:'completed',score:10,genres:['Drama','Action']},
+    {id:'b',title:'Dropped',status:'dropped',score:9,genres:['Action']},
+    {id:'c',title:'Private',status:'completed',favorite:true,score:10,genres:['Fantasy'],hiddenFromStats:true},
+  ];
+  const ranked = discovery.rankPicks(library,[...library,{id:'d',genres:['Action']},{id:'e',genres:['Drama','Action']},{id:'f',genres:['Fantasy']}]);
+  assert.equal(ranked[0].item.id,'e');
+  assert.match(ranked[0].reason,/Loved/);
+  assert.equal(ranked.length,2);
+  assert.deepEqual(discovery.signalGenres(library),['Drama','Action']);
+  assert.equal(discovery.rankPicks([], [{id:'z',priority:'high',status:'planned'}])[0].reason,'High on your list');
+});

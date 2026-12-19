@@ -68,7 +68,9 @@ function render(name, state, context = {}) {
   const theme = { accentText: 'text-blue-400', progressbar: 'bg-blue-500', gradient: 'from-blue-400 to-purple-400', accentBorder: 'border-blue-500' };
   const stub = label => props => React.createElement('div', { 'data-component': label }, props.children);
   const bindings = {
-    React, ...home, ...profile, useRef: value => ({ current: value }), useState: initial => {
+    useDashboard: () => ({ layout:{following:false} }), DashboardSettings: () => null,
+    Dashboard: ({resume,activity}) => React.createElement(React.Fragment,null,resume,activity),
+    MediumIcon: () => null, React, ...home, ...profile, useRef: value => ({ current: value }), useState: initial => {
       const key = stateNames[index++];
       return [Object.hasOwn(state, key) ? state[key] : typeof initial === 'function' ? initial() : initial, () => {}];
     },

@@ -13,6 +13,7 @@ import { createPortal } from "react-dom";
 import { useLocation, useNavigate } from "react-router-dom";
 import { getAniListMedia } from "./services/anilist";
 import { mediaDetailsCache } from "./services/media-cache";
+import { rankTitles } from './services/title-search';
 import { profileMediaType, profileProgress } from './services/profile';
 import { sharedTitleId } from './services/title-links';
 import { useDialogFocus } from './features/useDialogFocus';
@@ -797,7 +798,7 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
                     <strong>{title}</strong>
                     <span>{[kind === 'vn' ? 'Visual novel' : kind, anime.seasonYear || anime.attributes?.seasonYear,
                         status && String(status).replaceAll('_', ' ')].filter(Boolean).join(' · ')}</span>
-                    {status && <span>{profileProgress(anime)}</span>}
+                    {status && String(status) === String(status).toLowerCase() && <span>{profileProgress(anime)}</span>}
                     {Array.isArray(anime.genres) && <span>{anime.genres.filter(item => typeof item === 'string').slice(0, 2).join(' · ')}</span>}
                 </div>
                 <motion.div style={{ background: sheenGradient }} className="anilog-poster-sheen absolute inset-0 pointer-events-none z-20" />
@@ -886,15 +887,19 @@ export function AnimeCarousel({ title, animeList = [], onAnimeClick, isKitsuList
 }
 
 // --- Global Command Palette ---
-function CommandPalette({ isOpen, onClose, setPage, setThemeId, userId }) {
+function CommandPalette({ isOpen, onClose, setPage, setThemeId, userId, library, games }) {
+    const navigate = useNavigate();
+    const [cursor, setCursor] = useState(0);
+    const dialog = useDialogFocus(onClose, false, isOpen);
     const [query, setQuery] = useState("");
     const inputRef = useRef(null);
 
     useEffect(() => {
-        if(isOpen) inputRef.current?.focus();
+        if(isOpen) { setQuery(""); setCursor(0); inputRef.current?.focus(); }
     }, [isOpen]);
 
     const filteredActions = useMemo(() => {
+        if (!isOpen) return [];
         const q = query.toLowerCase();
         const actions = [
             { id: 'home', label: 'Go to Home', icon: <HomeIcon />, action: () => setPage('home') },
@@ -912,8 +917,26 @@ function CommandPalette({ isOpen, onClose, setPage, setThemeId, userId }) {
             action: () => setThemeId(t.id)
         }));
 
-        return [...actions, ...themes].filter(a => a.label.toLowerCase().includes(q));
-    }, [query, setPage, setThemeId, userId]);
+        const commands = [...actions, ...themes].filter(a => a.label.toLowerCase().includes(q));
+        const term = query.trim();
+        if (term.length < 2) return commands;
+        const search = (value: string, scope = 'titles') => navigate('/search', { state: { term: value, scope } });
+        const matches = rankTitles(term, [...(library || []), ...games]).filter(row => row.score >= 73).slice(0,6);
+        const results = matches.map(({title:item}) => ({
+            id: 'saved-' + item.id, icon: <HomeIcon/>, label: item.title + ' · ' + item.status,
+            action: () => navigate('/search', { state: { entry: item.id, term: '', scope:'titles' } }),
+        }));
+        const scope = term.startsWith('@') && userId ? 'people' : 'titles';
+        return [{ id:'lookup', label: (scope === 'people' ? 'Find user ' : 'Search Discover for ') + term,
+            icon:<SearchIcon/>, action: () => search(scope === 'people' ? term.slice(1) : term, scope) }, ...results, ...commands, ...(['characters','franchises','studios', ...(userId && scope !== 'people' ? ['people'] : [])]).map(id=>({
+              id:'scope-'+id, label:'Search '+id+' for '+term, icon:<SearchIcon/>, action:()=>search(term,id),
+            }))];
+    }, [query, setPage, setThemeId, userId, library, games, navigate, isOpen]);
+
+    const active = Math.max(0, Math.min(cursor, filteredActions.length - 1));
+    useEffect(() => {
+      if (isOpen) document.getElementById('command-' + active)?.scrollIntoView({ block: 'nearest' });
+    }, [active, isOpen]);
 
     if (!isOpen) return null;
 
@@ -922,7 +945,7 @@ function CommandPalette({ isOpen, onClose, setPage, setThemeId, userId }) {
             <motion.div 
                 initial={{ opacity: 0, y: -6 }}
                 animate={{ opacity: 1, y: 0 }}
-                className="anilog-glass w-full max-w-lg rounded-2xl overflow-hidden"
+                ref={dialog} role="dialog" aria-modal="true" aria-label="Quick search" tabIndex={-1} className="anilog-glass w-full max-w-lg rounded-2xl overflow-hidden"
                 onClick={e => e.stopPropagation()}
             >
                 <div className="border-b border-white/10 p-4 flex items-center gap-3">
@@ -931,21 +954,30 @@ function CommandPalette({ isOpen, onClose, setPage, setThemeId, userId }) {
                         ref={inputRef}
                         type="text" 
                         value={query}
-                        onChange={e => setQuery(e.target.value)}
-                        placeholder="Type a command or search..."
+                        maxLength={100} aria-label="Search or run a command" aria-controls="command-results"
+                        onChange={e => { setCursor(0); setQuery(e.target.value); }}
+                        onKeyDown={event => {
+                          if (event.nativeEvent.isComposing || !filteredActions.length) return;
+                          if (event.key === 'Enter') { event.preventDefault(); filteredActions[active].action(); onClose(); }
+                          if (['ArrowDown','ArrowUp'].includes(event.key)) {
+                            event.preventDefault();
+                            setCursor((active + (event.key === 'ArrowDown' ? 1 : -1) + filteredActions.length) % filteredActions.length);
+                          }
+                        }}
+                        placeholder="Titles, @people or commands…"
                         className="bg-transparent w-full text-white focus:outline-none font-medium placeholder-gray-600"
                     />
                     <div className="text-xs font-mono text-gray-500 bg-white/5 px-2 py-1 rounded border border-white/5">ESC</div>
                 </div>
-                <div className="max-h-[300px] overflow-y-auto p-2">
+                <div id="command-results" className="max-h-[min(48dvh,300px)] overflow-y-auto p-2">
                     {filteredActions.map((action, i) => (
                         <button 
-                            key={action.id}
+                            key={action.id} id={'command-' + i} aria-current={i === active}
                             onClick={() => { action.action(); onClose(); }}
-                            className={`w-full flex items-center gap-3 p-3 rounded-lg hover:bg-white/5 text-left transition-colors ${i === 0 ? 'bg-white/5' : ''}`}
+                            className={`w-full flex items-center gap-3 p-3 rounded-lg hover:bg-white/5 text-left transition-colors ${i === active ? 'bg-white/10' : ''}`}
                         >
                             <span className="text-gray-400">{action.icon}</span>
-                            <span className="text-gray-200 text-sm font-medium">{action.label}</span>
+                            <span className="text-gray-200 text-sm font-medium truncate">{action.label}</span>
                         </button>
                     ))}
                     {filteredActions.length === 0 && <p className="text-gray-500 text-center py-4 text-sm">No commands found.</p>}
@@ -1211,6 +1243,7 @@ function HeaderTools({ guestMode, setPage, onCommands, onNotifications, unreadNo
   const menuRef = useRef(null);
   const triggerRef = useRef(null);
   const tools = [
+    { label: 'Quick search', Icon: SearchIcon, action: onCommands },
     { label: 'Schedule', Icon: ScheduleIcon, action: () => setPage('schedule') },
     ...(!guestMode ? [{ label: 'Notifications', Icon: BellIcon, action: onNotifications, unread: unreadNotifications }] : []),
   ];
@@ -1265,8 +1298,8 @@ export default function App() {
   const [signInTitle, setSignInTitle] = useState('');
   const guestMode = guestPreference || (!loading && Boolean(sharedTitle) && signInTitle !== sharedTitle && (!currentUser || currentUser.isAnonymous));
   const steamStatus = useSteamConnection(db, appId, guestMode ? null : userId);
-  const ownGames = useGameLogs(db, appId, !guestMode && ['home', 'stats', 'user_profile'].includes(page) ? userId : null);
-  const { error: publicLibraryError, filler: ownFillerPreview } = usePublicLibrary(db, appId, guestMode ? null : userId);
+  const ownGames = useGameLogs(db, appId, !guestMode && ['home', 'stats', 'user_profile', 'search'].includes(page) ? userId : null);
+  const { error: publicLibraryError, catalogue: myCatalogue, filler: ownFillerPreview } = usePublicLibrary(db, appId, guestMode ? null : userId);
   const ownIdentity = useProfileIdentity(db, appId, guestMode ? null : userId);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastId = useRef(0);
@@ -1378,7 +1411,11 @@ export default function App() {
   // Global Keybind for Command Palette
   useEffect(() => {
       const down = (e) => {
-          if (document.querySelector('dialog[open]')) return;
+          if (e.defaultPrevented || e.isComposing || document.querySelector('dialog[open], [aria-modal="true"]:not([aria-label="Quick search"])')) return;
+          if (e.key === '/' && !e.altKey && !e.metaKey && !e.ctrlKey && !e.target?.closest?.('input,textarea,select,[contenteditable]')) {
+              e.preventDefault();
+              setIsCmdOpen(true);
+          }
           if (e.key === 'k' && (e.metaKey || e.ctrlKey)) {
               e.preventDefault();
               setIsCmdOpen((open) => !open);
@@ -1600,7 +1637,7 @@ export default function App() {
     if (!db && ['social', 'user_profile'].includes(page)) {
       return <div className="py-24 text-center"><h1 className="text-xl font-bold text-white">Community unavailable</h1><p role="status" className="mt-3 text-sm text-gray-400">Discover and Schedule are still available.</p><button onClick={() => setPage('search')} className="mt-5 rounded-lg bg-white px-4 py-2.5 text-sm font-bold text-black">Open Discover</button></div>;
     }
-    const cataloguePage = <SearchPage db={db} userId={userId} username={username} showToast={showToast} onConfetti={triggerConfetti} onSignIn={auth ? leaveGuestMode : undefined} onDismissSharedTitle={guestMode ? enterGuestMode : undefined} readOnly={guestMode} />;
+    const cataloguePage = <SearchPage key={userId || "guest"} library={myCatalogue} gameState={ownGames} openUserProfile={openUserProfile} db={db} userId={userId} username={username} showToast={showToast} onConfetti={triggerConfetti} onSignIn={auth ? leaveGuestMode : undefined} onDismissSharedTitle={guestMode ? enterGuestMode : undefined} readOnly={guestMode} />;
     switch (page) {
       case "home": return guestMode
         ? cataloguePage
@@ -1629,7 +1666,7 @@ export default function App() {
       <ThemeContext.Provider value={{ theme, setThemeId, viewMode, setViewMode, showTrail, setShowTrail, setPage, sidebarCollapsed, setSidebarCollapsed, density, setDensity, showQuickTip, setShowQuickTip, showAmbient, setShowAmbient, backdrop, setBackdrop, reduceEffects, setReduceEffects, solidSurfaces, setSolidSurfaces, surface, setSurface }}>
       <div className="min-h-screen bg-[#050505] text-gray-100 font-sans flex flex-col relative overflow-x-clip selection:bg-white/20" style={{ '--scene-accent': theme.scrollbarThumb } as React.CSSProperties}>
         <ToastContainer toasts={toasts.filter(toast => !toast.action || (!guestMode && toast.action.userId === userId))} removeToast={removeToast} />
-        <CommandPalette isOpen={isCmdOpen} onClose={() => setIsCmdOpen(false)} setPage={setPage} setThemeId={setThemeId} userId={guestMode ? null : userId} />
+        <CommandPalette library={myCatalogue} games={ownGames.entries} isOpen={isCmdOpen} onClose={() => setIsCmdOpen(false)} setPage={setPage} setThemeId={setThemeId} userId={guestMode ? null : userId} />
         
         {!guestMode && userId && <ReleaseNotes db={db} appId={appId} key={userId} uid={userId}
           automatic={page === 'home' && !isCmdOpen && !isNotificationsOpen}

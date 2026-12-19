@@ -19,6 +19,10 @@ function titleScore(query: string[], title: string) {
   if (!needle || !candidate) return 0;
   if (needle === candidate) return 100;
   if (candidate.startsWith(needle)) return 96;
+  // Common romanization variants, such as shounen/shonen and Toukyou/Tokyo.
+  const simplify = (name: string) => name.replace(/ou/g, 'o').replace(/uu/g, 'u');
+  if (needle.length >= 4 && simplify(candidate).includes(simplify(needle))) return 93;
+  if (needle.length >= 3 && tokens.length >= 3 && tokens.map(word=>word[0]).join('') === needle) return 90;
   if (candidate.includes(needle)) return 91;
   const total = query.reduce((score, token) => score + Math.max(0, ...tokens.map(word => {
     if (word.startsWith(token)) return token.length > 2 || word === token ? 95 : 65;

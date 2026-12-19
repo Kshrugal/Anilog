@@ -162,12 +162,12 @@ test('library sync publishes saved choices, clears them, and keeps the mirror wo
   const saved = { kitsuId: id, title: 'Naruto', status: 'completed', skippedAnimeFiller: '26, 97', skipFillerOnRewatches: true };
   const current = new Map();
   const errors = [];
-  let receive, stop, preview, acceptsFiller = false, attempts = 0;
+  let receive, stop, preview, catalogue, acceptsFiller = false, attempts = 0;
   const toDocs = rows => [...rows].map(([id, data]) => ({ id, data: () => data }));
   const { usePublicLibrary } = await bind('../features/usePublicLibrary.ts', {
     publicLibraryEntry: identity.publicLibraryEntry,
     useState: initial => initial === null
-      ? [preview ?? null, update => { preview = update(preview); }]
+      ? [preview ?? null, update => { if (typeof update === "function") preview = update(preview); else catalogue = update; }]
       : [initial, message => errors.push(message)],
     useEffect: effect => { stop = effect(); },
     collection: (_db, path) => path,
@@ -196,7 +196,9 @@ test('library sync publishes saved choices, clears them, and keeps the mirror wo
     await new Promise(resolve => setImmediate(resolve));
   };
   usePublicLibrary({}, 'test', 'owner');
-  await sync(saved);
+  await sync({ ...saved, notes:'private', vnJournal:{}, personalTags:['private'] });
+  assert.equal(catalogue.entries[0].title, saved.title);
+  for (const key of ['notes','vnJournal','personalTags']) assert.ok(!(key in catalogue.entries[0]));
   assert.equal(attempts, 2);
   assert.deepEqual(current.get(id), identity.publicLibraryEntry(saved, false));
   assert.deepEqual(preview.byId.get(id), { skippedAnimeFiller: '26, 97', skipFillerOnRewatches: true });

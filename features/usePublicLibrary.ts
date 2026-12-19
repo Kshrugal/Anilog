@@ -4,6 +4,7 @@ import { publicLibraryEntry, type SharedFillerSelection } from '../services/prof
 
 export function usePublicLibrary(db: any, appId: string, uid: string) {
   const [error, setError] = useState('');
+  const [catalogue, setCatalogue] = useState<{ uid: string; entries: any[] } | null>(null);
   const [filler, setFiller] = useState<{ uid: string; byId: ReadonlyMap<string, SharedFillerSelection> } | null>(null);
   useEffect(() => {
     setError('');
@@ -15,6 +16,11 @@ export function usePublicLibrary(db: any, appId: string, uid: string) {
     const base = `artifacts/${appId}/public/data/users/${uid}`;
     const unsubscribe = onSnapshot(collection(db, `${base}/animeList`), { includeMetadataChanges: true }, snapshot => {
       if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+      // Reuse the owner snapshot without forwarding notes, journals or private tags.
+      setCatalogue({ uid, entries: snapshot.docs.map(row => {
+        const { title, status, mediaType, genres, favorite, score, provider, hiddenFromStats, franchiseName, imageUrl, updatedAt, anilistId } = row.data();
+        return { id: row.id, title, status, mediaType, genres, favorite, score, provider, hiddenFromStats, franchiseName, imageUrl, updatedAt, anilistId };
+      }) });
       queue = queue.catch(() => {}).then(async () => {
         if (!active) return;
         if (!published) {
@@ -72,5 +78,5 @@ export function usePublicLibrary(db: any, appId: string, uid: string) {
     }, () => { if (active) setError('Public library sync is unavailable.'); });
     return () => { active = false; unsubscribe(); };
   }, [db, appId, uid]);
-  return { error, filler: db && uid && filler?.uid === uid ? filler.byId : null };
+  return { error, catalogue: db && uid && catalogue?.uid === uid ? catalogue.entries : null, filler: db && uid && filler?.uid === uid ? filler.byId : null };
 }

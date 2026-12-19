@@ -350,6 +350,34 @@ try {
   await denied(owner.storage().ref(path).put(new Uint8Array([4]), { contentType: 'image/webp' }));
   await denied(stranger.storage().ref(path).delete());
   await allowed(owner.storage().ref(path).delete());
+  // Exercise quick planning using the real private journal, activity and projection rules.
+  async function buildService(name) {
+    let source = (await serviceSource(name)).replace("'firebase/firestore'", JSON.stringify(import.meta.resolve('firebase/firestore')));
+    for (const dep of ['profile','community-activity','game-library']) {
+      if (source.includes("'./" + dep + "'")) source = source.replace("'./" + dep + "'", JSON.stringify(await buildService(dep)));
+    }
+    return moduleUrl(source);
+  }
+  const { planTitle } = await import(await buildService('quick-plan'));
+  const planArgs = [...args, 'Planner'];
+  const feedForOwner = () => getDocs(query(collection(db, root + '/activity'), where('userId', '==', 'owner')));
+  const beforePlan = (await feedForOwner()).size;
+  for (const [id,mediaType] of [['anilist:91','anime'],['manga:91','manga'],['v91','vn']]) {
+    const title = { id, mediaType, canonicalTitle: 'Test title', episodeCount: 12, chapterCount: mediaType === 'manga' ? 20 : 0 };
+    assert.equal(await allowed(planTitle(...planArgs, title)), true);
+    const target = doc(db, userPath + '/animeList/' + id);
+    assert.equal((await getDoc(target)).data().status,'planned');
+    await updateDoc(target, { score: 9, watchedEpisodes: 4, notes: 'Do not overwrite' });
+    assert.equal(await allowed(planTitle(...planArgs, title)), false);
+    assert.equal((await getDoc(target)).data().notes, 'Do not overwrite');
+    assert.equal((await getDoc(target)).data().watchedEpisodes, 4);
+  }
+  const plannedGame = {id:'game:steam:90123',title:'Example Game',mediaType:'game'};
+  assert.equal(await allowed(planTitle(...planArgs, plannedGame)),true);
+  const plannedLog = doc(db, gameJournal, plannedGame.id);
+  assert.equal((await getDoc(plannedLog)).data().status,'planned');
+  await denied(getDoc(doc(stranger.firestore(),gameJournal,plannedGame.id)));
+  assert.equal((await feedForOwner()).size,beforePlan+3,'only new anime, manga and VN additions create activity');
   assert.ok(assertions >= 40);
   console.log(`${assertions} security assertions passed against local Firestore and Storage emulators.`);
 } finally { await env.cleanup(); }

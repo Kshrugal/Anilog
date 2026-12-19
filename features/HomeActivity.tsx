@@ -14,7 +14,8 @@ const activityFilters = [
 ] as const;
 const previewCount = 4;
 
-export function HomeActivity({ db, appId, userId, accentText, onOpen, onSelectTitle }: {
+export function HomeActivity({ initialFollowing = false, db, appId, userId, accentText, onOpen, onSelectTitle }: {
+  initialFollowing?: boolean;
   db: Firestore;
   appId: string;
   userId: string;
@@ -24,7 +25,7 @@ export function HomeActivity({ db, appId, userId, accentText, onOpen, onSelectTi
 }) {
   const [items, setItems] = useState<any[]>([]);
   const [status, setStatus] = useState('loading');
-  const [filter, setFilter] = useState<(typeof activityFilters)[number]['id']>('all');
+  const [filter, setFilter] = useState<(typeof activityFilters)[number]['id']>(initialFollowing ? 'following' : 'all');
 
   useEffect(() => {
     let stopActivity: (() => void) | undefined;
