@@ -229,3 +229,51 @@ test('linked Steam VNs use the same single total for owners and visitors', () =>
     }
   }
 });
+
+const explorerCode = compile(await readFile(new URL('../services/franchise-explorer.ts', import.meta.url), 'utf8'))
+  .replace("from './analytics'", `from '${analyticsUrl}'`).replace("from './franchises'", `from '${franchiseUrl}'`);
+const { exploreGroup, mapGroups } = await import('data:text/javascript;base64,' + Buffer.from(explorerCode).toString('base64'));
+
+test('explorer uses saved identities, reversible links and only confirmed catalogue discoveries', () => {
+  const catalogue = Object.fromEntries(Array.from({ length: 7 }, (_,i) => {
+    const key = 'anilist:' + (i+1);
+    return [key, { key, title: 'Story ' + (i+1), year: 2000+i }];
+  }));
+  catalogue['anilist:1'].aliases = ['kitsu:55'];
+  catalogue['anilist:1'].relations = ['SEQUEL','ADAPTATION','PREQUEL','OTHER','SIDE_STORY','PARENT'].map((type,i) =>
+    ({ type, key:'anilist:'+(i+2), official:i!==4 }));
+  catalogue['anilist:3'].type = 'MANGA';
+  const library = [
+    { id:'55', title:'Story 1', score:8.5 }, { id:'anilist:2', title:'Story 2', score:12 },
+    { id:'anilist:4', title:'Hidden', hiddenFromStats:true }, { id:'anilist:7', title:'Moved', franchiseName:'Other' }
+  ];
+  const stats = analyze(library,{},false,{catalogue});
+  const group = stats.groups.find(g=>g.entries.some(e=>e.id==='55'));
+  const { rows, rated, related } = exploreGroup(group,catalogue,library);
+  assert.equal(rows.length,2);
+  assert.equal(rows[0].year,2000);
+  assert.equal(rows[1].edges[0].label,'Prequel');
+  assert.equal(rows[1].edges[0].entry.id,'55');
+  assert.deepEqual(related.map(r=>r.url),['https://anilist.co/manga/3']);
+  assert.deepEqual(rated.map(r=>r.score),[8.5]);
+});
+
+test('map shares stats time across media and filters by valid finish year without changing totals', () => {
+  const library = [...entries, { id:'game:steam:45', title:'Game', playtimeMinutes:90, status:'completed', completedAt:'2026-09-09', score:7.5 }]
+    .map(e=>({...e, franchiseName:'Together'}));
+  const { groups, times, minutes } = analyze(library, {}, true);
+  assert.equal(mapGroups(groups,times,'','time')[0].value,minutes);
+  assert.equal(mapGroups(groups,times,'2026','completed')[0].value,2);
+  assert.equal(mapGroups(groups,times,'2026','rating')[0].value,8);
+  assert.equal(mapGroups(groups,times,'2026','time')[0].value,times['1'].minutes+90);
+  assert.deepEqual(mapGroups(groups,times,'2018','time'),[]);
+  assert.equal(groups[0].entries.length,library.length);
+});
+
+test('VNDB connections distinguish official sequels and same-universe titles from unofficial links', () => {
+  const catalogue = {v1:{key:'v1',title:'Original',relations:[{key:'v2',type:'seq',official:true},{key:'v3',type:'set',official:true},{key:'v4',type:'seq',official:false}]}};
+  for(const key of ['v2','v3','v4']) catalogue[key]={key,title:key};
+  const library=[{id:'v1',title:'Original',vnPlaytimeHours:10}];
+  const group=analyze(library,{},false,{catalogue}).groups[0];
+  assert.deepEqual(exploreGroup(group,catalogue,library).related.map(r=>r.label),['Sequel','Same universe']);
+});

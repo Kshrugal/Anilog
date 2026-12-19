@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { Check, Plus, SlidersHorizontal } from 'lucide-react';
 import { AnimeCard } from '../App';
@@ -89,11 +90,12 @@ export function ExploreDirectory({ scope, term, db, appId, uid, openUser, openTi
     if (scope !== 'franchises') return [];
     const pool = [...new Map([...gameCatalogue,...library].map(item=>[profileMediaId(item),item])).values()];
     const groups = resolveMemberships(pool);
+    const saved = new Set(library.filter(item=>!item.hiddenFromStats).map(profileMediaId));
     return pool.map(item=>{
       const id=profileMediaId(item);
       const group=groups[id];
       const name=item.franchiseName || group?.franchise || item.title;
-      return {id,title:item.title, alternateTitle:name, synonyms:[group?.universe].filter(Boolean),name,item};
+      return {id,saved:saved.has(id),title:item.title, alternateTitle:name, synonyms:[group?.universe].filter(Boolean),name,item};
     });
   },[scope,library]);
   useEffect(()=>{
@@ -124,7 +126,8 @@ export function ExploreDirectory({ scope, term, db, appId, uid, openUser, openTi
       current.error ? <button className="anilog-control" onClick={()=>retry(value=>value+1)}>Search unavailable · Retry</button> :
       <div className="directory-grid">{!current.rows.length && <p role="status">No matches found.</p>}
         {current.rows.map(row=>row.uid ? <button key={row.uid} onClick={()=>openUser(row)}>@{row.username}</button>
-          :row.item ? <button key={row.id} onClick={()=>openTitle(row.item)}><MediumIcon kind={row.item.mediaType}/><span>{row.title}<small>{row.name}</small></span></button>
+          :row.item ? <div className="fx-result" key={row.id}><button onClick={()=>openTitle(row.item)}><MediumIcon kind={row.item.mediaType}/><span>{row.title}<small>{row.name}</small></span></button>
+            {row.saved && <Link to="/stats" state={{franchiseEntry:String(row.item.kitsuId || row.item.id || row.id)}}>Explore franchise ↗</Link>}</div>
           : <a key={row.id} href={row.url} target="_blank" rel="noopener noreferrer">
             {row.imageUrl && <img src={row.imageUrl} alt="" loading="lazy" referrerPolicy="no-referrer"/>}
             <span>{row.title}<small>{row.source==='vndb'?'VNDB':'AniList'} ↗</small></span></a>)}

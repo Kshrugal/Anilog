@@ -2301,13 +2301,14 @@ export function StatsPage({ db, userId, username, gameState = { entries: [], una
       setLoading(false); setError("");
     }, () => { setError("Your statistics could not be loaded. Please reload to retry."); setLoading(false); });
   }, [db, userId]);
+  const franchiseEntry = useLocation().state?.franchiseEntry;
   const entries = useMemo(() => [...myList, ...gameState.entries], [myList, gameState.entries]);
   if (loading || (gameState.loading && !error)) return <div className="py-20 text-center text-gray-400" role="status">Loading your stats…</div>;
   if (error) return <div role="alert" className="py-20 text-center text-rose-300">{error}</div>;
   const selectedId = selectedAnimeData && profileMediaId(selectedAnimeData);
   return <>
     {gameState.unavailable && <p className="mb-4 text-sm text-amber-200" role="status">Game stats are temporarily unavailable.</p>}
-    <AnalyticsDashboard onChangeGroup={(items, change) => updateFranchise(db, appId, userId, items, change)} key={userId} entries={entries} userId={userId} onSelect={setSelectedAnimeData} />
+    <AnalyticsDashboard initialEntry={franchiseEntry} onChangeGroup={(items, change) => updateFranchise(db, appId, userId, items, change)} key={userId} entries={entries} userId={userId} onSelect={setSelectedAnimeData} />
     {selectedAnimeData && (isGameId(selectedId)
       ? <GameDetails key={selectedId} game={gameTitle(selectedId, selectedAnimeData.title)} db={db} appId={appId} uid={userId} username={username}
           onClose={() => setSelectedAnimeData(null)} onSaved={removed => {
@@ -2879,6 +2880,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
     const [myList, setMyList] = useState(null);
     const [loading, setLoading] = useState(true);
     const [status, setStatus] = useState("all");
+    const [compareGroup, setCompareGroup] = useState<{ name: string; ids: Set<string> } | null>(null);
     const [tab, setTab] = useState("overview"); // 'overview', 'library', 'compare'
     const [selectedAnimeData, setSelectedAnimeData] = useState(null);
     const [selectedOwnerId, setSelectedOwnerId] = useState(null);
@@ -2932,6 +2934,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
         setIsFriend(false);
         setSelectedAnimeData(null);
         setSelectedOwnerId(null);
+        setCompareGroup(null);
         setTab('overview');
         setStatus('all');
         setMediaFilter('all');
@@ -3050,7 +3053,11 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
         };
     }, [combinedLibrary, catalogue, runtimeState.loading]);
 
-    const comparison = useMemo(() => compareOpen && myList ? compareProfileLibraries([...myList, ...gameLogs].filter(entry => !entry.hiddenFromStats), combinedLibrary, catalogue) : null, [compareOpen, myList, gameLogs, combinedLibrary, catalogue]);
+    const comparison = useMemo(() => {
+      if (!compareOpen || !myList) return null;
+      const shared = compareGroup ? combinedLibrary.filter(entry => compareGroup.ids.has(profileMediaId(entry))) : combinedLibrary;
+      return compareProfileLibraries([...myList, ...gameLogs].filter(entry => !entry.hiddenFromStats), shared, catalogue);
+    }, [compareOpen, compareGroup, myList, gameLogs, combinedLibrary, catalogue]);
     const selectedOwnLog = selectedAnimeData ? comparison?.titles.find(pair => profileMediaId(pair.theirs) === profileMediaId(selectedAnimeData))?.mine : undefined;
     const modalEntry = selectedOwnLog || selectedAnimeData;
 
@@ -3068,7 +3075,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
     {targetUid === currentUserId && !readOnly && <ProfileOwnerTools preview={visitorPreview} busy={loading || identityState.loading || !!identityState.error} onPreview={() => setVisitorPreview(value => !value)} onCustomize={() => setEditingIdentity(true)} onAccount={() => setPage('profile')} onLogout={onLogout} />}
     {showSavedFillerNotice && !loading && !libraryPrivate && <p className="text-sm text-gray-300">Filler totals in this preview come from your saved log.</p>}
     {editingIdentity && !visitor && !loading && !identityState.loading && !identityState.error && <ProfileIdentityEditor db={db} appId={appId} uid={currentUserId} name={targetUsername} initial={identity} revision={identityState.revision} entries={list} libraryPublic={targetLibraryPublic} onClose={() => setEditingIdentity(false)} onSaved={result => { setEditingIdentity(false); showToast(result.cleanupPending ? 'Profile saved. Image cleanup will retry next time.' : 'Profile saved.'); }} />}
-    <PublicProfileHeader identity={identity} name={targetUsername} entries={combinedLibrary} stats={stats} privateLibrary={libraryPrivate} loading={loading} tab={tab} onTab={setTab} onBack={() => setPage('social')} onRefresh={() => setRefresh(value => value + 1)} canFollow={targetUid !== currentUserId && currentUserId && !readOnly} following={isFriend} followBusy={friendBusy} onFollow={handleFriendAction} canCompare={canCompare && !loading} />
+    <PublicProfileHeader identity={identity} name={targetUsername} entries={combinedLibrary} stats={stats} privateLibrary={libraryPrivate} loading={loading} tab={tab} onTab={next => { setCompareGroup(null); setTab(next); }} onBack={() => setPage('social')} onRefresh={() => setRefresh(value => value + 1)} canFollow={targetUid !== currentUserId && currentUserId && !readOnly} following={isFriend} followBusy={friendBusy} onFollow={handleFriendAction} canCompare={canCompare && !loading} />
     {loadError && <p role="alert" className="text-rose-300">{loadError}</p>}
     {libraryPrivate && <div className="border-y border-white/10 py-12 text-center"><LockIcon className="mx-auto h-6 w-6 text-gray-600" /><p className="mt-3 font-semibold text-white">This library isn’t shared with you</p></div>}
     {tab === 'overview' && <div className="flex flex-col gap-9">
@@ -3119,18 +3126,26 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
                 </div>
             )}
     {tab === 'stats' && !libraryPrivate && !loadError && (loading ? <p role="status" className="py-12 text-gray-400">Loading statistics…</p> : <AnalyticsDashboard key={targetUid} entries={visitor ? combinedLibrary : profileEntries}
+      onCompareGroup={canCompare ? group => {
+        setCompareGroup({ name: group.name, ids: new Set(group.entries.map(profileMediaId)) });
+        setTab('compare');
+      } : undefined}
       onChangeGroup={visitor ? undefined : async (items, change) => {
         await updateFranchise(db, appId, targetUid, items, change);
         const ids = new Set(items.map(item => item.id));
         setList(previous => previous.map(entry => ids.has(entry.id) ? { ...entry, ...change } : entry));
       }} userId={targetUid} title={visitor ? `${targetUsername}'s Statistics` : 'Your Stats'} editableGroups={!visitor} onSelect={openEntry} />)}
+    {compareOpen && compareGroup && <div className="stats-panel-heading">
+      <h2 className="[overflow-wrap:anywhere]">Shared titles in {compareGroup.name}</h2>
+      <button className="anilog-control" onClick={()=>setCompareGroup(null)}>Compare full libraries</button>
+    </div>}
     {compareOpen && (compareError
         ? <div role="alert" className="stats-panel flex flex-wrap items-center gap-3 text-sm text-rose-200">{compareError}
             <button type="button" className="anilog-control" onClick={() => setCompareAttempt(value => value + 1)}>Retry comparison</button>
           </div>
         : compareLoading || loading || !comparison
           ? <p role="status" className="py-10 text-sm text-gray-300">Loading comparison…</p>
-          : <ProfileCompare gamesUnavailable={visibleGames.unavailable} comparison={comparison} friendName={targetUsername || 'Friend'} onSelect={openEntry}
+          : <ProfileCompare key={compareGroup?.name || "full"} gamesUnavailable={visibleGames.unavailable} comparison={comparison} friendName={targetUsername || 'Friend'} onSelect={openEntry}
               checking={matchingLegacy && runtimeState.loading} retryMatching={matchingLegacy && runtimeState.error ? retryCatalogue : undefined} />)}
     {selectedAnimeData && selectedOwnerId === targetUid && !libraryPrivate && (isGameId(profileMediaId(selectedAnimeData))
         ? <GameDetails key={profileMediaId(selectedAnimeData)} game={gameTitle(profileMediaId(selectedAnimeData), selectedAnimeData.title)}
