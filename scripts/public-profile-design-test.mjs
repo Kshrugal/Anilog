@@ -186,3 +186,20 @@ test('owner visitor preview uses saved filler while the shared library excludes 
   assert.doesNotMatch(regularVisitor, /Filler totals in this preview/);
   assert.doesNotMatch(renderProfile({ ...state, libraryPrivate: true }, props), /data-preview-filler|data-counted-minutes/);
 });
+
+test('each comparison collection handles rated, planned and unmatched titles',()=>{
+  const mine = [profile.profileEntry({id:'v1',title:'Shared',score:8,status:'watching'})];
+  const theirs = [profile.profileEntry({id:'v1',title:'Shared',score:9,status:'reading'}),
+    profile.profileEntry({id:'v2',title:'Suggested',score:9.5,status:'completed'})];
+  const comparison = profile.compareProfileLibraries(mine,theirs);
+  for (const focus of ['all','picks','favorites','split','together','backlog','next']) {
+    let index=0;
+    const bindings={...compareBindings,useState:value=>React.useState(index++===1?focus:value)};
+    const View=new Function(...Object.keys(bindings),compile(compareBody)+';return ProfileCompare;')(...Object.values(bindings));
+    const html=renderToStaticMarkup(React.createElement(View,{comparison,friendName:'Friend',checking:false,onSelect(){}}));
+    assert.match(html,/90%/);
+    if(focus==='picks') assert.match(html,/Suggested/);
+    if(['favorites','together'].includes(focus)) assert.match(html,/8\/10/);
+    if(['split','next','backlog'].includes(focus)) assert.match(html,/No titles match/);
+  }
+});

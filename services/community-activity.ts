@@ -82,7 +82,40 @@ export function groupProgressActivity(items: any[]) {
       grouped.push(item);
     }
   }
-  return grouped.sort(compareActivity);
+  // A single save can emit separate progress, completion and rating posts.
+  // Preserve each original discussion and never cross an audience boundary.
+  const bundles = new Map<string, { start:number; rows:any[] }>();
+  const result: {single?:any; rows?:{action:string;item:any}[]}[] = [];
+  for (const item of grouped.sort(compareActivity)) {
+    const finish = ['status_change','add'].includes(item.type) && /^(?:moved to |added to )?completed$/.test(item.context);
+    const score = item.type==='rate' && /^rated (?:10|[0-9](?:\.\d+)?)\/10$/.test(item.context);
+    const time = item.timestamp?.seconds;
+    if (!item.userId || !item.animeKitsuId || item.noteContent || item.spoiler || !Number.isFinite(time)
+        || (!finish && !score && !progressUpdate(item) && !item.progressUpdates)) {
+      result.push({single:item});
+      continue;
+    }
+    const key = JSON.stringify([item.userId,item.animeKitsuId,item.sharedBy ?? null,item.audience ?? null]);
+    const previous = bundles.get(key);
+    const action = finish?'finish':score?'score':'progress';
+    if (!previous || previous.start-time>600 || previous.rows.some(row=>row.action===action)) {
+      const bundle = {start:time,rows:[{action,item}]};
+      bundles.set(key,bundle);
+      result.push(bundle);
+    } else previous.rows.push({action,item});
+  }
+  return result.map(bundle=>{
+    if (bundle.single) return bundle.single;
+    const rows = bundle.rows;
+    if (rows.length===1) return rows[0].item;
+    const find = action=>rows.find(row=>row.action===action)?.item;
+    const progress = find('progress'), finish = find('finish'), score = find('score');
+    const main = progress || finish;
+    const context = finish ? 'completed' : progress.context;
+    return {...main, timestamp:rows[0].item.timestamp,
+      context:score ? context+' · '+score.context : context,
+      sessionRating:!!score, sessionThreads:rows.map(row=>row.item).filter(item=>item!==main)};
+  });
 }
 
 type HistoryState = 'idle' | 'loading' | 'end' | 'error';

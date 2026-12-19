@@ -92,7 +92,7 @@ function render(name, state, context = {}) {
     const fixtures = { loading: 'ready', all: state.activityFilter || 'all' };
     return [Array.isArray(initial) ? state.activityItems || [] : fixtures[String(initial)], () => {}];
   };
-  bindings.HomeActivity = new Function('React', 'useState', 'useEffect', 'useCommunityPortraits', 'CommunityAvatar', 'ArrowRight', 'activityTitle', 'ActivityTime', 'ActivityMediaBadge', `${ts.transpileModule(activityBody, { compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText};return HomeActivity;`)(React, activityState, () => {}, () => ({}), stub('Avatar'), 'i', item => item.animeKitsuId ? { kitsuId: item.animeKitsuId } : null, ActivityTime, ActivityMediaBadge);
+  bindings.HomeActivity = new Function('useSocialPreferences','muted','React', 'useState', 'useEffect', 'useCommunityPortraits', 'CommunityAvatar', 'ArrowRight', 'activityTitle', 'ActivityTime', 'ActivityMediaBadge', `${ts.transpileModule(activityBody, { compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText};return HomeActivity;`)(()=>({value:{}}),()=>false,React, activityState, () => {}, () => ({}), stub('Avatar'), 'i', item => item.animeKitsuId ? { kitsuId: item.animeKitsuId } : null, ActivityTime, ActivityMediaBadge);
   const js = ts.transpileModule(node.getText(ast).replace(/^export /, ''), { compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText;
   const Page = new Function(...Object.keys(bindings), `${js}\nreturn ${name};`)(...Object.values(bindings));
   return renderToStaticMarkup(React.createElement(Page, { db: {}, userId: 'test', username: 'Viewer' }));

@@ -1,3 +1,5 @@
+import { categories, muted, topicFor } from './features/useSocialPreferences';
+import './features/social.css';
 import React, {
   lazy,
   Suspense,
@@ -1140,8 +1142,9 @@ function PreviewBanner() {
   );
 }
 
-function NotificationCenter({ db, userId, onClose, setPage, openUserProfile, onOpenActivity, onReleaseNotes, notices = [], noticeError = false }) {
+function NotificationCenter({ preferences, db, userId, onClose, setPage, openUserProfile, onOpenActivity, onReleaseNotes, notices = [], noticeError = false }) {
   const [items, setItems] = useState([]);
+  const activityEnabled = !preferences?.value.disabled.includes('activity');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [following, setFollowingIds] = useState<string[] | null>(null);
@@ -1150,11 +1153,34 @@ function NotificationCenter({ db, userId, onClose, setPage, openUserProfile, onO
 
   useEffect(() => {
     if (!db || !userId) return;
-    return onSnapshot(doc(db, `artifacts/${appId}/public/data/users/${userId}`), profile => {
+    let disposed = false;
+    let stop = () => {};
+    let previous = '';
+    setItems([]);
+    setLoading(activityEnabled);
+    setError(false);
+    const stopProfile = onSnapshot(doc(db, `artifacts/${appId}/public/data/users/${userId}`), profile => {
+      if (disposed) return;
       const data = profile.data();
-      setFollowingIds(followedIds(data?.followingIds || data?.friends || []));
-    }, () => setFollowingIds(null));
-  }, [db, userId]);
+      const authors = followedIds(data?.followingIds || data?.friends || []).filter(id => id !== userId).sort();
+      setFollowingIds(authors);
+      const key = JSON.stringify(authors);
+      if (!activityEnabled || key===previous) return;
+      previous = key;
+      stop();
+      setItems([]);
+      setLoading(true);
+      stop = subscribeCommunityActivity(db, appId, userId, authors, 12, next => {
+        if (disposed || key!==previous) return;
+        setItems(next); setError(false); setLoading(false);
+      }, () => { if (!disposed && key===previous) { setError(true); setLoading(false); } });
+    }, () => {
+      if (disposed) return;
+      previous = '';
+      stop(); setItems([]); setFollowingIds(null); setError(true); setLoading(false);
+    });
+    return () => { disposed = true; stopProfile(); stop(); };
+  }, [db, userId, activityEnabled]);
 
   const followBack = async (notice: FollowNotice) => {
     if (pending) return;
@@ -1167,26 +1193,8 @@ function NotificationCenter({ db, userId, onClose, setPage, openUserProfile, onO
     } finally { setPending(null); }
   };
 
-  useEffect(() => {
-    setItems([]);
-    setError(false);
-    setLoading(Boolean(db && userId));
-    if (!db || !userId) return;
-    let disposed = false;
-    let unsubscribe = () => {};
-    getDoc(doc(db, `artifacts/${appId}/public/data/users/${userId}`)).then(profile => {
-      if (disposed) return;
-      const data = profile.data();
-      const authors = followedIds(data?.followingIds || data?.friends || []).filter(id => id !== userId);
-      unsubscribe = subscribeCommunityActivity(db, appId, userId, authors, 12, next => {
-        if (disposed) return;
-        setItems(next); setError(false); setLoading(false);
-      }, () => { if (!disposed) { setError(true); setLoading(false); } });
-    }).catch(() => { if (!disposed) { setError(true); setLoading(false); } });
-    return () => { disposed = true; unsubscribe(); };
-  }, [db, userId]);
-
-  const portraits = useCommunityPortraits(db, appId, [...notices, ...items].map(item => item.userId));
+  const visible = items.filter(item=>!muted(item,preferences.value));
+  const portraits = useCommunityPortraits(db, appId, [...notices, ...visible].map(item => item.userId));
   const reactionNotices = notices.filter(notice => notice.kind && notice.activityId);
   const followNotices = notices.filter(notice => !notice.kind);
   useEffect(() => {
@@ -1201,6 +1209,13 @@ function NotificationCenter({ db, userId, onClose, setPage, openUserProfile, onO
       <motion.aside initial={{ opacity: 0, x: 8, y: -4 }} animate={{ opacity: 1, x: 0, y: 0 }} className="anilog-glass absolute right-3 top-20 flex max-h-[calc(100dvh-6rem)] w-[min(420px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl text-gray-100" onClick={event => event.stopPropagation()}>
         <div className="flex items-center justify-between border-b border-white/5 p-4"><h2 className="text-lg font-bold text-white">Notifications</h2><button autoFocus aria-label="Close notifications" title="Close notifications" onClick={onClose} className="anilog-toolbar-icon"><CloseIcon size={17} /></button></div>
         <div className="overflow-y-auto p-2">
+          {preferences && <details className="inbox-options">
+            <summary>Notification preferences</summary>
+            <div>{Object.entries(categories).map(([key,label])=><label key={key}>
+              <input type="checkbox" checked={!preferences.value.disabled.includes(key)} onChange={()=>preferences.toggleCategory(key)}/>{label}
+            </label>)}</div>
+            <p>{preferences.error || 'Applies to this account on this browser. Manage muted people and series in Community.'}</p>
+          </details>}
           {noticeError && <p role="alert" className="px-3 py-2 text-sm text-gray-400">Notifications could not be loaded.</p>}
           {reactionNotices.length > 0 && <section aria-label="Activity notifications" className="border-b border-white/10 pb-2">
             <h3 className="px-3 pt-2 text-xs font-bold text-gray-400">Activity on your posts</h3>
@@ -1208,6 +1223,7 @@ function NotificationCenter({ db, userId, onClose, setPage, openUserProfile, onO
               <CommunityAvatar name={notice.username} portrait={portraits[notice.userId]} />
               <span className="min-w-0 break-words">
                 <b className="text-white">{notice.username}</b>{notice.kind === 'like' ? ' liked your activity' : ' replied to your activity'}
+                <ActivityTime timestamp={notice.timestamp} className="block text-xs text-gray-400" />
               </span>
             </button>)}
           </section>}
@@ -1227,7 +1243,7 @@ function NotificationCenter({ db, userId, onClose, setPage, openUserProfile, onO
                 : <button type="button" aria-label={`Follow back ${notice.username}`} disabled={pending !== null} onClick={() => void followBack(notice)} className="rounded-lg bg-blue-500/20 px-2.5 py-1.5 text-xs font-semibold text-blue-200 hover:bg-blue-500/30 disabled:opacity-50">{pending === notice.userId ? 'Following...' : 'Follow back'}</button>)}
             </div>)}
           </section>}
-          {loading ? <p className="p-8 text-center text-sm text-gray-500">Loading activity…</p> : error ? <p role="alert" className="p-8 text-center text-sm text-gray-400">Activity could not be loaded.</p> : items.length ? items.map(item => <button key={item.id} onClick={() => { onClose(); openUserProfile({ uid: item.userId, username: item.username }); }} className="flex w-full items-start gap-3 rounded-lg p-3 text-left transition-colors hover:bg-white/5"><CommunityAvatar name={item.username} portrait={portraits[item.userId]} /><span className="min-w-0"><span className="block text-xs leading-relaxed text-gray-300"><b className="text-white">{item.username || 'Someone'}</b> {item.context || item.type} <ActivityMediaBadge mediaId={activityTitle(item)?.kitsuId} /><b className="text-blue-300">{item.animeTitle}</b></span><ActivityTime timestamp={item.timestamp} className="mt-1 block text-xs text-gray-400" /></span></button>) : <div className="p-10 text-center"><BellIcon className="mx-auto h-6 w-6 text-gray-700" /><p className="mt-3 text-sm font-bold text-gray-400">No recent activity</p><p className="mt-1 text-xs text-gray-600">New activity from people you follow appears here.</p></div>}
+          {!activityEnabled ? !notices.length && <p className="p-5 text-sm text-gray-400">No visible notifications.</p> : loading ? <p className="p-8 text-center text-sm text-gray-500">Loading activity…</p> : error ? <p role="alert" className="p-8 text-center text-sm text-gray-400">Activity could not be loaded.</p> : visible.length ? visible.map(item => <button key={item.id} onClick={() => { onClose(); onOpenActivity(item.id); }} className="flex w-full items-start gap-3 rounded-lg p-3 text-left transition-colors hover:bg-white/5"><CommunityAvatar name={item.username} portrait={portraits[item.userId]} /><span className="min-w-0"><span className="block text-xs leading-relaxed text-gray-300"><b className="text-white">{item.username || 'Someone'}</b> {item.context || item.type} {preferences.value.watching.some(x=>x.id===topicFor(item)?.id) && <small className="text-amber-200">★ </small>}<ActivityMediaBadge mediaId={activityTitle(item)?.kitsuId} /><b className="text-blue-300">{item.animeTitle}</b></span><ActivityTime timestamp={item.timestamp} className="mt-1 block text-xs text-gray-400" /></span></button>) : <div className="p-10 text-center"><BellIcon className="mx-auto h-6 w-6 text-gray-700" /><p className="mt-3 text-sm font-bold text-gray-400">No recent activity</p><p className="mt-1 text-xs text-gray-600">New activity from people you follow appears here.</p></div>}
         </div>
         <div className="grid shrink-0 grid-cols-2 divide-x divide-white/10 border-t border-white/10 text-xs font-semibold">
           <button type="button" onClick={() => { onClose(); onReleaseNotes(); }} className="min-h-11 text-gray-200 hover:bg-white/5">What’s new</button>
@@ -1671,7 +1687,7 @@ export default function App() {
         {!guestMode && userId && <ReleaseNotes db={db} appId={appId} key={userId} uid={userId}
           automatic={page === 'home' && !isCmdOpen && !isNotificationsOpen}
           requested={releaseReader === userId} onClose={() => setReleaseReader(null)} />}
-        {isNotificationsOpen && !guestMode && <NotificationCenter key={userId} onReleaseNotes={() => setReleaseReader(userId)} db={db} userId={userId} onClose={closeNotifications} setPage={setPage} openUserProfile={openUserProfile} onOpenActivity={id => navigate(`/social?activity=${encodeURIComponent(id)}`)} notices={followInbox.notices} noticeError={followInbox.error} />}
+        {isNotificationsOpen && !guestMode && <NotificationCenter key={userId} preferences={followInbox.preferences} onReleaseNotes={() => setReleaseReader(userId)} db={db} userId={userId} onClose={closeNotifications} setPage={setPage} openUserProfile={openUserProfile} onOpenActivity={id => navigate(`/social?activity=${encodeURIComponent(id)}`)} notices={followInbox.notices} noticeError={followInbox.error} />}
         <div className="anilog-backdrop" data-backdrop={backdrop} aria-hidden="true" />
         <StarField active={showAmbient && !surface.black && !reducedMotion} />
         <MouseTrail themeId={themeId} active={showTrail && !surface.black && !reducedMotion} />

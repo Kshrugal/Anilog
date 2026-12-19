@@ -1,3 +1,5 @@
+import { FeedControls, PostTools, ReplyBody, spoilerPrefix } from './SocialTools';
+import { useSocialPreferences, muted, topicFor } from './useSocialPreferences';
 import React, {
   useState,
   useEffect,
@@ -953,6 +955,9 @@ function SocialActions({ db, activityId, userId, username, readOnly, openUserPro
     const repliesOpen = useRef(initiallyOpen);
     const [actionError, setActionError] = useState('');
     const [draft, setDraft] = useState('');
+    const [olderEdits,setOlderEdits] = useState<Record<string,string>>({});
+    const [hideReply,setHideReply] = useState(false);
+    const replyInput = useRef<HTMLInputElement>(null);
     const [pending, setPending] = useState<'like' | 'comment' | null>(null);
     const actions = useRef<HTMLDivElement>(null);
     const saving = useRef(false);
@@ -964,6 +969,7 @@ function SocialActions({ db, activityId, userId, username, readOnly, openUserPro
         olderRequest.current = null;
         olderCursor.current = null;
         setOlderReplies([]);
+        setOlderEdits({});
         setOlderStatus('idle');
     }, []);
 
@@ -1057,14 +1063,14 @@ function SocialActions({ db, activityId, userId, username, readOnly, openUserPro
     const liked = hasVisibleLike || olderLike;
 
     async function interact(type: 'like' | 'comment') {
-        const text = draft.trim().slice(0, 500);
-        if (readOnly || !userId || !db || saving.current || (type === 'comment' && !text)) return;
+        const text = draft.trim() ? (hideReply?spoilerPrefix:'')+draft.trim() : '';
+        if (readOnly || !userId || !db || saving.current || (type === 'comment' && (!text || text.length>500))) return;
         saving.current = true;
         setPending(type);
         setActionError('');
         try {
             await saveActivityInteraction(db, appId, activityId, userId, username, type, text);
-            if (type === 'comment') setDraft('');
+            if (type === 'comment') {setDraft('');setHideReply(false);}
         } catch {
             setActionError(type === 'comment' ? 'Reply could not be posted. Try again.' : 'Like could not be updated. Try again.');
         } finally {
@@ -1100,14 +1106,26 @@ function SocialActions({ db, activityId, userId, username, readOnly, openUserPro
                             {reply.userId && openUserProfile ? <button type="button" onClick={() => openUserProfile({ uid: reply.userId, username: name })} className="max-w-full break-words text-left font-semibold text-white hover:underline">{name}</button> : <strong className="break-words text-white">{name}</strong>}
                             <ActivityTime timestamp={reply.timestamp} />
                         </div>
-                        <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-gray-200 [overflow-wrap:anywhere]">{reply.text}</p>
+                        <ReplyBody comment={comment} edited={olderEdits[comment.id]} own={!readOnly && !!userId && reply.userId===userId}
+                          onReply={readOnly || !!pending ? undefined : ()=>{setDraft(prev=>'@'+name+' '+prev);replyInput.current?.focus();}}
+                          onChange={text=>{
+                            if (text===undefined) setOlderReplies(prev=>prev.filter(r=>r.id!==comment.id));
+                            else if (olderReplies.includes(comment)) setOlderEdits(prev=>({...prev,[comment.id]:text}));
+                          }}/>
                     </div>
                 </li>;
             })}</ol>}
-            {!readOnly && <form className="flex items-center gap-2" onSubmit={event => { event.preventDefault(); interact('comment'); }}>
+            {!readOnly && <form className="flex flex-wrap items-center gap-2" onSubmit={event => { event.preventDefault(); interact('comment'); }}>
                 <span className="hidden sm:inline-flex"><CommunityAvatar name={username} portrait={replyPortraits[userId]} /></span>
-                <input value={draft} onChange={event => setDraft(event.target.value)} disabled={pending === 'comment'} maxLength={500} aria-label="Write a reply" placeholder="Write a reply…" className="anilog-control min-w-0 flex-1 text-sm text-white" />
-                <button type="submit" disabled={!draft.trim() || pending !== null} className="anilog-control shrink-0 text-xs font-semibold text-white disabled:opacity-40">{pending === 'comment' ? 'Sending…' : 'Reply'}</button>
+                <input ref={replyInput} value={draft} onChange={event => setDraft(event.target.value)} disabled={pending === 'comment'} maxLength={500} aria-label="Write a reply" placeholder="Write a reply…" className="anilog-control min-w-0 flex-1 text-sm text-white" />
+                <button type="submit" disabled={!draft.trim() || pending !== null || draft.trim().length+(hideReply?spoilerPrefix.length:0)>500} className="anilog-control shrink-0 text-xs font-semibold text-white disabled:opacity-40">{pending === 'comment' ? 'Sending…' : 'Reply'}</button>
+                <div className="reply-actions w-full">
+                  <label><input type="checkbox" disabled={!!pending} checked={hideReply} onChange={e=>setHideReply(e.target.checked)}/> Spoiler</label>
+                  {['❤️','👏','😂','🔥'].map(emoji=><button type="button" key={emoji} disabled={!!pending || draft.length+emoji.length>500}
+                    onClick={()=>{setDraft(prev=>prev+emoji);replyInput.current?.focus();}}>{emoji}</button>)}
+                  <small>{draft.trim().length+(hideReply?spoilerPrefix.length:0)}/500</small>
+                </div>
+                {hideReply && <p className="w-full text-xs text-amber-200">Older versions may display the reply in full.</p>}
             </form>}
         </section>}
     </div>;
@@ -1115,6 +1133,9 @@ function SocialActions({ db, activityId, userId, username, readOnly, openUserPro
 
 export function SocialPage({ db, userId, username, showToast, openUserProfile, readOnly = false }) {
     const [feed, setFeed] = useState([]);
+    const prefs = useSocialPreferences(userId);
+    const [filter,setFilter] = useState('All');
+    const filteredView = filter!=='All' || prefs.value.muted.length>0 || prefs.value.quiet.length>0;
     const [searchParams, setSearchParams] = useSearchParams();
     const requestedActivity = searchParams.get('activity') || '';
     const activityId = /^[^/]{1,128}$/.test(requestedActivity) ? requestedActivity : '';
@@ -1148,16 +1169,6 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
         feedHistory.current = subscription;
         return () => { feedHistory.current = null; subscription(); };
     }, [db, userId, readOnly, view, authorKey, activityId]);
-
-    useEffect(() => {
-        const element = feedEnd.current;
-        if (!element || view !== 'feed' || activityId || historyStatus !== 'idle' || typeof IntersectionObserver === 'undefined') return;
-        const observer = new IntersectionObserver(entries => {
-            if (entries.some(entry => entry.isIntersecting)) void feedHistory.current?.loadMore();
-        }, { rootMargin: '240px 0px' });
-        observer.observe(element);
-        return () => observer.disconnect();
-    }, [view, activityId, historyStatus]);
 
     useEffect(() => {
         if (!db || !userId || readOnly || !activityId) return;
@@ -1227,7 +1238,26 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
         return uid ? [{ uid, username: person?.username || 'AniLog member' }] : [];
     });
     const focusedItem = focusedActivity?.id === activityId ? focusedActivity.item : null;
-    const visibleFeed = activityId ? (focusedItem ? [focusedItem] : []) : feed;
+    const visibleFeed = useMemo(()=>activityId ? (focusedItem ? [focusedItem] : []) : feed.filter(item=>{
+      if (item.userId!==userId && muted(item,prefs.value)) return false;
+      if (filter==='Ratings') return item.userId!==userId && (item.type==='rate'||item.reviewScore>0||item.sessionRating);
+      if (filter==='Posts') return ['text_post','micro_review','note'].includes(item.type);
+      if (filter==='Saved') return prefs.value.saved.some(x=>x.id===item.id);
+      if (filter==='Watching') {const topic=topicFor(item); return prefs.value.watching.some(x=>x.id===topic?.id);}
+      return true;
+    }),[activityId,focusedItem,feed,userId,prefs.value,filter]);
+    // Never walk the whole history to fill a sparse filter or a muted page.
+    const manualHistory = filteredView && visibleFeed.length < 8;
+    useEffect(() => {
+        const element = feedEnd.current;
+        if (manualHistory || !element || view !== 'feed' || activityId || historyStatus !== 'idle' || typeof IntersectionObserver === 'undefined') return;
+        const observer = new IntersectionObserver(entries => {
+            if (entries.some(entry => entry.isIntersecting)) void feedHistory.current?.loadMore();
+        }, { rootMargin: '240px 0px' });
+        observer.observe(element);
+        return () => observer.disconnect();
+    }, [view, activityId, historyStatus, manualHistory]);
+
     const portraits = useCommunityPortraits(db, appId, view === 'feed' ? visibleFeed.map(item => item.userId) : people.map(person => person.uid));
 
     return (
@@ -1247,6 +1277,8 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
                         <textarea value={postText} onChange={event => setPostText(event.target.value)} maxLength={composerType === 'review' ? 1000 : 500} placeholder={composerType === 'review' ? 'Your spoiler-free quick take…' : 'Share what you are watching or thinking…'} className="h-24 w-full resize-none rounded-xl border border-white/10 bg-black/30 p-4 text-sm text-white placeholder-gray-600" />
                         <div className="mt-3 flex items-center gap-3"><label className="flex items-center gap-2 text-[10px] font-bold text-gray-500"><input type="checkbox" checked={spoiler} onChange={event => setSpoiler(event.target.checked)} className="accent-red-500" /> Contains spoilers</label><span className="ml-auto text-[10px] text-gray-600">{postText.length}/{composerType === 'review' ? 1000 : 500}</span><button onClick={publishPost} disabled={!postText.trim() || posting || (composerType === 'review' && !reviewTitle)} className={`rounded-xl px-5 py-2 text-xs font-black text-white disabled:opacity-40 ${theme.button}`}>{posting ? 'Publishing…' : 'Publish'}</button></div>
                     </div>}
+                    {!activityId && <FeedControls prefs={prefs} filter={filter} setFilter={setFilter} openSaved={id=>setSearchParams({activity:id})}/>}
+                    {!activityId && feed.length>0 && !visibleFeed.length && <p role="status" className="text-sm text-gray-400">No matches in loaded activity. Try another filter or load older posts.</p>}
                     {visibleFeed.map(item => {
                         const media = activityTitle(item);
                         const openTitle = media ? () => setSelectedTitle(media) : undefined;
@@ -1271,8 +1303,18 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
                                         </div>
                                     )}
                                     {item.noteContent && item.spoiler && <details className="mt-2 rounded-lg border border-red-500/15 bg-red-500/[0.04] p-2 text-xs text-gray-400"><summary className="cursor-pointer font-bold text-red-300">Spoiler — click to reveal</summary><p className="mt-2 italic">“{item.noteContent}”</p></details>}
-                                    <ActivityTime timestamp={item.timestamp} />
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <ActivityTime timestamp={item.timestamp} />
+                                      {!readOnly && <PostTools item={item} prefs={prefs} own={item.userId===userId}/>}
+                                    </div>
                                     <SocialActions db={db} activityId={item.id} userId={userId} username={username} readOnly={readOnly} openUserProfile={openUserProfile} initiallyOpen={Boolean(activityId)} />
+                                    {item.sessionThreads && <details className="mt-2 text-xs text-gray-400">
+                                      <summary>Other updates in this session</summary>
+                                      {item.sessionThreads.map(thread=><div key={thread.id} className="mt-2 border-l border-white/10 pl-3">
+                                        <p>{thread.context} {thread.animeTitle}</p>
+                                        <SocialActions db={db} activityId={thread.id} userId={userId} username={username} readOnly={readOnly} openUserProfile={openUserProfile}/>
+                                      </div>)}
+                                    </details>}
                                     {item.progressUpdates && <details className="mt-2 text-xs text-gray-400">
                                         <summary className="cursor-pointer hover:text-white">{item.progressKind === 'game' ? 'Individual playtime updates' : item.progressKind === 'reading' ? 'Individual reading updates' : item.progressKind === 'chapter' ? 'Individual chapter updates' : 'Individual episode activity'}</summary>
                                         {item.progressUpdates.slice(1).map(update => <div key={update.id} className="mt-2 border-l border-white/10 pl-3">
@@ -2880,7 +2922,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
     const [myList, setMyList] = useState(null);
     const [loading, setLoading] = useState(true);
     const [status, setStatus] = useState("all");
-    const [compareGroup, setCompareGroup] = useState<{ name: string; ids: Set<string> } | null>(null);
+    const [compareGroup, setCompareGroup] = useState<{ name: string; ids: Set<string>; id:string; grouping:"franchise"|"universe" } | null>(null);
     const [tab, setTab] = useState("overview"); // 'overview', 'library', 'compare'
     const [selectedAnimeData, setSelectedAnimeData] = useState(null);
     const [selectedOwnerId, setSelectedOwnerId] = useState(null);
@@ -3058,6 +3100,20 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
       const shared = compareGroup ? combinedLibrary.filter(entry => compareGroup.ids.has(profileMediaId(entry))) : combinedLibrary;
       return compareProfileLibraries([...myList, ...gameLogs].filter(entry => !entry.hiddenFromStats), shared, catalogue);
     }, [compareOpen, compareGroup, myList, gameLogs, combinedLibrary, catalogue]);
+    const groupStats = useMemo(()=>{
+      if (!comparison || !compareGroup) return null;
+      const shared = combinedLibrary.filter(entry=>compareGroup.ids.has(profileMediaId(entry)));
+      const owned = [...myList,...gameLogs].filter(e=>!e.hiddenFromStats);
+      const options = { catalogue, grouping:compareGroup.grouping };
+      const mine = analyze(owned,{},false,options);
+      const matched = new Set(comparison.titles.map(pair=>profileMediaId(pair.mine)));
+      const sameGroup = mine.groups.find(g=>g.id===compareGroup.id && !g.id.startsWith('custom:'));
+      for (const e of sameGroup?.entries || []) matched.add(profileMediaId(e));
+      return [owned.filter(e=>matched.has(profileMediaId(e))),shared].map(entries=>{
+        const data = analyze(entries,{},false,options);
+        return {completed:data.statuses.completed,total:entries.length,time:exactTime(data.minutes),missing:Object.values(data.times).some(t=>t.unknown)};
+      });
+    },[comparison,compareGroup,combinedLibrary,myList,gameLogs,catalogue]);
     const selectedOwnLog = selectedAnimeData ? comparison?.titles.find(pair => profileMediaId(pair.theirs) === profileMediaId(selectedAnimeData))?.mine : undefined;
     const modalEntry = selectedOwnLog || selectedAnimeData;
 
@@ -3127,7 +3183,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
             )}
     {tab === 'stats' && !libraryPrivate && !loadError && (loading ? <p role="status" className="py-12 text-gray-400">Loading statistics…</p> : <AnalyticsDashboard key={targetUid} entries={visitor ? combinedLibrary : profileEntries}
       onCompareGroup={canCompare ? group => {
-        setCompareGroup({ name: group.name, ids: new Set(group.entries.map(profileMediaId)) });
+        setCompareGroup({ name: group.name, id:group.id, grouping:group.grouping, ids: new Set(group.entries.map(profileMediaId)) });
         setTab('compare');
       } : undefined}
       onChangeGroup={visitor ? undefined : async (items, change) => {
@@ -3139,6 +3195,13 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
       <h2 className="[overflow-wrap:anywhere]">Shared titles in {compareGroup.name}</h2>
       <button className="anilog-control" onClick={()=>setCompareGroup(null)}>Compare full libraries</button>
     </div>}
+    {compareOpen && groupStats && !loading && !compareLoading && !compareError && <section className="stats-panel social-compare">
+      <div className="grid grid-cols-2 gap-3 mb-2">{groupStats.map((g,i)=><div className="min-w-0" key={i}>
+        <h2>{i?targetUsername:'You'}</h2><strong className="text-xl">{g.time}{g.missing?'*':''}</strong>
+        <p>{g.completed} of {g.total} finished</p>
+      </div>)}</div>
+      <p>Includes matching entries and recognized groups in visible libraries. Custom groups use shared title matches. {groupStats.some(g=>g.missing)?'* Some time is unknown.':''}</p>
+    </section>}
     {compareOpen && (compareError
         ? <div role="alert" className="stats-panel flex flex-wrap items-center gap-3 text-sm text-rose-200">{compareError}
             <button type="button" className="anilog-control" onClick={() => setCompareAttempt(value => value + 1)}>Retry comparison</button>

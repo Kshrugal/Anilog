@@ -227,3 +227,16 @@ assert.ok(!JSON.stringify(vn).includes('Secret'));
 controller.abort();
 assert.equal((await detail.loadMediaFollowing({}, 'demo', 'me', mediaId, controller.signal)).length, 0);
 console.log('Exact-title following rows, permission failures, spoiler reviews, and VN progress passed.');
+
+const finish = progress('finish',1,112,{type:'status_change',context:'moved to completed'});
+const ratingEvent = progress('score',1,114,{type:'rate',context:'rated 9.5/10'});
+const finishedSession = service.groupProgressActivity([episodeOne,finish,ratingEvent]);
+assert.equal(finishedSession.length,1);
+assert.equal(finishedSession[0].context,'completed · rated 9.5/10');
+assert.equal(finishedSession[0].id,'one');
+assert.deepEqual(Array.from(finishedSession[0].sessionThreads,x=>x.id).sort(),['finish','score']);
+for (const patch of [{userId:'different'},{animeKitsuId:'manga:20'},{audience:'followers'},
+  {sharedBy:'me'},{timestamp:{seconds:713}},{noteContent:'A note'},{spoiler:true}]) {
+  assert.equal(service.groupProgressActivity([finish,{...ratingEvent,...patch}]).length,2);
+}
+assert.equal(service.groupProgressActivity([ratingEvent,{...ratingEvent,id:'second'}]).length,2);

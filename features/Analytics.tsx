@@ -70,7 +70,7 @@ function GameBacklog({ entries, minutesFor, renderEntries }: {
   </section>;
 }
 
-export function AnalyticsDashboard({ onCompareGroup, initialEntry, entries, userId, onSelect, title = 'Your Stats', editableGroups = true, onChangeGroup }: { onCompareGroup?: (group: { name: string; entries: LibraryEntry[] }) => void; initialEntry?: string; onChangeGroup?: (items: LibraryEntry[], change: FranchiseChange) => Promise<void>; entries: LibraryEntry[]; userId: string; onSelect: (entry: LibraryEntry) => void; title?: string; editableGroups?: boolean }) {
+export function AnalyticsDashboard({ onCompareGroup, initialEntry, entries, userId, onSelect, title = 'Your Stats', editableGroups = true, onChangeGroup }: { onCompareGroup?: (group: { name: string; entries: LibraryEntry[]; id:string; grouping:"franchise"|"universe" }) => void; initialEntry?: string; onChangeGroup?: (items: LibraryEntry[], change: FranchiseChange) => Promise<void>; entries: LibraryEntry[]; userId: string; onSelect: (entry: LibraryEntry) => void; title?: string; editableGroups?: boolean }) {
   const preferencesKey = `anilog:stats-view:${userId}`;
   const [savedPreferences] = useState(() => {
     if (!editableGroups) return null;
@@ -211,7 +211,7 @@ export function AnalyticsDashboard({ onCompareGroup, initialEntry, entries, user
   </div>;
   return <div className="anilog-stats space-y-5 pb-12">
     {active && <FranchiseExplorer key={active.id} group={active} stats={entire} library={entries} catalogue={catalogue}
-      context={title+' · All media'+(catalogueState.loading?' · Updating…':'')} compareFriend={onCompareGroup ? ()=>onCompareGroup(active) : undefined} back={leaveGroup} open={explore} select={onSelect}
+      context={title+' · All media'+(catalogueState.loading?' · Updating…':'')} compareFriend={onCompareGroup ? ()=>onCompareGroup({...active,grouping}) : undefined} back={leaveGroup} open={explore} select={onSelect}
       edit={editableGroups && onChangeGroup ? (e,button)=>{setEditorTrigger(button);setEditing(e);setGroupDraft((e.franchiseName ?? overrides[entryId(e)]) || active.name);} : undefined}
       hide={editableGroups && onChangeGroup ? button=>{setEditorTrigger(button);setHiding(active.entries);} : undefined}/>}
     <div hidden={Boolean(active)} className="space-y-5">

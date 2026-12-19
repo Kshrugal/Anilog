@@ -99,6 +99,7 @@ export function compareProfileLibraries(mine: ComparisonEntry[], theirs: Compari
   function index(entries: ComparisonEntry[]) {
     const indexed = new Map<string, ComparisonEntry>();
     for (const entry of entries) {
+      if (entry.hiddenFromStats) continue;
       const key = keyFor(entry);
       if (!key) continue;
       const existing = indexed.get(key);
@@ -120,7 +121,10 @@ export function compareProfileLibraries(mine: ComparisonEntry[], theirs: Compari
     if (gap !== null) { scoreGap += gap; ratedTogether++; }
     titles.push({ key, mine: yourEntry, theirs: otherEntry, myScore, theirScore, gap });
   }
-  return { titles, ratedTogether, meanGap: ratedTogether ? scoreGap / ratedTogether : null };
+  // Only suggest entries the profile owner has already made visible.
+  const picks = [...other].filter(([key, entry]) => !yours.has(key) && (scoreOf(entry) || 0) >= 8)
+    .map(([, entry]) => entry).sort((a,b) => scoreOf(b) - scoreOf(a));
+  return { titles, picks, ratedTogether, meanGap: ratedTogether ? scoreGap / ratedTogether : null };
 }
 
 export function profileLibrary(entries: any[], media = 'all', status = 'all', search = '', sort = 'updated') {
