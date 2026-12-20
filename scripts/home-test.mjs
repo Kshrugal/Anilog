@@ -203,3 +203,34 @@ test('priority, cross-media series, genre penalties and sparse libraries keep th
   assert.equal(rows[3].reason,'');
   assert.deepEqual(backlog([],{}),[]);
 });
+
+test('offline copies are opt-in, account-scoped and limited to display fields',async()=>{
+  const store=new Map();
+  const storage={getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)};
+  const code=await readFile(new URL('../services/offline.ts',import.meta.url),'utf8');
+  const {readCopy,storeCopy,forgetCopy}=new Function('localStorage','profileEntry','profileProgress',
+    compile(code.replace(/^import .*$/gm,'').replace(/^export /gm,''))+';return {readCopy,storeCopy,forgetCopy};')(storage,profile.profileEntry,profile.profileProgress);
+  assert.equal(readCopy('a'),null);
+  storeCopy('a',[
+    {id:'v3',title:'Story',watchedEpisodes:80,status:'reading',notes:'private',vnJournal:{},moments:['private'],personalTags:['private']},
+    {id:'game:steam:12',title:'Game',playtimeMinutes:120,status:'playing',steamId:'private'},
+    {id:'game:steam:13',title:'Linked',linkedVnId:'v3'},
+    {id:'4',title:'Hidden',hiddenFromStats:true},
+  ]);
+  assert.equal(readCopy('b'),null);
+  const rows=readCopy('a').rows;
+  assert.deepEqual(rows.map(r=>r.progress),['2h played','80% read']);
+  assert.deepEqual(Object.keys(rows[1]).sort(),['medium','progress','score','status','title']);
+  assert.doesNotMatch(JSON.stringify(rows),/private|Linked|Hidden/);
+  forgetCopy('a');
+  assert.equal(readCopy('a'),null);
+  storage.getItem=()=>'{';
+  assert.equal(readCopy('a'),null);
+});
+
+test('large library search and counts include entries beyond the initial batch',()=>{
+  const rows=Array.from({length:5000},(_,i)=>({id:String(i),title:'Story '+i,status:i%2?'completed':'watching'}));
+  assert.equal(home.libraryStatusCounts(rows).completed,2500);
+  assert.equal(profile.profileLibrary(rows,'all','completed','Story 4999').items[0].id,'4999');
+  assert.equal(rows[0].id,'0');
+});

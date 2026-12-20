@@ -22,7 +22,7 @@ export function useDashboard(uid: string) {
   return { layout, save };
 }
 
-export function DashboardSettings({ layout, save }: ReturnType<typeof useDashboard>) {
+export function DashboardSettings({ layout, save, children }: ReturnType<typeof useDashboard> & {children?:ReactNode}) {
   const [open, setOpen] = useState(false);
   const options = useRef<HTMLDialogElement>(null);
   const move = (index: number, by: number) => {
@@ -49,6 +49,7 @@ export function DashboardSettings({ layout, save }: ReturnType<typeof useDashboa
         <label><input type="checkbox" checked={layout.following} onChange={() => save({ ...layout, following: !layout.following })}/>Start activity on Following</label>
         <button className="min-h-11 text-gray-300" onClick={() => save(homePreferences())}>Restore defaults</button>
       </div>
+      {open && children}
     </div></dialog>
   </div>;
 }

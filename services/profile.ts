@@ -129,12 +129,18 @@ export function compareProfileLibraries(mine: ComparisonEntry[], theirs: Compari
 
 export function profileLibrary(entries: any[], media = 'all', status = 'all', search = '', sort = 'updated') {
   const needle = profileSearch(search);
-  const pool = entries.filter(entry => (media === 'all' || profileMediaType(entry) === media) &&
-    (!needle || [entry.title, entry.canonicalTitle, entry.attributes?.canonicalTitle, ...Object.values(entry.titles || entry.attributes?.titles || {})].some(title => profileSearch(title).includes(needle))));
-  const statusKey = entry => ['playing', 'replaying'].includes(entry.status) ? 'watching' : profileStatus(entry.status);
-  const counts = Object.fromEntries(PROFILE_STATUSES.map(key => [key, key === 'all' ? pool.length : pool.filter(entry => statusKey(entry) === key).length]));
+  const counts=Object.fromEntries(PROFILE_STATUSES.map(key=>[key,0]));
+  const items=entries.filter(entry=>{
+    if (media!=='all' && profileMediaType(entry)!==media) return false;
+    if (needle && ![entry.title,entry.canonicalTitle,entry.attributes?.canonicalTitle,
+      ...Object.values(entry.titles || entry.attributes?.titles || {})].some(title=>profileSearch(title).includes(needle))) return false;
+    const key=['playing','replaying'].includes(entry.status)?'watching':profileStatus(entry.status);
+    counts.all++;
+    if (key!=='all' && Object.hasOwn(counts,key)) counts[key]++;
+    return status==='all' || key===status;
+  });
   const title = (entry: any) => String(entry.title || entry.canonicalTitle || entry.attributes?.canonicalTitle || '');
-  const items = pool.filter(entry => status === 'all' || statusKey(entry) === status).sort((a, b) => {
+  if (sort!=='none') items.sort((a, b) => {
     const difference = sort === 'title' ? title(a).localeCompare(title(b)) : sort === 'score' ? (Number(b.score) || 0) - (Number(a.score) || 0) : updatedTime(b.updatedAt) - updatedTime(a.updatedAt);
     return difference || title(a).localeCompare(title(b)) || profileMediaId(a).localeCompare(profileMediaId(b));
   });

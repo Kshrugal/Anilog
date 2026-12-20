@@ -87,7 +87,7 @@ function boundary(overrides = {}) {
   const state = {};
   const reads = [];
   const bindings = {
-    useGameLogs: () => ({ entries: [] }),
+    useLibraryBatch:()=>({limit:48}), MoreTitles:()=>null, useGameLogs: () => ({ entries: [] }),
     combinedLibrary: overrides.list || [],
     ...helpers, followedIds: list => list.map(friend => friend.uid || friend), db: {}, appId: 'test', targetUid: 'friend', targetUsername: 'Friend', currentUserId: 'me', readOnly: false, visitorPreview: false, visitor: true,
     tab: 'overview', loading: false, libraryPrivate: false, loadError: '', friendBusy: false, isFriend: false,

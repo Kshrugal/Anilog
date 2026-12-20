@@ -1,3 +1,5 @@
+import { ConnectionNotice } from './features/Offline';
+import { forgetCopy } from './services/offline';
 import { categories, muted, topicFor } from './features/useSocialPreferences';
 import './features/social.css';
 import React, {
@@ -1283,7 +1285,7 @@ export default function App() {
   const guestMode = guestPreference || (!loading && Boolean(sharedTitle) && signInTitle !== sharedTitle && (!currentUser || currentUser.isAnonymous));
   const steamStatus = useSteamConnection(db, appId, guestMode ? null : userId);
   const ownGames = useGameLogs(db, appId, !guestMode && ['home', 'stats', 'user_profile', 'search'].includes(page) ? userId : null);
-  const { error: publicLibraryError, catalogue: myCatalogue, filler: ownFillerPreview } = usePublicLibrary(db, appId, guestMode ? null : userId);
+  const { error: publicLibraryError, owner: ownerLibrary, catalogue: myCatalogue, filler: ownFillerPreview } = usePublicLibrary(db, appId, guestMode ? null : userId);
   const ownIdentity = useProfileIdentity(db, appId, guestMode ? null : userId);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastId = useRef(0);
@@ -1577,6 +1579,7 @@ export default function App() {
     if (!auth) return;
     try {
       await signOut(auth);
+      try { forgetCopy(userId); } catch { showToast('Could not clear the offline copy. Clear site data on this browser.', 'error'); }
       setPage("home");
       showToast("Logged out successfully");
     } catch (error) {
@@ -1625,22 +1628,22 @@ export default function App() {
     switch (page) {
       case "home": return guestMode
         ? cataloguePage
-        : <HomePage key={userId} db={db} userId={userId} username={username} showToast={showToast} gameLogs={ownGames.entries} />;
+        : <HomePage key={userId} library={ownerLibrary} libraryError={publicLibraryError} gamesReady={!ownGames.loading && !ownGames.unavailable} db={db} userId={userId} username={username} showToast={showToast} gameLogs={ownGames.entries} />;
       case "search": return cataloguePage;
       case "stats": return guestMode
         ? cataloguePage
-        : <StatsPage key={userId} db={db} userId={userId} username={username} gameState={ownGames} showToast={showToast} />;
+        : <StatsPage key={userId} library={ownerLibrary} libraryError={publicLibraryError} db={db} userId={userId} username={username} gameState={ownGames} showToast={showToast} />;
       case "social": return guestMode
         ? cataloguePage
-        : <SocialPage key={userId} db={db} userId={userId} username={username} showToast={showToast} openUserProfile={openUserProfile} />;
-      case "schedule": return <SchedulePage db={db} userId={userId} username={username} readOnly={guestMode} />;
+        : <SocialPage key={userId} library={myCatalogue} db={db} userId={userId} username={username} showToast={showToast} openUserProfile={openUserProfile} />;
+      case "schedule": return <SchedulePage library={myCatalogue} db={db} userId={userId} username={username} readOnly={guestMode} />;
       case "profile": return guestMode
         ? cataloguePage
         : <ProfilePage key={userId} db={db} userId={userId} username={username} setUsername={setUsername} showToast={showToast} steamStatus={steamStatus} openUserProfile={openUserProfile} />;
       case "user_profile": return viewTargetUser && viewTargetUser.uid === targetProfileUid
         ? <UserProfilePage key={targetProfileUid} myCharacters={ownIdentity.identity.modules.includes("characters") ? ownIdentity.identity.showcases.characters : []} db={db} currentUserId={userId} currentUsername={username} targetUser={viewTargetUser} showToast={showToast} setPage={setPage} onLogout={handleLogout} readOnly={guestMode} customize={location.state?.customize === true} gameLogs={ownGames.entries} ownFillerPreview={targetProfileUid === userId ? ownFillerPreview : null} />
         : <div className="py-24 text-center text-gray-500">Loading profile…</div>;
-      default: return <HomePage db={db} userId={userId} username={username} showToast={showToast} gameLogs={ownGames.entries} />;
+      default: return <HomePage library={ownerLibrary} libraryError={publicLibraryError} gamesReady={!ownGames.loading && !ownGames.unavailable} db={db} userId={userId} username={username} showToast={showToast} gameLogs={ownGames.entries} />;
     }
   };
 
@@ -1686,6 +1689,7 @@ export default function App() {
         )}
 
         <main className={`flex-grow min-w-0 w-full container mx-auto p-4 pb-32 z-10 ${density === "compact" ? "sm:px-3" : "sm:px-4"}`}>
+          <ConnectionNotice key={guestMode?'guest':userId} uid={guestMode?null:userId} library={ownerLibrary} games={ownGames.entries}/>
           {publicLibraryError && <p role="status" className="text-sm text-amber-300 mb-4">{publicLibraryError}</p>}
           {appearanceError && <p role="status" className="text-sm text-amber-300 mb-4">{appearanceError}</p>}
           <div key={page} className="anilog-page">

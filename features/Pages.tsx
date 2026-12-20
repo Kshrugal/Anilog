@@ -89,7 +89,9 @@ import { VnDiscovery } from './VnDiscovery';
 import { steamStoreId, steamVnSearch } from '../services/steam-vns';
 import { fetchVnDetails, browseVns, VN_FILTER_DEFAULTS, VN_LANGUAGES, VN_PLATFORMS, vnSynopsis } from '../services/vndb';
 import { readVnJournal, validVnProgress, vnJournalFields } from '../services/vn-journal';
-import { AnalyticsDashboard } from './Analytics';
+import { useLibraryBatch } from './useLibraryBatch';
+import { MoreTitles } from './LibraryBatch';
+import { OfflineSettings } from './Offline';
 import { followedIds, followingPeople, FOLLOWER_ACTIVITY_AUDIENCE, groupProgressActivity, recentActivityId, subscribeCommunityActivity } from '../services/community-activity';
 import { setFollowing } from '../services/follows';
 import { isUsernameTaken, searchPeople, usernameSearchKey } from '../services/people-search';
@@ -135,6 +137,8 @@ import { Dashboard, DashboardSettings, useDashboard } from './Dashboard';
 import { ActivityHeatmap } from './ActivityHeatmap';
 import { updateSelection, type BulkAction } from '../services/bulk-library';
 import { useGameLogs, type GameEntry } from './useGameLogs';
+
+const AnalyticsDashboard=React.lazy(()=>import('./Analytics').then(m=>({default:m.AnalyticsDashboard})));
 
 export function AuthPage({ db, setPage, showToast, onContinueGuest }) {
   const [email, setEmail] = useState("");
@@ -233,12 +237,12 @@ export function AuthPage({ db, setPage, showToast, onContinueGuest }) {
   );
 }
 
-export function HomePage({ db, userId, username, showToast, gameLogs = [] as GameEntry[] }) {
+export function HomePage({ library, libraryError, gamesReady, db, userId, username, showToast, gameLogs = [] as GameEntry[] }) {
   const dashboard = useDashboard(userId);
   const { theme, viewMode, setViewMode, setPage } = useContext(ThemeContext);
-  const [myList, setMyList] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const myList=useMemo(()=>(library || []).map(profileEntry),[library]);
+  const error=!library && libraryError;
+  const loading=!library && !error;
   const [statusFilter, setStatusFilter] = useState("watching");
   const [mediaFilter, setMediaFilter] = useState("all"); // 'all' | 'anime' | 'vn'
   const [collectionFilter, setCollectionFilter] = useState("all");
@@ -265,31 +269,6 @@ export function HomePage({ db, userId, username, showToast, gameLogs = [] as Gam
   const statusTabs = ["watching", "completed", "planned", "paused", "dropped", "all"];
 
   useEffect(() => {
-    if (!db || !userId) return;
-    let isMounted = true;
-    const listCollectionRef = collection(db, `artifacts/${appId}/public/data/users/${userId}/animeList`);
-    setLoading(true);
-    const unsubscribe = onSnapshot(
-      listCollectionRef,
-      (snapshot) => {
-        if (!isMounted) return;
-        const list = snapshot.docs.map((doc) => profileEntry({ ...doc.data(), id: doc.id }));
-        setMyList(list);
-        
-        setLoading(false);
-      },
-      (err) => { 
-        console.error(err); 
-        if (isMounted) {
-            setError("Could not load your anime list."); 
-            setLoading(false); 
-        }
-      }
-    );
-    return () => { isMounted = false; unsubscribe(); };
-  }, [db, userId]);
-
-  useEffect(() => {
     if (!selectedAnimeKitsuId) return;
     const saved = personalLibrary.find(item => String(item.kitsuId || item.id) === String(selectedAnimeKitsuId));
     setSelectedAnimeData(saved || { kitsuId: selectedAnimeKitsuId });
@@ -311,6 +290,7 @@ export function HomePage({ db, userId, username, showToast, gameLogs = [] as Gam
 
   const handleQuickIncrement = useCallback(async (anime) => {
     if(!db || !userId) return;
+    if (globalThis.navigator?.onLine===false) { showToast('Offline. Reconnect before logging progress.', 'error'); return; }
     const entryId = String(anime.id || anime.kitsuId || '');
     if (!entryId || pendingProgressRef.current.has(entryId)) return;
     pendingProgressRef.current.add(entryId);
@@ -370,10 +350,12 @@ export function HomePage({ db, userId, username, showToast, gameLogs = [] as Gam
   };
 
   const [bulkBusy, setBulkBusy] = useState(false);
-  const selected = useMemo(() => filteredList.filter(entry => selectedIds.includes(entry.id)), [filteredList, selectedIds]);
+  const selectedSet=useMemo(()=>new Set(selectedIds),[selectedIds]);
+  const selected = useMemo(() => selectedSet.size ? filteredList.filter(entry => selectedSet.has(entry.id)) : [], [filteredList, selectedSet]);
   const gameCount = selected.filter(entry => isGameId(entry.id)).length;
   const runBulkUpdate = async (action: BulkAction) => {
     if (bulkBusy || !selected.length || selected.length > 100) return;
+    if (globalThis.navigator?.onLine===false) { showToast('Offline. Reconnect before updating titles.', 'error'); return; }
     setBulkBusy(true);
     try {
       await updateSelection(db, appId, userId, selected, action);
@@ -385,8 +367,9 @@ export function HomePage({ db, userId, username, showToast, gameLogs = [] as Gam
     } finally { setBulkBusy(false); }
   };
 
-  const libraryCards = useMemo(() => filteredList.map((anime) => (
-                    <div key={anime.id} className="relative">{selectionMode && <button onClick={() => setSelectedIds(current => current.includes(anime.id) ? current.filter(id => id !== anime.id) : [...current, anime.id])} aria-label={"Select " + anime.title} aria-pressed={selectedIds.includes(anime.id)} className={`absolute left-2 top-2 z-30 grid h-7 w-7 place-items-center rounded-md border text-xs font-black shadow-lg ${selectedIds.includes(anime.id) ? 'border-blue-400 bg-blue-500 text-white' : 'border-white/30 bg-black/70 text-transparent'}`}>✓</button>}<AnimeCard
+  const batch=useLibraryBatch(JSON.stringify([statusFilter,mediaFilter,collectionFilter,tagFilter,sortBy,localQuery,viewMode]));
+  const libraryCards = useMemo(() => viewMode==='journal' && !selectionMode ? [] : filteredList.slice(0,batch.limit).map((anime) => (
+                    <div key={anime.id} className="relative">{selectionMode && <button onClick={() => setSelectedIds(current => current.includes(anime.id) ? current.filter(id => id !== anime.id) : [...current, anime.id])} aria-label={"Select " + anime.title} aria-pressed={selectedSet.has(anime.id)} className={`absolute left-2 top-2 z-30 grid h-7 w-7 place-items-center rounded-md border text-xs font-black shadow-lg ${selectedSet.has(anime.id) ? 'border-blue-400 bg-blue-500 text-white' : 'border-white/30 bg-black/70 text-transparent'}`}>✓</button>}<AnimeCard
                         key={anime.id}
                         anime={anime}
                         catalogueMeta={anime.mediaType === 'game' ? { mediaLabel: 'Game' } : undefined}
@@ -395,12 +378,12 @@ export function HomePage({ db, userId, username, showToast, gameLogs = [] as Gam
                         incrementPending={pendingProgress.includes(String(anime.id))}
                         viewMode={viewMode === 'journal' ? 'list' : viewMode}
                     /></div>
-                )), [filteredList, selectionMode, selectedIds, viewMode, handleQuickIncrement, pendingProgress]);
+                )), [batch.limit, filteredList, selectionMode, selectedSet, viewMode, handleQuickIncrement, pendingProgress]);
 
   const gridVariants = { hidden: { opacity: 0 }, show: { opacity: 1 } };
 
   const plannedList = useMemo(() => profileLibrary(personalLibrary, mediaFilter, 'planned').items, [personalLibrary, mediaFilter]);
-  const availableTags = useMemo(() => [...new Set(myList.flatMap(item => Array.isArray(item.personalTags) ? item.personalTags : []))].sort(), [myList]);
+  const availableTags = useMemo(() => [...new Set<string>(myList.flatMap(item => Array.isArray(item.personalTags) ? item.personalTags : []))].sort(), [myList]);
   const greeting = useMemo(() => {
     const hour = new Date().getHours();
     return hour < 12 ? "Good Morning" : hour < 18 ? "Good Afternoon" : "Good Evening";
@@ -421,7 +404,9 @@ export function HomePage({ db, userId, username, showToast, gameLogs = [] as Gam
           <p className="text-gray-500 text-sm">Welcome back, {username}.</p>
         </div>
         <div className="flex flex-wrap justify-end gap-2">
-          <DashboardSettings {...dashboard} />
+          <DashboardSettings {...dashboard}>
+            <OfflineSettings uid={userId} library={myList} games={gameLogs} ready={!loading && !error && gamesReady}/>
+          </DashboardSettings>
           <button type="button" onClick={() => setPage('search')} className="anilog-control shrink-0"><PlusIcon size={16} aria-hidden="true" />Add title</button>
         </div>
       </div>
@@ -582,6 +567,7 @@ export function HomePage({ db, userId, username, showToast, gameLogs = [] as Gam
                 {!loading && !error && libraryCards}
             </LibraryGrid>
         </AnimatePresence>
+        {!loading && !error && <MoreTitles {...batch} total={filteredList.length}/>}
       </LayoutGroup>
       )}
 
@@ -664,6 +650,7 @@ export function SearchPage({ library, gameState, openUserProfile, db, userId, us
     const plan = async (entry:any) => {
       const id=profileMediaId(entry);
       if (!userId || readOnly || saved.has(id) || pending.includes(id)) return;
+      if (globalThis.navigator?.onLine===false) { showToast?.('Offline. Reconnect before adding a title.', 'error'); return; }
       setPending(prev=>[...prev,id]);
       try {
         const added = await planTitle(db, appId, userId, username, entry);
@@ -1162,7 +1149,7 @@ function SocialActions({ db, activityId, userId, username, readOnly, openUserPro
     </div>;
 }
 
-export function SocialPage({ db, userId, username, showToast, openUserProfile, readOnly = false }) {
+export function SocialPage({ library, db, userId, username, showToast, openUserProfile, readOnly = false }) {
     const [feed, setFeed] = useState([]);
     const prefs = useSocialPreferences(userId);
     const [filter,setFilter] = useState('All');
@@ -1181,7 +1168,8 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
     const [postText, setPostText] = useState("");
     const [reviewQuery,setReviewQuery] = useState('');
     const [reviewTitle, setReviewTitle] = useState("");
-    const [reviewLibrary, setReviewLibrary] = useState([]);
+    const reviewLibrary=useMemo(()=>composerType==='review' && !readOnly ? (library || []).filter(item=>!item.hiddenFromStats)
+        .sort((a,b)=>String(a.title||'').localeCompare(String(b.title||''))) : [],[library,composerType,readOnly]);
     const [spoiler, setSpoiler] = useState(false);
     const [reviewScore, setReviewScore] = useState(0);
     const [posting, setPosting] = useState(false);
@@ -1192,16 +1180,6 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
     const feedHistory = useRef<ReturnType<typeof subscribeCommunityActivity> | null>(null);
     const feedEnd = useRef<HTMLDivElement>(null);
     const authorKey = JSON.stringify(followedIds([userId, ...friends]).sort());
-    useEffect(() => {
-        if (!db || !userId || readOnly || view !== 'feed' || activityId) return;
-        setFeed([]); setFeedStatus('loading'); setHistoryStatus('end');
-        const subscription = subscribeCommunityActivity(db, appId, userId, JSON.parse(authorKey), 32, items => {
-            setFeed(items); setFeedStatus('ready');
-        }, () => setFeedStatus('error'), setHistoryStatus);
-        feedHistory.current = subscription;
-        return () => { feedHistory.current = null; subscription(); };
-    }, [db, userId, readOnly, view, authorKey, activityId]);
-
     useEffect(() => {
         if (!db || !userId || readOnly || !activityId) return;
         setFocusedActivity(null);
@@ -1221,13 +1199,14 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
     }, [db, userId, readOnly]);
 
     useEffect(() => {
-        if (!db || !userId || readOnly || view !== 'feed' || composerType !== 'review') return;
-        let active = true;
-        getDocs(collection(db, `artifacts/${appId}/public/data/users/${userId}/animeList`))
-            .then(snapshot => { if (active) setReviewLibrary(snapshot.docs.map(entry => ({ id: entry.id, ...entry.data() })).filter((item:any)=>!item.hiddenFromStats).sort((a: any, b: any) => String(a.title || '').localeCompare(String(b.title || '')))); })
-            .catch(() => { if (active) showToast('Could not load your review library.', 'error'); });
-        return () => { active = false; };
-    }, [db, readOnly, userId, composerType, view, showToast]);
+        if (!db || !userId || readOnly || view !== 'feed' || activityId) return;
+        setFeed([]); setFeedStatus('loading'); setHistoryStatus('end');
+        const subscription = subscribeCommunityActivity(db, appId, userId, JSON.parse(authorKey), 32, items => {
+            setFeed(items); setFeedStatus('ready');
+        }, () => setFeedStatus('error'), setHistoryStatus);
+        feedHistory.current = subscription;
+        return () => { feedHistory.current = null; subscription(); };
+    }, [db, userId, readOnly, view, authorKey, activityId]);
 
     useEffect(() => {
         setUsers([]);
@@ -1682,6 +1661,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
 
     const handleSave = async (journalToSave = vnJournal, keepOpen = false, session?: { progress?: number }) => {
         if (!isOwner || readOnly || !db || !kitsuId || !logLoaded || savingRef.current) return false;
+        if (globalThis.navigator?.onLine===false) { setLogError('Offline. Keep this editor open and save again when connected.'); return false; }
         if ((!session || !existingData) && moments.some(m=>!m.text.trim())) {
             setLogError('Write something in each private journal entry or remove the empty entry.');
             return false;
@@ -2311,9 +2291,9 @@ function AnimeDiscoveryPage({ db, userId, readOnly, onSelect }) {
     );
 }
 
-export function SchedulePage({ db, userId, username, readOnly = false }) {
+export function SchedulePage({ library, db, userId, username, readOnly = false }) {
     const [slots, setSlots] = useState([]);
-    const [myIds, setMyIds] = useState(new Set());
+    const myIds=useMemo(()=>new Set((library||[]).map(profileMediaId)),[library]);
     const [mineOnly, setMineOnly] = useState(!readOnly);
     const [selectedAnime, setSelectedAnime] = useState(null);
     const [loading, setLoading] = useState(true);
@@ -2324,15 +2304,9 @@ export function SchedulePage({ db, userId, username, readOnly = false }) {
         let active = true;
         const start = new Date();
         start.setHours(0, 0, 0, 0);
-        Promise.all([
-            getAniListAiringSchedule(start, 7),
-            !readOnly && db && userId
-                ? getDocs(collection(db, `artifacts/${appId}/public/data/users/${userId}/animeList`))
-                : Promise.resolve(null),
-        ]).then(([schedule, listSnapshot]) => {
+        getAniListAiringSchedule(start, 7).then(schedule => {
             if (!active) return;
             setSlots(schedule);
-            if (listSnapshot) setMyIds(new Set(listSnapshot.docs.map(entry => String(entry.data().kitsuId || entry.id))));
             setLoading(false);
         }).catch(scheduleError => {
             console.error('Schedule load failed:', scheduleError);
@@ -2376,19 +2350,11 @@ function DeckDialog({ label, children, onClose, busy = false, wide = false }: Re
         </div>, document.body);
 }
 
-export function StatsPage({ db, userId, username, gameState = { entries: [], unavailable: false, loading: false }, showToast = undefined }) {
-  const [myList, setMyList] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+export function StatsPage({ library, libraryError, db, userId, username, gameState = { entries: [], unavailable: false, loading: false }, showToast = undefined }) {
+  const myList=useMemo(()=>library || [],[library]);
+  const error=!library && libraryError;
+  const loading=!library && !error;
   const [selectedAnimeData, setSelectedAnimeData] = useState(null);
-  useEffect(() => {
-    setMyList([]); setError(""); setLoading(true);
-    if (!db || !userId) { setLoading(false); return; }
-    return onSnapshot(collection(db, `artifacts/${appId}/public/data/users/${userId}/animeList`), snapshot => {
-      setMyList(snapshot.docs.map(item => ({ ...item.data(), id: item.id })));
-      setLoading(false); setError("");
-    }, () => { setError("Your statistics could not be loaded. Please reload to retry."); setLoading(false); });
-  }, [db, userId]);
   const franchiseEntry = useLocation().state?.franchiseEntry;
   const entries = useMemo(() => [...myList, ...gameState.entries], [myList, gameState.entries]);
   if (loading || (gameState.loading && !error)) return <div className="py-20 text-center text-gray-400" role="status">Loading your stats…</div>;
@@ -3164,6 +3130,7 @@ export function UserProfilePage({ myCharacters = [], db, currentUserId, currentU
     const modalEntry = selectedOwnLog || selectedAnimeData;
 
     const { items: filtered, counts } = useMemo(() => profileLibrary(combinedLibrary, mediaFilter, status, searchQuery, sort), [combinedLibrary, mediaFilter, status, searchQuery, sort]);
+    const batch=useLibraryBatch(JSON.stringify([targetUid,mediaFilter,status,searchQuery,sort,viewMode]));
     const profileGame = visitor && selectedAnimeData ? gameEntries.find(game => game.id === profileMediaId(selectedAnimeData)) : undefined;
     const statusLabel = (value) => value === 'watching' ? (mediaFilter === 'anime' ? 'Watching' : mediaFilter === 'all' ? 'In progress' : mediaFilter === 'game' ? 'Playing' : 'Reading') : value === 'all' ? 'All statuses' : value;
     const openLibrary = (media = 'all', nextStatus = 'all') => { setMediaFilter(media); setStatus(nextStatus); setSearchQuery(''); setSort('updated'); setTab('library'); };
@@ -3218,13 +3185,14 @@ export function UserProfilePage({ myCharacters = [], db, currentUserId, currentU
                     <p className="text-xs text-gray-500" aria-live="polite">{filtered.length} {filtered.length === 1 ? 'title' : 'titles'}</p>
                     <div className={viewMode === 'grid' ? 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 sm:gap-6' : 'space-y-2'}>
                         {loading && <p className="text-gray-500 col-span-full">Loading library...</p>}
-                        {!loading && filtered.map(a => <div key={a.id} className="min-w-0">
+                        {!loading && filtered.slice(0,batch.limit).map(a => <div key={a.id} className="min-w-0">
                             <AnimeCard anime={a} onCardClick={() => openEntry(a)} viewMode={viewMode} catalogueMeta={a.mediaType === 'game' ? { mediaLabel: 'Game' } : undefined} />
                             {a.mediaType !== 'game' && (profileIsVn(a) ? !(Number(a.watchedEpisodes) > 0) : !(Number(a.totalEpisodes || a.episodeCount || a.attributes?.episodeCount || (profileMediaType(a) === 'manga' && a.watchedEpisodes)) > 0)) && <p className="mt-1 px-1 text-xs text-gray-400">{profileProgress(a)}</p>}
                         </div>)}
                         {mediaFilter === 'game' && visitor && !visitorPreview && visibleGames.unavailable && <p className="col-span-full text-sm text-gray-400">Shared games are unavailable.</p>}
                     {!loading && !loadError && filtered.length === 0 && <p className="col-span-full text-center text-gray-500 py-20 font-medium">No matching titles.</p>}
                     </div>
+                    {!loading && <MoreTitles {...batch} total={filtered.length}/>}
                 </div>
             )}
     {tab === 'stats' && !libraryPrivate && !loadError && (loading ? <p role="status" className="py-12 text-gray-400">Loading statistics…</p> : <AnalyticsDashboard key={targetUid} entries={visitor ? combinedLibrary : profileEntries}

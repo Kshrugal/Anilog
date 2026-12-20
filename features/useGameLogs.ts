@@ -14,8 +14,9 @@ export function useGameLogs(db: Firestore, appId: string, uid: string | null, sh
     if (!db || !uid) return;
     const ref = shared ? sharedGames(db, appId, uid) : gameLibraryQuery(db, appId, uid);
     let loaded = false;
-    return onSnapshot(ref, { includeMetadataChanges: shared }, snapshot => {
-      if (shared && snapshot.metadata.fromCache) return;
+    return onSnapshot(ref, { includeMetadataChanges: true }, snapshot => {
+      // Acknowledgements can be metadata-only after a local write.
+      if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) { loaded=false; return; }
       if (loaded && !snapshot.docChanges().length) return;
       loaded = true;
       const entries = snapshot.docs.filter(item => !item.data().linkedVnId).map(item => {

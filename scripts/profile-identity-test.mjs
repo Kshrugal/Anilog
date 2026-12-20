@@ -198,6 +198,11 @@ test('library sync publishes saved choices, clears them, and keeps the mirror wo
   usePublicLibrary({}, 'test', 'owner');
   await sync({ ...saved, notes:'private', vnJournal:{}, personalTags:['private'] });
   assert.equal(catalogue.entries[0].title, saved.title);
+  assert.equal(catalogue.owner[0].notes,'private');
+  for (const metadata of [{fromCache:true},{hasPendingWrites:true}]) {
+    receive({metadata,docs:[]});
+    assert.equal(catalogue.owner.length,1);
+  }
   for (const key of ['notes','vnJournal','personalTags']) assert.ok(!(key in catalogue.entries[0]));
   assert.equal(attempts, 2);
   assert.deepEqual(current.get(id), identity.publicLibraryEntry(saved, false));

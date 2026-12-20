@@ -99,6 +99,7 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
 
   async function persist(remove: boolean) {
     if (!uid || busy || loading || loadError || discard || saved?.linkedVnId || (removing && !remove)) return;
+    if (globalThis.navigator?.onLine===false) { setError('Offline. Keep this editor open and try again when connected.'); return; }
     setBusy(true);
     setError('');
     try {
