@@ -75,12 +75,12 @@ export async function saveGameLog(db: Firestore, appId: string, uid: string, id:
       throw new Error('This game changed elsewhere. Reload the log before trying again.');
     }
     const updatedAt = Math.max(Date.now(), (baseline?.updatedAt || 0) + 1);
-    if (next) transaction.set(ref, { ...next, updatedAt });
+    const visible = Boolean(next && !next.hiddenFromStats && !next.linkedVnId);
+    if (next) transaction.set(ref, { ...next, shareOnProfile:visible, updatedAt });
     else transaction.delete(ref);
 
-    if (next?.shareOnProfile && !next.hiddenFromStats) {
-      const { title, mediaType, status, score, playtimeMinutes, completedAt } = next;
-      transaction.set(published, { title, mediaType, status, score, playtimeMinutes, updatedAt, ...(next.franchiseName ? { franchiseName: next.franchiseName } : {}), ...(completedAt ? { completedAt } : {}) });
+    if (next && visible) {
+      transaction.set(published, sharedGameFields(next,updatedAt));
     } else if (current?.shareOnProfile) transaction.delete(published);
 
     if (activityRef) transaction.set(activityRef, {
@@ -89,4 +89,30 @@ export async function saveGameLog(db: Firestore, appId: string, uid: string, id:
       audience: FOLLOWER_ACTIVITY_AUDIENCE, sharedBy: uid, timestamp: serverTimestamp(),
     });
   });
+}
+
+// The journal stays private. Every public write uses the same field allowlist.
+export function sharedGameFields(log: GameLog, updatedAt: number) {
+  const { title, mediaType, status, score, playtimeMinutes, completedAt, franchiseName } = log;
+  return { title, mediaType, status, score, playtimeMinutes, updatedAt,
+    ...(franchiseName ? { franchiseName } : {}), ...(completedAt ? { completedAt } : {}) };
+}
+
+// Read the current journal row inside the transaction so a hide, deletion or
+// VN conversion during a migration always wins. Keep the original log date.
+export async function publishExistingGames(db: Firestore, appId: string, uid: string, ids: string[]) {
+  const source = journal(db,appId,uid);
+  const published = sharedGames(db,appId,uid);
+  for (let i=0; i<ids.length; i+=50) {
+    const batch = ids.slice(i,i+50);
+    await runTransaction(db,async tx=>{
+      const records = await Promise.all(batch.map(id=>tx.get(doc(source,id))));
+      for (const record of records) {
+        const log = record.data() as GameLog | undefined;
+        if (!log || log.mediaType!=='game' || log.hiddenFromStats || log.linkedVnId || log.shareOnProfile) continue;
+        tx.set(doc(published,record.id),sharedGameFields(log,log.updatedAt));
+        tx.update(record.ref,{shareOnProfile:true});
+      }
+    });
+  }
 }

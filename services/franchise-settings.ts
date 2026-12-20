@@ -1,11 +1,11 @@
 import { deleteField, doc, runTransaction, type Firestore } from 'firebase/firestore';
 import { gameEntry, type LibraryEntry } from './analytics';
-import { sharedGames } from './game-library';
+import { sharedGames, sharedGameFields, type GameLog } from './game-library';
 
 export type FranchiseChange = { hiddenFromStats: boolean } | { franchiseName: string };
 
 // Keep the private log intact. The normal public library publisher handles
-// anime, manga and novels. Games have their own opt-in, atomic projection.
+// anime, manga and novels. Games have their own atomic projection.
 export async function updateFranchise(db: Firestore, appId: string, uid: string, entries: LibraryEntry[], change: FranchiseChange) {
   const base = `artifacts/${appId}`;
   if (entries.length > 250) throw new Error('Select fewer titles using the media filter.');
@@ -15,7 +15,7 @@ export async function updateFranchise(db: Firestore, appId: string, uid: string,
       const path = game ? `${base}/privateUsers/${uid}/journal` : `${base}/public/data/users/${uid}/animeList`;
       const ref = doc(db, path, entry.id);
       const data = (await transaction.get(ref)).data();
-      if (!data || (game && data.mediaType !== 'game')) throw new Error('Library changed.');
+      if (!data || (game && (data.mediaType !== 'game' || data.linkedVnId))) throw new Error('Library changed.');
       return { game, ref, data };
     }));
     for (const { game, ref, data } of rows) {
@@ -28,6 +28,9 @@ export async function updateFranchise(db: Firestore, appId: string, uid: string,
       if ('hiddenFromStats' in change && change.hiddenFromStats) {
         transaction.update(ref, { ...change, shareOnProfile: false, updatedAt });
         if (data.shareOnProfile) transaction.delete(published);
+      } else if ('hiddenFromStats' in change) {
+        transaction.update(ref, { ...change, shareOnProfile:true, updatedAt });
+        transaction.set(published, sharedGameFields(data as GameLog,updatedAt));
       } else {
         transaction.update(ref, { ...change, updatedAt });
         if (data.shareOnProfile && 'franchiseName' in change) {

@@ -254,16 +254,18 @@ test('profile save commits identity and showcases atomically, removes replaced f
   assert.equal(writes.length, 0); assert.deepEqual(removed, [objects[1].fullPath]);
 });
 
-test('franchise edits preserve Steam data and remove shared games until explicitly shared again', async () => {
+test('franchise edits preserve Steam data and restore profile visibility on unhide', async () => {
   const entry = { id: 'game:steam:123', mediaType: 'game' };
   const privateLog = { mediaType: 'game', steamPlaytime: { minutes: 900 }, shareOnProfile: true, notes: 'private' };
   const data = new Map([['journal', privateLog], ['sharedGames', { playtimeMinutes: 900 }]]);
   const { updateFranchise } = await bind('../services/franchise-settings.ts', {
+    ...await bind('../services/game-library.ts',{},'sharedGameFields'),
     gameEntry: item => item.mediaType === 'game',
     doc: (...args) => ({ id: args.at(-1), path: args.at(-2).split('/').at(-1) }),
     sharedGames: () => 'sharedGames', deleteField: () => undefined,
     runTransaction: (_db, handler) => handler({
       get: ref => ({ data: () => structuredClone(data.get(ref.path)) }),
+      set: (ref, value) => data.set(ref.path,value),
       update: (ref, patch) => Object.assign(data.get(ref.path), patch),
       delete: ref => data.delete(ref.path),
     }),
@@ -276,9 +278,11 @@ test('franchise edits preserve Steam data and remove shared games until explicit
   assert.equal(data.has('sharedGames'), false);
   assert.equal(privateLog.hiddenFromStats, true);
   await change({ hiddenFromStats: false });
-  assert.equal(privateLog.shareOnProfile, false);
+  assert.equal(privateLog.shareOnProfile, true);
   assert.equal(privateLog.steamPlaytime.minutes, 900);
-  assert.equal(data.has('sharedGames'), false);
+  assert.equal(data.has('sharedGames'), true);
+  assert.equal(data.get('sharedGames').notes,undefined);
+  assert.equal(data.get('sharedGames').steamPlaytime,undefined);
 });
 
 test('public VN projection keeps the effective hours and excludes private Steam and journal fields', () => {

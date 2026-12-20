@@ -92,7 +92,7 @@ function renderProfile(state, props = {}) {
   const names = component.body.statements.filter(ts.isVariableStatement).flatMap(s => [...s.declarationList.declarations]).filter(n => ts.isArrayBindingPattern(n.name) && n.initializer?.expression?.getText(ast) === 'useState').map(n => n.name.elements[0].name.text);
   let index = 0;
   const values = { loadedTarget: { targetUid: 'friend', currentUserId: 'me', readOnly: false }, libraryEntries: entries, loading: false, activityLoading: false, ...state };
-  const bound = { useLibraryBatch:()=>({limit:48}), MoreTitles:()=>null, useGameLogs: () => ({ entries: state.sharedGameEntries || [] }), React, ...profile, ...analytics, ...identity, ...ui, ProfileCompare, appId: 'test', IdentityShowcase: () => null, ProfileBio, useProfileIdentity: () => ({ identity: state.identity || identity.defaultIdentity(), revision: 0, loading: false, error: '' }), useState: initial => { const name = names[index++]; return [Object.hasOwn(values, name) ? values[name] : typeof initial === 'function' ? initial() : initial, () => {}]; }, useMemo: callback => callback(), useEffect() {}, useContext: () => ({ theme: {} }), ThemeContext: {},
+  const bound = { useLibraryBatch:()=>({limit:48}), MoreTitles:()=>null, ProfileGames:()=>null, useGameLogs: (_db,_app,uid,shared) => ({ entries: uid && shared ? state.sharedGameEntries || [] : [], unavailable:state.gamesError, loading:state.gamesLoading }), React, ...profile, ...analytics, ...identity, ...ui, ProfileCompare, appId: 'test', IdentityShowcase: () => null, ProfileBio, useProfileIdentity: () => ({ identity: state.identity || identity.defaultIdentity(), revision: 0, loading: false, error: '' }), useState: initial => { const name = names[index++]; return [Object.hasOwn(values, name) ? values[name] : typeof initial === 'function' ? initial() : initial, () => {}]; }, useMemo: callback => callback(), useEffect() {}, useContext: () => ({ theme: {} }), ThemeContext: {},
     useFranchiseCatalogue: () => ({ catalogue: {}, state: { loading: false } }),
     AnalyticsDashboard: props => React.createElement('div', { 'data-public-statistics': props.title, 'data-editable': String(props.editableGroups), 'data-counted-minutes': analytics.analyze(props.entries).minutes }),
     ProfileIdentityEditor: () => React.createElement('div', { 'data-profile-editor': 'open' }),
@@ -202,4 +202,17 @@ test('each comparison collection handles rated, planned and unmatched titles',()
     if(['favorites','together'].includes(focus)) assert.match(html,/8\/10/);
     if(['split','next','backlog'].includes(focus)) assert.match(html,/No titles match/);
   }
+});
+
+test('visitor preview and friend profile count the same shared game minutes without private Steam logs',()=>{
+  const game={id:'game:steam:1902690',mediaType:'game',title:'Shared game',playtimeMinutes:125,status:'playing',score:8};
+  const state={libraryEntries:[],sharedGameEntries:[game],targetLibraryPublic:true};
+  const preview={...state,visitorPreview:true,loadedTarget:{targetUid:'me',currentUserId:'me',readOnly:false,visitorPreview:true}};
+  const props={targetUser:{uid:'me',username:'Me'},gameLogs:[{...game,id:'game:steam:111',title:'Private',playtimeMinutes:990}]};
+  assert.match(renderProfile(state),/1 games in library/);
+  assert.match(renderProfile({...state,tab:'stats'}),/data-counted-minutes="125"/);
+  assert.match(renderProfile({...preview,tab:'stats'},props),/data-counted-minutes="125"/);
+  assert.match(renderProfile({...preview,tab:'stats',targetLibraryPublic:false},props),/data-counted-minutes="0"/);
+  assert.match(renderProfile({...state,tab:'stats',gamesLoading:true}),/Loading statistics/);
+  assert.match(renderProfile({...state,tab:'stats',gamesError:true}),/Retry games/);
 });

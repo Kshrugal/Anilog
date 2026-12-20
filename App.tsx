@@ -1,3 +1,4 @@
+import { ProfileGames } from './features/ProfileGames';
 import { ConnectionNotice } from './features/Offline';
 import { forgetCopy } from './services/offline';
 import { categories, muted, topicFor } from './features/useSocialPreferences';
@@ -1690,6 +1691,7 @@ export default function App() {
 
         <main className={`flex-grow min-w-0 w-full container mx-auto p-4 pb-32 z-10 ${density === "compact" ? "sm:px-3" : "sm:px-4"}`}>
           <ConnectionNotice key={guestMode?'guest':userId} uid={guestMode?null:userId} library={ownerLibrary} games={ownGames.entries}/>
+          {!guestMode && userId && <ProfileGames key={userId} db={db} appId={appId} uid={userId} games={ownGames.entries} />}
           {publicLibraryError && <p role="status" className="text-sm text-amber-300 mb-4">{publicLibraryError}</p>}
           {appearanceError && <p role="status" className="text-sm text-amber-300 mb-4">{appearanceError}</p>}
           <div key={page} className="anilog-page">

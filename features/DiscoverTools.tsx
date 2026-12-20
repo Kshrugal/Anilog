@@ -53,7 +53,7 @@ export function PlanButton({ item }) {
   const label = current?.status === 'watching' && ['vn','manga'].includes(current.mediaType) ? 'Reading' : current?.status;
   return current ? <span className="result-status"><Check size={14}/>{label || 'In library'}</span>
     : <button type="button" className="result-plan" disabled={pending.includes(id)}
-        aria-label={'Add ' + title + ' to Planned'} title={item.mediaType==='game'?'Add privately to Planned':'Add to Planned and post to followers'}
+        aria-label={'Add ' + title + ' to Planned'} title={item.mediaType==='game'?'Add to Planned without posting activity':'Add to Planned and post to followers'}
         onClick={()=>void plan(item)}><Plus size={15}/>{pending.includes(id)?'Adding…':'Planned'}</button>;
 }
 
