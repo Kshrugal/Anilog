@@ -321,3 +321,60 @@ test('insights pair direct adaptations once, respect hidden records and skip unk
   assert.equal(result.spans[0].days,3);
   assert.deepEqual([result.plans,result.estimated,result.backlog],[2,1,120]);
 });
+
+const wrappedLogic = new Function('analyticsMedia','entryId','statusOf','validCompletionDate','mean','rating','timeline',
+  compile((await readFile(new URL('../services/wrapped.ts',import.meta.url),'utf8')).replace(/^import .*$/gm,'').replace(/^export /gm,''))+
+  '\nreturn {priorPeriod,cutoff,datedLibrary,recap};')(helpers.analyticsMedia,helpers.entryId,helpers.statusOf,helpers.validCompletionDate,historyLogic.mean,historyLogic.rating,historyLogic.timeline);
+
+test('Wrapped compares matching calendar spans and caps leap days and shorter months',()=>{
+  const {priorPeriod,cutoff}=wrappedLogic;
+  assert.equal(priorPeriod('2025-01'),'2024-12');
+  assert.equal(cutoff('2024','2024-02-29'),'2023-02-28');
+  assert.equal(cutoff('2024-03','2024-03-31'),'2024-02-29');
+  assert.equal(cutoff('2025-05','2025-05-31'),'2025-04-30');
+  assert.equal(cutoff('2026-01','2026-01-01'),'2025-12-01');
+  assert.match(render('overview'),/Wrapped/);
+  assert.doesNotMatch(render('overview','all',entries,{editableGroups:false}),/Wrapped/);
+});
+
+test('Wrapped keeps sync increases separate from sessions and omits future, undated, linked and hidden finishes',()=>{
+  const today='2024-03-05';
+  const novel={id:'v3',title:'Novel',status:'completed',favorite:true,score:8.5,startedAt:'2024-02-29',completedAt:'2024-03-01',
+    vnJournal:{version:1,runs:[{id:'run',sessions:[{id:'s',date:'2024-02-29',minutes:25}]}]}};
+  const game={id:'game:steam:1',title:'Game',status:'completed',playtimeMinutes:5500,completedAt:'2024-03-02'};
+  const library=[novel,game,{...game,id:'game:steam:2',linkedVnId:'v3'},{...game,id:'hidden',hiddenFromStats:true},
+    {...game,id:'future',completedAt:'2024-04-05'},{...game,id:'missing',completedAt:'2023-02-29'},
+    {...game,id:'earlier',completedAt:'2023-03-04'},{...game,id:'later',completedAt:'2023-03-06'}];
+  const history=[game.id,'hidden','v3','deleted'].map(id=>({id,minutes:30,day:'2024-03-03'}));
+  const {events,missing}=wrappedLogic.datedLibrary(library,history,today);
+  const result=wrappedLogic.recap(events,'2024',today,analyze(library));
+  assert.equal(missing,1);
+  assert.equal(result.now.finished.length,2);
+  assert.equal(result.before.finished.length,1);
+  assert.equal(result.now.starts,1);
+  assert.equal(result.now.days,3);
+  assert.equal(result.now.streak,3);
+  assert.equal(result.now.peak[0],'2024-02-29');
+  assert.equal(result.now.best.month,'2024-03');
+  assert.equal(result.now.average,8.5);
+  assert.equal(result.now.steamMinutes,60);
+  assert.equal(result.now.sessionMinutes,25);
+  assert.equal(result.discovery,novel);
+  assert.equal(result.biggest,game);
+  assert.equal(result.total,4);
+  assert.equal(result.next,10);
+  assert.equal(wrappedLogic.recap(events,'2024-01',today,analyze(library)).now.activity,0);
+});
+
+test('Wrapped awards dated milestones once, carries progress forward and honors custom groups',()=>{
+  const library=Array.from({length:26},(_,i)=>({id:String(i+1),status:'completed',title:'Film '+i,
+    franchiseName:'Collection',durationMinutes:90,totalEpisodes:1,completedAt:i<9?'2023-12-30':'2024-01-01'}));
+  const {events}=wrappedLogic.datedLibrary(library,[],'2024-12-31');
+  const result=wrappedLogic.recap(events,'2024-01','2024-12-31',analyze(library));
+  assert.deepEqual(result.milestones.map(e=>e.milestone),[10,25]);
+  assert.equal(result.next,50);
+  assert.equal(result.groups[0].group.name,'Collection');
+  assert.equal(result.groups[0].time,17*90);
+  assert.equal(result.now.rated,0);
+  assert.equal(result.now.best,undefined);
+});

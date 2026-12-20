@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChartNoAxesCombined, BarChart3, CalendarDays, ChevronDown, Pencil, RotateCcw, Search, Settings2, Star, X, Clock3, Layers3, Check, BookOpen, Tv, Gamepad2 } from 'lucide-react';
+import { Sparkles, ChartNoAxesCombined, BarChart3, CalendarDays, ChevronDown, Pencil, RotateCcw, Search, Settings2, Star, X, Clock3, Layers3, Check, BookOpen, Tv, Gamepad2 } from 'lucide-react';
 import { analyticsMedia, analyze, entryId, exactTime, gameBacklog, statusOf, type LibraryEntry } from '../services/analytics';
 import { useFranchiseCatalogue } from './useFranchiseCatalogue';
 import type { FranchiseChange } from '../services/franchise-settings';
 import { FranchiseExplorer, FranchiseMap } from './FranchiseExplorer';
 import { StatsPatterns, StatsTimeline } from './StatsHistory';
+import { Wrapped } from './Wrapped';
 import { StatsRatings } from './StatsInsights';
 
 const hours = (minutes: number) => minutes > 0 && minutes < 6 ? exactTime(minutes) : `${(minutes / 60).toLocaleString(undefined, { maximumFractionDigits: 1 })}h`;
@@ -13,7 +14,7 @@ const input = 'anilog-control';
 const cover = (entry: LibraryEntry) => entry.imageUrl || entry.attributes?.posterImage?.small;
 const views = [
   ['overview', 'Overview', BarChart3], ['ratings', 'Ratings', Star], ['franchises', 'Franchises', Layers3],
-  ['timeline', 'Timeline', CalendarDays], ['patterns','Insights',ChartNoAxesCombined],
+  ['timeline', 'Timeline', CalendarDays], ['patterns','Insights',ChartNoAxesCombined], ['wrapped','Wrapped',Sparkles],
 ] as const;
 const mediaLabels = { anime: 'Anime', manga: 'Manga', vn: 'Visual novels', game: 'Games' } as const;
 const formats = ['all', ...Object.keys(mediaLabels)];
@@ -221,7 +222,7 @@ export function AnalyticsDashboard({ onCompareGroup, initialEntry, entries, user
       <label className="stats-media"><span className="sr-only">Stats media</span><select className={input} aria-label="Stats media" value={format} onChange={e => changeFormat(e.target.value)}><option value="all">All media</option>{Object.entries(mediaLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
     </header>
     <nav aria-label="Analytics views" className="anilog-segments stats-nav">
-      {views.map(([id, label, Icon]) => <button key={id} aria-pressed={tab === id} onClick={() => setTab(id)}><Icon size={16} aria-hidden="true" />{label}</button>)}
+      {views.filter(([id])=>id!=='wrapped'||editableGroups).map(([id, label, Icon]) => <button key={id} aria-pressed={tab === id} onClick={() => setTab(id)}><Icon size={16} aria-hidden="true" />{label}</button>)}
     </nav>
     <details className="stats-disclosure">
       <summary><Settings2 size={16} aria-hidden="true" /> View settings {repeats && <span className="text-xs text-gray-300">· Rewatches included</span>}</summary>
@@ -242,7 +243,7 @@ export function AnalyticsDashboard({ onCompareGroup, initialEntry, entries, user
       {!timePending && (stats.missingAnimeTime + stats.missingVnTime + stats.missingGameTime > 0) && <p className="text-xs text-amber-200">{countLabel(stats.missingAnimeTime + stats.missingVnTime + stats.missingGameTime, 'title')} missing time data</p>}
     </>}
     {tab === 'ratings' && <StatsRatings key={format} entries={filtered} onSelect={onSelect} />}
-    {(tab === 'overview' || tab === 'franchises') && <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 items-center">
+    {(tab === 'overview' || tab === 'franchises' || tab === 'wrapped') && <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 items-center">
       <div className="flex flex-wrap items-center gap-2"><span className="text-xs text-gray-400">Group by</span>
         <div className="anilog-segments stats-nav-small" role="group" aria-label="Group franchises by">{(['universe', 'franchise'] as const).map(value => <button key={value} aria-pressed={grouping === value} onClick={() => setGrouping(value)}>{value === 'universe' ? 'Universe' : 'Series'}</button>)}</div>
       </div>
@@ -349,6 +350,8 @@ export function AnalyticsDashboard({ onCompareGroup, initialEntry, entries, user
       </details>)}{!groups.length && <p className="text-gray-400 py-4">No matching franchises.</p>}
       <details className="stats-disclosure text-xs"><summary>How rankings work</summary><p className="px-4 pb-3 text-gray-300">Only saved library entries contribute to totals.{editableGroups ? ' Custom names follow each title’s sharing settings.' : ''}</p></details>
     </section>}
+    {tab === 'wrapped' && editableGroups && <Wrapped key={userId+format} entries={filtered} stats={stats} ownerId={userId}
+      scope={mediaLabels[format] || 'All media'} groupLabel={grouping==='universe'?'universe':'series'} open={explore} select={onSelect} loading={catalogueState.loading}/>}
     {tab === 'timeline' && <StatsTimeline key={userId+format+editableGroups} entries={filtered} stats={stats} ownerId={editableGroups?userId:undefined} onSelect={onSelect}/>}
     {tab === 'patterns' && <StatsPatterns entries={filtered} stats={stats} catalogue={catalogue} open={explore} onSelect={onSelect}/>}
     {!filtered.length && <p className="py-4 text-sm text-gray-400">No listings for this media filter yet.</p>}

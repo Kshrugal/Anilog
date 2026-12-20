@@ -49,7 +49,7 @@
 @media (max-width:640px) {
   .anilog-stats .stats-nav.anilog-segments { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); width:100%; border-radius:18px }
   .anilog-stats .stats-nav.anilog-segments > button { grid-column:span 2; min-width:0; min-height:40px; font-size:12px; padding:0 3px; gap:4px }
-  .anilog-stats .stats-nav.anilog-segments > button:nth-child(n+4) { grid-column:span 3 }
+  .anilog-stats .stats-nav.anilog-segments:has(> button:nth-child(5):last-child) > button:nth-child(n+4) { grid-column:span 3 }
 }
 @media (max-width:390px) {
   .anilog-stats .stats-nav button svg { display:none }
