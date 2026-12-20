@@ -1,3 +1,4 @@
+import { wideGameArt } from '../services/game-artwork';
 import { useEffect, useState } from 'react';
 import { onSnapshot, type Firestore } from 'firebase/firestore';
 import { gameLibraryQuery, sharedGames, type GameLog } from '../services/game-library';
@@ -11,6 +12,16 @@ export function useGameLogs(db: Firestore, appId: string, uid: string | null, sh
   const retry = () => { setResult(null); setAttempt(value => value + 1); };
   const [result, setResult] = useState<{ uid: string; shared: boolean; entries: GameEntry[]; unavailable?: boolean } | null>(null);
   useEffect(() => {
+    if (!uid || shared) return;
+    const refresh = (event:CustomEvent) => {
+      if (event.detail.uid !== uid) return;
+      setResult(current=>current?.uid===uid && !current.shared ? {...current,entries:current.entries.map(entry=>
+        entry.id!==event.detail.id ? entry : {...entry,imageUrl:event.detail.wide ? entry.bannerUrl : gameTitle(entry.id,entry.title).imageUrl})} : current);
+    };
+    window.addEventListener('anilog-game-art',refresh);
+    return ()=>window.removeEventListener('anilog-game-art',refresh);
+  },[uid,shared]);
+  useEffect(() => {
     if (!db || !uid) return;
     const ref = shared ? sharedGames(db, appId, uid) : gameLibraryQuery(db, appId, uid);
     let loaded = false;
@@ -22,7 +33,8 @@ export function useGameLogs(db: Firestore, appId: string, uid: string | null, sh
       const entries = snapshot.docs.filter(item => !item.data().linkedVnId).map(item => {
         const log = item.data() as GameLog;
         const catalogue = gameTitle(item.id, log.title);
-        return { ...log, ...catalogue, id: item.id, kitsuId: item.id, franchise: catalogue.franchise, universe: catalogue.universe };
+        const imageUrl = !shared && catalogue.bannerUrl && wideGameArt(uid,item.id) ? catalogue.bannerUrl : catalogue.imageUrl;
+        return { ...log, ...catalogue, imageUrl, id: item.id, kitsuId: item.id, franchise: catalogue.franchise, universe: catalogue.universe };
       });
       setResult({ uid, shared, entries });
     }, () => setResult({ uid, shared, entries: empty, unavailable: true }));

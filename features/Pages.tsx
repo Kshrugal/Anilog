@@ -1,3 +1,4 @@
+import { TileArtwork } from './TileArtwork';
 import { Backlog } from './Backlog';
 import { cataloguePicks } from '../services/backlog';
 import { JournalView, MomentEditor } from './Moments';
@@ -609,16 +610,18 @@ function vnCatalogueMeta(novel) {
     };
 }
 
-function MatchRail({items,onSelect}) {
+function MatchRail({items,onSelect,heading=""}) {
     const {library,filters,saved}=useContext(DiscoverContext);
     const [expanded,setExpanded]=useState(false);
     const picks=useMemo(()=>expanded ? cataloguePicks(library,items) : [],[expanded,library,items]);
-    if (!library.length) return null;
+    if (!library.length) return heading ? <h3 className="text-xl font-bold">{heading}</h3> : null;
     const visible=filterResults(picks.map(p=>p.item),filters,saved).slice(0,10);
     return <section className="space-y-3">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+        {heading && <h3 className="text-xl font-bold">{heading}</h3>}
         <button type="button" className="anilog-control" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>
-            {expanded?'Hide matches':'Find matches for me'}
-        </button>
+            {expanded?'Hide matches':'Find matches'}
+        </button></div>
         {expanded && (visible.length ? <BrowseRail title="For you from this selection" items={visible} onSelect={onSelect}
             reasons={new Map(picks.map(p=>[p.item.id,p.reason]))}/> :
             <p role="status" className="text-sm text-gray-400">No new matches in this selection. Try another filter or rate more titles.</p>)}
@@ -817,12 +820,13 @@ export function SearchPage({ library, gameState, openUserProfile, db, userId, us
     <div className="min-w-0 space-y-5">
         <header className="space-y-4">
             <h1 className="text-3xl font-black tracking-tight text-white sm:text-4xl">Discover</h1>
-            {!linkedTitle && <div className="anilog-segments discovery-scopes" role="group" aria-label="Search category">
+            <div className="discover-query">
+            {!linkedTitle && <select className="anilog-control" aria-label="Search category" value={scope} onChange={event=>{
+                setScope(event.target.value); setFilter('all'); setShowGameLibrary(false); input.current?.focus();
+            }}>
               {Object.entries(scopes).filter(([id])=>id!=='people'||gameOwner).map(([id,label])=>
-                <button key={id} type="button" aria-pressed={scope===id} onClick={()=>{
-                  setScope(id); setFilter('all'); setShowGameLibrary(false); input.current?.focus();
-                }}>{label}</button>)}
-            </div>}
+                <option key={id} value={id}>{label}</option>)}
+            </select>}
             <div className="anilog-search-field">
                 <SearchIcon size={17} aria-hidden="true" />
                 <input ref={input} type="search" aria-label={'Search ' + scopes[scope].toLowerCase()} maxLength={100} value={query} onChange={event => search(event.target.value)}
@@ -830,33 +834,34 @@ export function SearchPage({ library, gameState, openUserProfile, db, userId, us
                     className="anilog-control" />
                 {query && <button type="button" aria-label="Clear search" onClick={() => { search(''); input.current?.focus(); }}><CloseIcon size={17} aria-hidden="true" /></button>}
             </div>
-            {!linkedTitle && scope==='titles' && <div className="flex flex-wrap items-center gap-2">
-                <div className="anilog-segments" role="group" aria-label="Discover views">
-                    <button type="button" aria-pressed={!gamesOnly} onClick={() => { setShowGameLibrary(false); setFilter('all'); }}>Discover</button>
-                    <button type="button" aria-pressed={gamesOnly && !showGameLibrary} onClick={() => openGameView(false)}>Browse games</button>
-                    {gameOwner && <button type="button" aria-pressed={gamesOnly && showGameLibrary} onClick={() => openGameView(true)}>My games</button>}
-                </div>
-                {gamesOnly && gameOwner && <button type="button" className="anilog-control" onClick={() =>
-                    setGameSelection({ id: `game:custom:${crypto.randomUUID()}`, mediaType: 'game', title: '' })}><PlusIcon size={16} aria-hidden="true" /> Add game manually</button>}
-            </div>}
+            </div>
         </header>
         {scope!=='titles' ? <ExploreDirectory scope={scope} term={term} db={db} appId={appId} uid={gameOwner}
           openUser={openUserProfile} openTitle={openResult} search={()=>setScope('titles')} /> : <>
-        {!showGameLibrary && !linkedTitle && (!gamesOnly || gameOwner) && <TitleFilters filters={filters} change={setFilters} signedIn={!!gameOwner} gamesOnly={gamesOnly}/>}
+        {!linkedTitle && <div className="discover-tools">
+                    <div className="anilog-segments" role="group" aria-label="Discover views">
+                        <button type="button" aria-pressed={!gamesOnly} onClick={() => { setShowGameLibrary(false); setFilter('all'); }}>Discover</button>
+                        <button type="button" aria-pressed={gamesOnly && !showGameLibrary} onClick={() => openGameView(false)}>Browse games</button>
+                        {gameOwner && <button type="button" aria-pressed={gamesOnly && showGameLibrary} onClick={() => openGameView(true)}>My games</button>}
+                    </div>
+                    {gamesOnly && gameOwner && <button type="button" className="anilog-control" onClick={() =>
+                        setGameSelection({ id: `game:custom:${crypto.randomUUID()}`, mediaType: 'game', title: '' })}><PlusIcon size={16} aria-hidden="true" /> Add game manually</button>}
+            {!showGameLibrary && (!gamesOnly || gameOwner) && <TitleFilters filters={filters} change={setFilters} signedIn={!!gameOwner} gamesOnly={gamesOnly}/>}
+            {!gamesOnly && !term && recentSearches.length > 0 && <details className="anilog-surface rounded-xl px-4">
+                <summary className="min-h-11 cursor-pointer content-center text-sm font-semibold text-gray-300">Recent<span className="hidden sm:inline"> searches</span></summary>
+                <div className="flex flex-wrap items-center gap-2 pb-3">
+                    {recentSearches.map(value => <button key={value} type="button" onClick={() => search(value)} className="min-h-11 max-w-full rounded-lg bg-white/5 px-3 text-sm text-gray-200 [overflow-wrap:anywhere] hover:bg-white/10">{value}</button>)}
+                    <button type="button" className="min-h-11 px-2 text-xs text-gray-300 hover:text-white" onClick={() => {
+                        setRecentSearches([]);
+                        try { localStorage.removeItem('anilog_recent_title_search'); } catch { /* Storage may be disabled. */ }
+                    }}>Clear recent searches</button>
+                </div>
+            </details>}
+            {gameOwner && !term && !gamesOnly && <Backlog key={gameOwner} compact library={personal} open={openResult}/>}
+        </div>}
         {!showGameLibrary && !linkedTitle && gameOwner && <p className="text-xs text-gray-400">{gamesOnly ? 'Search the catalogue and your games, or paste a Steam store link. Quick additions are private.' : 'Adding to Planned shares an update with followers. Games are added privately.'}</p>}
         {!showGameLibrary && gameOwner && gameState.unavailable && <p role="status" className="text-xs text-amber-200">Saved games unavailable. <button className="underline" onClick={gameState.retry}>Retry</button></p>}
         {!showGameLibrary && !ready && term && <p className="text-sm text-gray-400">Enter at least 2 characters.</p>}
-        {!gamesOnly && !term && !linkedTitle && recentSearches.length > 0 && <details className="anilog-surface rounded-xl px-4">
-            <summary className="min-h-11 cursor-pointer content-center text-sm font-semibold text-gray-300">Recent searches</summary>
-            <div className="flex flex-wrap items-center gap-2 pb-3">
-                {recentSearches.map(value => <button key={value} type="button" onClick={() => search(value)} className="min-h-11 max-w-full rounded-lg bg-white/5 px-3 text-sm text-gray-200 [overflow-wrap:anywhere] hover:bg-white/10">{value}</button>)}
-                <button type="button" className="min-h-11 px-2 text-xs text-gray-300 hover:text-white" onClick={() => {
-                    setRecentSearches([]);
-                    try { localStorage.removeItem('anilog_recent_title_search'); } catch { /* Storage may be disabled. */ }
-                }}>Clear recent searches</button>
-            </div>
-        </details>}
-        {gameOwner && !term && !linkedTitle && !gamesOnly && <Backlog key={gameOwner} compact library={personal} open={openResult}/>}
         {browseStarted && !gamesOnly && <div hidden={Boolean(term || linkedTitle)}>
             <DiscoveryPage db={db} userId={userId} readOnly={readOnly} onSelect={setSelected} />
         </div>}
@@ -1459,6 +1464,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
     const [journalDirty, setJournalDirty] = useState(false);
     const [discardJournal, setDiscardJournal] = useState(false);
     const [loading, setLoading] = useState(false);
+    const [chosenArt, setChosenArt] = useState("");
     const [existingData, setExistingData] = useState(null);
     const [logLoaded, setLogLoaded] = useState(false);
     const [logError, setLogError] = useState("");
@@ -1483,7 +1489,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
     const original = existingData || {};
     const originalStatus = ({ reading: 'watching', planning: 'planned', on_hold: 'paused' })[original.status] || original.status || 'watching';
     const edited = logLoaded && !readOnly && userId === ownerId && (
-        status !== originalStatus || episodes !== Number(original.watchedEpisodes || 0) || score !== Number(original.score || 0) ||
+        Boolean(chosenArt && chosenArt !== original.imageUrl) || status !== originalStatus || episodes !== Number(original.watchedEpisodes || 0) || score !== Number(original.score || 0) ||
         JSON.stringify(moments)!==JSON.stringify(readMoments(original.moments)) || notes !== (original.notes || '') || favorite !== Boolean(original.favorite) || priority !== (original.priority || 'normal') ||
         repeatCount !== Number(original.repeatCount || 0) || startedAt !== (original.startedAt || '') || completedAt !== (original.completedAt || '') ||
         skippedFiller !== (original.skippedAnimeFiller || '') || skipFillerOnRewatches !== (original.skipFillerOnRewatches === true) ||
@@ -1502,7 +1508,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
     }, [discardJournal, navigateTitle, closeDetails]);
     const dialogRef = useDialogFocus(requestClose, loading || closing);
     const title = anime.title || anime.canonicalTitle || hydratedMedia?.attributes?.canonicalTitle || anime.attributes?.canonicalTitle;
-    const poster = hydratedMedia?.attributes?.posterImage?.original || hydratedMedia?.attributes?.posterImage?.large || anime.imageUrl ||
+    const cataloguePoster = hydratedMedia?.attributes?.posterImage?.original || hydratedMedia?.attributes?.posterImage?.large || anime.imageUrl ||
         anime.posterImage?.original || 
         anime.posterImage?.large || 
         anime.posterImage?.medium || 
@@ -1513,6 +1519,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
         anime.attributes?.posterImage?.small || 
         anime.attributes?.coverImage?.original ||
         '';
+    const poster = chosenArt || existingData?.imageUrl || cataloguePoster;
     const details = hydratedMedia?.attributes || anime.attributes || anime;
     const relatedMedia = details.relations || [];
     const recommendations = details.recommendations || [];
@@ -1613,6 +1620,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
 
     useEffect(() => {
         let active = true;
+        setChosenArt("");
         setLogLoaded(false);
         setLogError("");
         if (!db || !ownerId || !kitsuId) { setLogLoaded(true); return; }
@@ -1873,6 +1881,9 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                 {copyState === 'copied' && <p role="status" className="text-xs text-gray-300">Link copied.</p>}
                                 {copyState === 'manual' && <input aria-label="Title link" value={new URL(sharePath, window.location.origin).href} readOnly onFocus={event => event.currentTarget.select()} className="min-h-11 min-w-0 flex-1 rounded-lg border border-white/15 bg-black/30 px-2 text-xs text-white" />}
                             </div>}
+                            {isOwner && logLoaded && !logError && <TileArtwork key={kitsuId}
+                              poster={details.posterImage?.original || details.posterImage?.large || cataloguePoster}
+                              wide={cover} value={poster} choose={setChosenArt}/>}
                             {detailsError && <p role="status" className="mb-3 text-xs text-amber-300">{detailsError}</p>}
                             {isVn && isOwner && logLoaded && <VnJournal key={kitsuId} journal={vnJournal} progress={Number(existingData?.watchedEpisodes) || 0} busy={loading} onSave={(value, session) => handleSave(value, true, session)} onChange={value => { setVnJournal(value); setJournalDirty(true); }} />}
                             {isVn && isOwner && logLoaded && <fieldset disabled={loading} className="mb-4 mt-3 flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3 disabled:opacity-60">
@@ -2141,7 +2152,7 @@ function MangaDiscovery({ onSelect }) {
     if (failed) return <p role="alert" className="py-8 text-sm text-rose-200">Manga charts could not be loaded. <button type="button" className="min-h-11 px-2 underline" onClick={() => { setFailed(false); setAttempt(value => value + 1); }}>Retry</button></p>;
     if (!manga) return <AnimeCarouselSkeleton title="Loading popular manga…" />;
     if (!manga.length) return <p role="status" className="py-8 text-sm text-gray-400">No manga in the chart right now.</p>;
-    return <><MatchRail items={manga} onSelect={onSelect}/><BrowseRail title="Popular manga" items={manga} onSelect={onSelect} /></>;
+    return <><MatchRail heading="Popular manga" items={manga} onSelect={onSelect}/><BrowseRail title="" items={manga} onSelect={onSelect} /></>;
 }
 
 function SeasonalCharts({ onSelect }) {
@@ -2245,8 +2256,8 @@ function AnimeDiscoveryPage({ db, userId, readOnly, onSelect }) {
 
             <SeasonalCharts onSelect={onSelect} />
 
-            <MatchRail items={chartTitles} onSelect={onSelect}/>
-            <BrowseRail title="Trending Now" items={trending} onSelect={onSelect} />
+            <MatchRail heading="Trending Now" items={chartTitles} onSelect={onSelect}/>
+            <BrowseRail title="" items={trending} onSelect={onSelect} />
             
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-12">
                 <div className="space-y-6">
@@ -2278,8 +2289,8 @@ function AnimeDiscoveryPage({ db, userId, readOnly, onSelect }) {
             <BrowseRail title="All-Time Masterpieces" items={topRated} onSelect={onSelect} />
 
             {!readOnly && db && userId && <section className="space-y-4 rounded-xl border border-white/10 bg-white/[0.035] p-4 sm:p-5">
-                <h3 className="text-lg font-bold text-white">Personalized picks</h3>
-                {!recommend && <button type="button" onClick={() => { setRecommendError(false); setRecommend(true); }} className={`min-h-11 rounded-lg px-4 text-sm font-semibold text-white ${theme.button}`}>Show recommendations</button>}
+                <div className="flex items-center justify-between gap-2 flex-wrap"><h3 className="text-lg font-bold text-white">Personalized picks</h3>
+                {!recommend && <button type="button" onClick={() => { setRecommendError(false); setRecommend(true); }} className={`min-h-11 rounded-lg px-4 text-sm font-semibold text-white ${theme.button}`}>Show recommendations</button>}</div>
                 {recommend && !recommendations && !recommendError && <p role="status" className="text-sm text-gray-400">Finding anime for your library…</p>}
                 {recommendError && <p role="alert" className="text-sm text-rose-200">Recommendations could not be loaded. <button type="button" className="min-h-11 px-2 underline" onClick={() => { setRecommendError(false); setRecommend(false); }}>Try again</button></p>}
                 {recommendations && (picks.length ? <>

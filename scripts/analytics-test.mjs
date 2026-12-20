@@ -110,7 +110,7 @@ function render(tab, format = 'all', data = entries, { editableGroups = true, pr
   let index = 0;
   const state = { 1: tab, ...(format ? { 3: format } : {}) };
   const iconBindings = Object.fromEntries(dashboardSource.match(/import \{([^}]+)\} from 'lucide-react'/)[1].split(',').map(name => name.trim()).map(name => [name, icons[name]]));
-  const binding = { React, ...helpers, ...iconBindings, useFranchiseCatalogue: () => ({ catalogue: {}, state: { loading: false, done: 0, total: data.length }, retry() {} }), useEffect() {}, useMemo: callback => callback(), useState: initial => [Object.hasOwn(state, index) ? state[index++] : (index++, typeof initial === 'function' ? initial() : initial), () => {}], localStorage: { getItem: key => key === 'anilog:stats-view:test' ? JSON.stringify(preferences) : '{}' } };
+  const binding = { React, FranchiseMap: ({groups})=>React.createElement("div",{"data-franchise-map":groups.length}), ...helpers, ...iconBindings, useFranchiseCatalogue: () => ({ catalogue: {}, state: { loading: false, done: 0, total: data.length }, retry() {} }), useEffect() {}, useMemo: callback => callback(), useState: initial => [Object.hasOwn(state, index) ? state[index++] : (index++, typeof initial === 'function' ? initial() : initial), () => {}], localStorage: { getItem: key => key === 'anilog:stats-view:test' ? JSON.stringify(preferences) : '{}' } };
   const js = compile(body).replace(/export \{\};?/, '');
   Object.assign(binding, insightViews, historyViews);
   const Dashboard = new Function(...Object.keys(binding), `${js}\nreturn AnalyticsDashboard;`)(...Object.values(binding));
@@ -122,7 +122,7 @@ test('all analytics tabs render real fixture and empty states without invalid nu
   }
   assert.match(render('overview'), /stats-score-chart/);
   assert.match(render('overview'), /stats-status-ribbon/);
-  assert.match(render('overview'), /stats-time-tile/);
+  for (const tab of ['overview','franchises']) assert.match(render(tab), /data-franchise-map/);
   assert.match(render('overview'), /class="stats-media"/);
   assert.match(render('franchises'), /Edit group for Story/);
   assert.match(render('timeline'), /Completion year/);

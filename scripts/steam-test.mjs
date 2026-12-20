@@ -1,10 +1,11 @@
+import { animeGame } from '../server/steam-media.mjs';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { createAniLogServer } from '../server/index.mjs';
-import { createSteamHandler, steamGames } from '../server/steam.mjs';
+import { createSteamHandler, steamGames, steamSelection } from '../server/steam.mjs';
 
 const testKey = 'fixture-key';
 const projectId = 'steam-fixture';
@@ -54,7 +55,7 @@ const fetcher = async (url, options) => {
   }
   assert.equal(request.searchParams.get('include_played_free_games'), '1');
   upstreamRequests++;
-  return json({ response: privateLibrary ? {} : { games: [{ appid: 1902690, name: 'Fate/Samurai Remnant', playtime_forever: 135 }] } });
+  return json({ response: privateLibrary ? {} : { games: [{ appid: 1902690, name: 'Fate/Samurai Remnant', playtime_forever: 135 },{appid:2767030,name:'Marvel Rivals',playtime_forever:60},{appid:412020,name:'Metro Exodus',playtime_forever:99}] } });
 };
 handler = createSteamHandler({ origin, projectId, appId, connectionDoc: 'steam-connection-preview', apiKey: testKey, fetcher, now: () => time });
 
@@ -126,7 +127,7 @@ const snap = ref => ({ ref, id: ref.split('/').at(-1), data: () => docs.get(ref)
 const store = (ref, payload) => { writes.push(ref); docs.set(ref, { ...docs.get(ref), ...payload }); };
 const browserStore = new Map();
 const service = runInNewContext((await load('steam-history')) + '\n' + (await load('steam-playtime')) + '\n' + (await load('vn-journal')) + '\n' + (await load('steam-sync')) + '\n({ readHistory, setHistory, recordHistory, restoreSteamConnection, keepSteamGame, syncSteamGames, steamImportGames, linkSteamNovel, savedNovelChoices, suggestNovels, mergeSteamPlaytime, totalSteamPlaytime });', {
-  localStorage: {getItem:k=>browserStore.get(k),setItem:(k,v)=>browserStore.set(k,v),removeItem:k=>browserStore.delete(k)},
+  animeGame, localStorage: {getItem:k=>browserStore.get(k),setItem:(k,v)=>browserStore.set(k,v),removeItem:k=>browserStore.delete(k)},
   window:{dispatchEvent(){}}, Event,
   Date, crypto, TextEncoder, AbortSignal, fetch: async () => json({ games: steamRows }),
   getAuth: () => fakeAuth, gameTitle: (id, title) => ({ id, title }), sharedGames: () => 'sharedGames',
@@ -348,3 +349,17 @@ assert.equal(docs.get(alternate).linkedVnId, null);
 assert.equal(docs.get(alternate).shareOnProfile, false);
 assert.equal(docs.get(alternate).score, 9);
 assert.equal(docs.get(alternate).playtimeMinutes, 60);
+
+const selection=steamSelection([{appId:1372280,title:'Localized'},{appId:622220,title:'Localized'},
+  {appId:511680,title:'Localized'},{appId:698780,title:'Localized'},{appId:5555555,title:'Unlisted'},
+  {appId:412020,title:'Metro Exodus'},{appId:2767030,title:'Marvel Rivals'},
+  {appId:88888881,title:'ONE PIECE: World Seeker'},{appId:88888882,title:'An unrelated anime skin'}],
+  {5555555:{stringValue:'v98765'}});
+assert.deepEqual(selection.map(r=>r.appId),[1372280,622220,511680,698780,5555555,88888881]);
+assert.equal(selection[3].novelId,'v21905');
+assert.equal(selection[4].novelId,'v98765');
+assert.equal(service.steamImportGames([...selection,{appId:412020,title:'Metro Exodus'}]).length,4);
+for(const [key,id] of Object.entries(releases)) {
+  assert.equal(steamSelection([{appId:Number(key),title:'Localized'}])[0]?.novelId,id);
+}
+console.log('Steam anime filtering, manual links and full VNDB release index passed.');

@@ -70,7 +70,7 @@ export function BrowseRail({ title, items, onSelect, reasons = new Map() }) {
   const {filters, saved} = useContext(DiscoverContext);
   const matches = filterResults(items,filters,saved);
   return <section className="space-y-3">
-    <h3 className="text-xl font-bold">{title}</h3>
+    {title && <h3 className="text-xl font-bold">{title}</h3>}
     {!matches.length && <p className="text-sm text-gray-400">No matches in this chart.</p>}
     <div className="flex gap-4 overflow-x-auto snap-x pb-2">
       {matches.map(item=><div key={item.id} className="w-36 sm:w-40 shrink-0 snap-start">

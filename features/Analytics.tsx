@@ -102,7 +102,7 @@ export function AnalyticsDashboard({ onCompareGroup, initialEntry, entries, user
   const [remember, setRemember] = useState(Boolean(savedPreferences));
   const [preferenceError, setPreferenceError] = useState(false);
   const [anchor, setAnchor] = useState(initialEntry || '');
-  const [mapOpen, setMapOpen] = useState(false);
+  const [mapOpen, setMapOpen] = useState(true);
   const [origin, setOrigin] = useState<{ y: number; button: Element | null } | null>(null);
   useEffect(() => {
     if (!editableGroups || !remember) return;
@@ -150,7 +150,6 @@ export function AnalyticsDashboard({ onCompareGroup, initialEntry, entries, user
   const scoreEntries = bucket === null ? [] : stats.buckets[bucket];
   const maxBucket = Math.max(1, ...stats.buckets.map(b => b.length));
   const genreRows = Object.entries(stats.genres).sort((a, b) => b[1].minutes - a[1].minutes).slice(0, 10);
-  const timeGroups = [...stats.groups].filter(group => group.minutes > 0).sort((a, b) => b.minutes - a.minutes).slice(0, 4);
   const playedGames = useMemo(() => format === 'game' ? filtered.filter(entry => stats.times[entryId(entry)].minutes > 0)
     .sort((a, b) => stats.times[entryId(b)].minutes - stats.times[entryId(a)].minutes || String(a.title).localeCompare(String(b.title))) : [], [filtered, format, stats]);
   const playtimeByStatus = useMemo(() => playedGames.reduce<Record<string, number>>((totals, entry) => {
@@ -163,14 +162,19 @@ export function AnalyticsDashboard({ onCompareGroup, initialEntry, entries, user
     ? (stats.times[entryId(playedGames[Math.floor(middle)])].minutes + stats.times[entryId(playedGames[Math.ceil(middle)])].minutes) / 2
     : 0;
   const mostPlayed = playedGames.filter(entry => gameStatus === 'all' || statusOf(entry) === gameStatus).slice(0, 6);
-  const summaryMetrics = [
-    ...(format === 'all' || format === 'anime' ? [{ label: 'Completed anime', value: stats.completedAnime, Icon: Tv }] : []),
-    ...(format === 'all' || format === 'manga' ? [{ label: 'Completed manga', value: stats.completedManga, Icon: BookOpen }] : []),
-    ...(format === 'all' || format === 'vn' ? [{ label: 'Completed novels', value: stats.completedVns, Icon: BookOpen }] : []),
-    ...(format === 'game' || (format === 'all' && filtered.some(e => analyticsMedia(e) === 'game'))
-      ? [{ label: 'Completed games', value: stats.completedGames, Icon: Gamepad2 },
-        { label: 'Game playtime', value: exactTime(stats.gameMinutes), Icon: Clock3 }] : []),
+  const hasGames = format === 'game' || (format === 'all' && filtered.some(e => analyticsMedia(e) === 'game'));
+  const completions = [
+    { key: 'anime', label: 'anime', value: stats.completedAnime, Icon: Tv },
+    { key: 'manga', label: 'manga', value: stats.completedManga, Icon: BookOpen },
+    { key: 'vn', label: 'visual novels', value: stats.completedVns, Icon: BookOpen },
+    ...(hasGames ? [{ key: 'game', label: 'games', value: stats.completedGames, Icon: Gamepad2 }] : []),
+  ];
+  const metrics = [
+    ...(format === 'all'
+      ? [{ label: 'Completed', value: completions.reduce((total,m)=>total+m.value,0), Icon: Tv }]
+      : completions.filter(m=>m.key===format).map(m=>({...m,label:'Completed '+m.label}))),
     ...(format !== 'game' ? [{ label: 'Known time', value: timePending ? 'Updating…' : hours(stats.minutes), Icon: Clock3 }] : []),
+    ...(hasGames ? [{ label: 'Game playtime', value: exactTime(stats.gameMinutes), Icon: Clock3 }] : []),
     ...(format === 'game' && playedGames.length ? [{ label: 'Median logged playtime', value: exactTime(medianPlaytime), Icon: BarChart3 }] : []),
     { label: 'Mean score', value: stats.rated ? stats.mean.toFixed(2) : '—', Icon: Star },
   ];
@@ -234,11 +238,15 @@ export function AnalyticsDashboard({ onCompareGroup, initialEntry, entries, user
     </details>
     {tab === 'overview' && <>
       <dl className="stats-metrics">
-        {summaryMetrics.map(({ label, value, Icon }) => <div key={label} className="stats-metric">
+        {metrics.map(({ label, value, Icon }) => <div key={label} className="stats-metric">
           <dt><Icon size={16} aria-hidden="true" />{label}</dt>
           <dd>{typeof value === 'number' ? value.toLocaleString() : value}
           </dd>
         </div>)}
+        {format === 'all' && <div className="stats-completions">
+          <dt>Completed by medium</dt>
+          {completions.map(({label,value,Icon})=><dd key={label}><Icon size={14} aria-hidden="true"/>{value} {label}</dd>)}
+        </div>}
       </dl>
       {!timePending && (stats.missingAnimeTime + stats.missingVnTime + stats.missingGameTime > 0) && <p className="text-xs text-amber-200">{countLabel(stats.missingAnimeTime + stats.missingVnTime + stats.missingGameTime, 'title')} missing time data</p>}
     </>}
@@ -256,8 +264,8 @@ export function AnalyticsDashboard({ onCompareGroup, initialEntry, entries, user
           <div className="stats-panel-heading"><h2>Rating distribution</h2><span>Median {stats.rated ? stats.median.toFixed(2) : '—'} · {stats.rated} rated</span></div>
           <div className="stats-score-chart" role="group" aria-label="Score distribution">
             {stats.buckets.map((items, i) => <button key={i} aria-label={`Scores above ${i} to ${i + 1}: ${countLabel(items.length, 'title')}`} aria-pressed={bucket === i}
-              onClick={() => setBucket(bucket === i ? null : i)} className="stats-score-bin">
-              <span className="stats-score-track" aria-hidden="true"><span className="stats-score-fill" style={{ height: `${items.length / maxBucket * 100}%` }} /><span className="stats-score-count">{items.length.toLocaleString()}</span></span>
+              onClick={() => setBucket(bucket === i ? null : i)} className="stats-score-bin" title={`Above ${i} to ${i + 1} · ${countLabel(items.length, "title")} · ${Math.round(100 * items.length / (stats.rated || 1))}%`}>
+              <span className="stats-score-track" aria-hidden="true"><span className="stats-score-fill" style={{ height: `${items.length / maxBucket * 100}%` }} /><span className="stats-score-count" style={{ bottom: `${items.length / maxBucket * 100}%` }}>{items.length || null}</span></span>
               <span>{i + 1}</span>
             </button>)}
           </div>
@@ -278,11 +286,8 @@ export function AnalyticsDashboard({ onCompareGroup, initialEntry, entries, user
         </section>
       </div>
       <section className="stats-panel">
-        <div className="stats-panel-heading mb-3"><h2>Most time by {grouping === 'universe' ? 'universe' : 'series'}</h2><button onClick={() => { setQuery(''); setTab('franchises'); }} className="stats-link min-h-10 text-sm">All franchises</button></div>
-        {timeGroups.length > 0 ? <div className="stats-time-grid">{timeGroups.map(g => <button type="button" key={g.id} onClick={() => explore(g)} className="stats-time-tile" aria-label={`${g.name}, ${hours(g.minutes)}. View franchise`}>
-          {cover(g.entries[0]) && <img src={cover(g.entries[0])} alt="" loading="lazy" decoding="async" />}
-          <span className="stats-time-caption"><strong>{hours(g.minutes)}</strong><span>{g.name}</span></span>
-        </button>)}</div> : <p className="text-sm text-gray-400">No known time for this selection.</p>}
+        <div className="stats-panel-heading mb-3"><h2>Franchise map</h2><button onClick={() => { setQuery(''); setTab('franchises'); }} className="stats-link min-h-10 text-sm">All franchises</button></div>
+        <FranchiseMap groups={stats.groups} times={stats.times} open={explore}/>
       </section>
       {playedGames.length > 0 && <section className="stats-panel space-y-3">
         <div className="stats-panel-heading"><h2>Most played games</h2><span>{countLabel(playedGames.length, 'game')} with playtime</span></div>

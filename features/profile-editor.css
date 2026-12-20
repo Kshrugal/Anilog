@@ -173,3 +173,9 @@
 @media(prefers-reduced-motion:reduce) { .pie-overlay,.pie-dialog * { transition:none; } .pie-artwork:hover:not(:disabled) img { transform:none; } }
 :root[data-anilog-reduce-motion] :is(.pie-overlay,.pie-dialog *) { transition:none; }
 :root[data-anilog-reduce-motion] .pie-artwork:hover:not(:disabled) img { transform:none; }
+
+.pie-dialog { background:linear-gradient(145deg,color-mix(in srgb,var(--editor-accent) 8%,transparent),transparent 36%),#11141d; }
+.pie-nav button,.pie-source-tabs button,.pie-header-actions button { min-height:42px; }
+.pie-source-tabs { gap:5px; }
+.pie-source-tabs button { padding-inline:12px; border-radius:12px; color:#bac3d2; }
+.pie-source-tabs button[aria-pressed=true] { background:#ffffff0e; box-shadow:var(--glass-reflection); }

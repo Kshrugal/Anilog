@@ -1,3 +1,5 @@
+import { readFileSync, existsSync } from 'node:fs';
+import { animeGame } from './steam-media.mjs';
 import { createHmac, randomBytes, timingSafeEqual, verify as verifySignature } from 'node:crypto';
 
 const steamLogin = 'https://steamcommunity.com/openid/login';
@@ -36,6 +38,17 @@ async function readJson(req) {
 
 function decode(segment) {
   return JSON.parse(Buffer.from(segment, 'base64url').toString('utf8'));
+}
+
+const source=new URL('../public/steam-vn-ids.json',import.meta.url);
+const releases=JSON.parse(readFileSync(existsSync(source)?source:new URL('../dist/steam-vn-ids.json',import.meta.url),'utf8')).data;
+
+export function steamSelection(rows,links={}) {
+  return rows.flatMap(row=>{
+    const id=links[row.appId]?.stringValue || releases[row.appId];
+    if (/^v[1-9]\d*$/.test(id)) return [{...row,novelId:id}];
+    return animeGame(row)?[row]:[];
+  });
 }
 
 export function steamGames(payload) {
@@ -196,7 +209,8 @@ export function createSteamHandler({ origin, projectId, appId, connectionDoc = '
       });
       if (linkedRecord.status === 404 || linkedRecord.status === 403) throw new RequestError(403, 'This Steam account is no longer linked.');
       if (!linkedRecord.ok) throw new RequestError(502, 'Could not check your Steam connection. Try again.');
-      if ((await linkedRecord.json()).fields?.link?.stringValue !== link) throw new RequestError(403, 'This Steam account is no longer linked.');
+      const fields=(await linkedRecord.json()).fields;
+      if (fields?.link?.stringValue !== link) throw new RequestError(403, 'This Steam account is no longer linked.');
       if (path === 'achievements') {
         const endpoint = new URL('https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements/v1/');
         endpoint.search = new URLSearchParams({ key: apiKey, steamid: connection.steamId, appid: String(gameId) }).toString();
@@ -212,7 +226,7 @@ export function createSteamHandler({ origin, projectId, appId, connectionDoc = '
       const owned = await fetcher(endpoint, { signal: AbortSignal.timeout(12000), redirect: 'error' });
       if (owned.status === 429) throw new RequestError(429, 'Steam is busy. Try again later.');
       if (!owned.ok) throw new RequestError(502, 'Steam couldn’t load your games. Try again later.');
-      return jsonResponse(res, 200, { games: steamGames(await owned.json()) });
+      return jsonResponse(res, 200, { games: steamSelection(steamGames(await owned.json()),fields.novelLinks?.mapValue?.fields) });
     } catch (error) {
       return jsonResponse(res, error instanceof RequestError ? error.status : 502, { error: error instanceof RequestError ? error.message : 'Steam is temporarily unavailable.' });
     }

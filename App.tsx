@@ -827,14 +827,14 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
                 )}
 
                 {onQuickIncrement && (
-                    <div className="absolute inset-0 flex items-end justify-end p-2 opacity-100 [@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity [@media(hover:hover)_and_(pointer:fine)]:items-center [@media(hover:hover)_and_(pointer:fine)]:justify-center [@media(hover:hover)_and_(pointer:fine)]:bg-black/40 [@media(hover:hover)_and_(pointer:fine)]:backdrop-blur-[2px] z-30">
+                    <div className="poster-quick absolute bottom-2 right-2 opacity-100 [@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity z-30">
                          <button 
                             type="button"
                             aria-label={incrementLabel}
                             disabled={incrementPending}
                             title={incrementLabel}
                             onClick={(e) => { e.stopPropagation(); onQuickIncrement(); }}
-                            className={`w-12 h-12 rounded-full bg-white/20 backdrop-blur-md flex items-center justify-center text-white hover:bg-white/30 transition-colors border border-white/20 shadow-xl disabled:opacity-50 disabled:cursor-wait ${theme.accentText}`}
+                            className={`w-12 h-12 rounded-full bg-black/80 flex items-center justify-center text-white hover:bg-slate-800 transition-colors border border-white/20 shadow-xl disabled:opacity-50 disabled:cursor-wait ${theme.accentText}`}
                          >
                              <span aria-hidden="true" className="flex items-center gap-0.5"><PlusIcon className="h-4 w-4" /><span className="text-xs font-bold">{isVn ? '5%' : '1'}</span></span>
                          </button>

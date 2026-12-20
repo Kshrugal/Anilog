@@ -1,3 +1,4 @@
+import { animeGame } from '../server/steam-media.mjs';
 import { recordHistory } from './steam-history';
 import { getAuth } from 'firebase/auth';
 import { arrayRemove, arrayUnion, setDoc, collection, doc, getDocFromServer, getDocsFromServer, query, runTransaction, where, type Firestore } from 'firebase/firestore';
@@ -6,7 +7,7 @@ import { sharedGames, type GameLog } from './game-library';
 import { mergeSteamPlaytime, totalSteamPlaytime } from './steam-playtime';
 import { readVnJournal, vnJournalFields, vnTotals, vnTrackedMinutes } from './vn-journal';
 
-export type SteamGame = { appId: number; title: string; minutes: number };
+export type SteamGame = { novelId?: string; appId: number; title: string; minutes: number };
 export type SteamConnection = {
   steamId: string;
   link: string;
@@ -100,7 +101,7 @@ const steamVisualNovelIds: Partial<Record<number, string>> = {
 export const steamVisualNovelId = (appId: number, connection?: SteamConnection) =>
   connection?.novelLinks?.[appId] || steamVisualNovelIds[appId];
 export const steamImportGames = (games: SteamGame[], connection?: SteamConnection) =>
-  games.filter(game => !steamVisualNovelId(game.appId, connection));
+  games.filter(game => !game.novelId && !steamVisualNovelId(game.appId, connection) && animeGame(game));
 const steamNovelRef = (db: Firestore, appId: string, uid: string, id: string) => doc(db, `artifacts/${appId}/public/data/users/${uid}/animeList`, id);
 
 export type NovelChoice = { id: string; title: string; minutes: number; revision: number; steamApp?: number; steamId?: string; override?: boolean };
@@ -125,7 +126,7 @@ export function suggestNovels(rows: SteamGame[], choices: NovelChoice[], connect
   }
   const suggestions = new Map<number, string>();
   for (const row of rows) {
-    const id = existing.get(row.appId) || steamVisualNovelId(row.appId, connection) || catalogue[row.appId] || names.get(key(row.title));
+    const id = existing.get(row.appId) || steamVisualNovelId(row.appId, connection) || row.novelId || catalogue[row.appId] || names.get(key(row.title));
     if (id) suggestions.set(row.appId, id);
   }
   return suggestions;

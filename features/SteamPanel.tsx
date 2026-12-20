@@ -1,4 +1,4 @@
-import { steamVnIds } from '../services/steam-vns';
+import { animeGame } from '../server/steam-media.mjs';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Gamepad2, RefreshCw } from 'lucide-react';
 import { deleteDoc, getDocFromServer, updateDoc, type Firestore } from 'firebase/firestore';
@@ -100,12 +100,14 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
 
   async function preview() {
     requestLibrary();
-    const [{ games }, catalogue, preferences] = await Promise.all([
-      steamRequest<{ games: SteamGame[] }>(db, uid, 'library', { link: linked.link }), steamVnIds(),
+    const [response, preferences] = await Promise.all([
+      steamRequest<{ games: SteamGame[] }>(db, uid, 'library', { link: linked.link }),
       getDocFromServer(steamPreferencesRef(db, appId, uid, linked.steamId)),
     ]);
     setPair(null);
-    setAsGames(new Set(preferences.data()?.games || []));
+    const games=response.games.filter(row=>row.novelId || steamVisualNovelId(row.appId,linked) || animeGame(row));
+    const catalogue=Object.fromEntries(games.filter(row=>row.novelId).map(row=>[row.appId,row.novelId]));
+    setAsGames(new Set<number>((preferences.data()?.games || []).filter(id=>!catalogue[id])));
     setConversion(null);
     setLibrary({ catalogue, games: games.sort((a, b) => b.minutes - a.minutes || a.title.localeCompare(b.title)),
       link: linked.link, expires: Date.now() + 15 * 60_000 });
@@ -174,7 +176,7 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
 
   return <section className="account-panel" aria-labelledby="steam-settings">
     <h3 id="steam-settings" className="flex items-center gap-2"><Gamepad2 size={18} aria-hidden="true" /> Steam</h3>
-    <p className="text-sm text-gray-300">Import games, link visual novels, and refresh playtime. Steam imports and syncs stay out of your activity feed.</p>
+    <p className="text-sm text-gray-300">Review recognized anime franchises and visual novels. Other games are skipped, including during auto-sync. Existing logs stay in your library. Imports and syncs never post activity.</p>
     {!status ? <p role="status" className="text-sm text-gray-400">Checking Steam availability…</p> : !status.available
       ? <p role="status" className="text-sm text-gray-400">Steam linking is awaiting server setup.</p>
       : status.error ? <p role="alert" className="text-sm text-rose-200">{status.error}</p>
@@ -194,7 +196,7 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
         <label className="flex items-center gap-2 text-sm text-gray-200">
           <input type="checkbox" checked={linked.autoSync} disabled={busy}
             onChange={event => { const autoSync = event.target.checked; void run(() => updateDoc(steamConnectionRef(db, appId, uid), { autoSync })); }} />
-          Refresh games and linked visual novels while using AniLog
+          Refresh matched games and linked visual novels while using AniLog
         </label>
         {linked.retryAfter > Date.now() && <p className="text-xs text-amber-200">The last sync couldn’t finish. Try Sync now to retry.</p>}
         <div className="flex flex-wrap gap-2">
@@ -241,7 +243,7 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
               <div className="flex flex-wrap gap-2">
                 {!choice && !linked.visualNovels?.includes(row.appId) ? <button type="button" className={actionClass} disabled={busy} onClick={() => void run(() => reviewNew(row.appId, id))}>Review as VN</button> :
                   <button type="button" className={actionClass} disabled={busy} onClick={() => selectPair(row.appId, id)}>{active ? 'Manage link' : 'Review match'}</button>}
-                {!steamVisualNovelId(row.appId, linked) && !choice?.steamApp &&
+                {!row.novelId && !steamVisualNovelId(row.appId, linked) && !choice?.steamApp &&
                   <button type="button" className={actionClass} disabled={busy} onClick={() => void run(() => classify(row.appId, true))}>Keep as game</button>}
               </div>
             </li>;
@@ -299,7 +301,7 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
           {error && <p role="alert" className="text-rose-200">{error}</p>}
         </div>}
       </section>
-      <h4 className="border-t border-white/10 pt-3 font-semibold">Games</h4>
+      <h4 className="border-t border-white/10 pt-3 font-semibold">Anime-related games</h4>
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" checked={unplayed} onChange={event => { setUnplayed(event.target.checked); setLimit(30); }} disabled={busy} /> Include unplayed games
       </label>

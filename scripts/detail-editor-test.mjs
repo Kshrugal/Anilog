@@ -67,7 +67,7 @@ function harness({ failSave = false, missingId = false, mediaPromise, animeOverr
     parseFillerEpisodes, formatFillerEpisodes, timeFor, AnimeFillerEditor: 'AnimeFillerEditor',
     ThemeContext: {}, useContext: () => ({ theme: { progressbar: 'bg-blue-500', button: 'bg-blue-500' } }),
     useCallback: callback => callback,
-    mediaFollowingId: anime => anime.id || '', MediaFollowing: 'MediaFollowing', MediaPoster: 'MediaPoster',
+    mediaFollowingId: anime => anime.id || '', MediaFollowing: 'MediaFollowing', MediaPoster: 'MediaPoster', TileArtwork: 'TileArtwork',
     titleLinkPath, useDialogFocus: () => ({ current: null }),
     MomentEditor:'MomentEditor', readMoments:value=>value || [], readVnJournal, validVnProgress, vnJournalFields, profileMediaType, progressActivityContext, VnJournal: 'VnJournal',
     vnSynopsis: text => text, VN_PLATFORMS: {}, VN_LANGUAGES: {},
@@ -312,6 +312,18 @@ assert.equal(hydrated.writes[0].data.totalEpisodes, 24);
 assert.equal(hydrated.writes[0].data.imageUrl, 'https://example.test/poster.jpg');
 assert.deepEqual([...hydrated.writes[0].data.genres], ['Drama']);
 assert.equal(hydrated.writes[0].data.durationMinutes, 22);
+
+for (const change of [false,true]) {
+  const edit = harness({ animeOverride: { kitsuId: 'anilist:1', title: 'Saved title', totalEpisodes: 12 }, mediaPromise: metadata.promise });
+  edit.pendingRead.resolve({ exists:()=>true, data:()=>({status:'watching',imageUrl:'saved.jpg', watchedEpisodes:5}) });
+  await edit.flush();
+  const picker = edit.nodes().find(node=>node.type==='TileArtwork');
+  assert.equal(picker.props.value,'saved.jpg');
+  if (change) { picker.props.choose('new.jpg'); edit.render(); }
+  await edit.saveButton().props.onClick();
+  assert.equal(edit.writes[0].data.imageUrl,change?'new.jpg':'saved.jpg');
+}
+
 console.log('Deferred public metadata hydration tests passed.');
 
 for (const [episodes, expected] of [[6, 'watched episode 6 of'], [4, undefined]]) {
