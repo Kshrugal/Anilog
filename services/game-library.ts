@@ -79,8 +79,7 @@ export async function saveGameLog(db: Firestore, appId: string, uid: string, id:
     else transaction.delete(ref);
 
     if (next?.shareOnProfile && !next.hiddenFromStats) {
-      const { title, mediaType, status, score, playtimeMinutes, completedAt } = next;
-      transaction.set(published, { title, mediaType, status, score, playtimeMinutes, updatedAt, ...(next.franchiseName ? { franchiseName: next.franchiseName } : {}), ...(completedAt ? { completedAt } : {}) });
+      transaction.set(published, sharedGameFields(next,updatedAt));
     } else if (current?.shareOnProfile) transaction.delete(published);
 
     if (activityRef) transaction.set(activityRef, {
@@ -89,4 +88,34 @@ export async function saveGameLog(db: Firestore, appId: string, uid: string, id:
       audience: FOLLOWER_ACTIVITY_AUDIENCE, sharedBy: uid, timestamp: serverTimestamp(),
     });
   });
+}
+
+// Both the editor and bulk profile controls publish the same limited set of fields.
+function sharedGameFields(log: GameLog, updatedAt: number) {
+  const { title, mediaType, status, score, playtimeMinutes, completedAt, franchiseName } = log;
+  return { title, mediaType, status, score, playtimeMinutes, updatedAt,
+    ...(franchiseName ? { franchiseName } : {}), ...(completedAt ? { completedAt } : {}) };
+}
+
+export async function setGameVisibility(db: Firestore, appId: string, uid: string,
+  changes: {id:string; updatedAt:number; share:boolean}[]) {
+  const source = journal(db,appId,uid);
+  const published = sharedGames(db,appId,uid);
+  for (let i=0; i<changes.length; i+=50) {
+    const batch = changes.slice(i,i+50);
+    await runTransaction(db,async tx=>{
+      const records = await Promise.all(batch.map(row=>tx.get(doc(source,row.id))));
+      records.forEach((record,index)=>{
+        const log = record.data() as GameLog | undefined;
+        const change = batch[index];
+        if (!log || log.mediaType!=='game' || log.hiddenFromStats || log.linkedVnId ||
+            log.updatedAt!==change.updatedAt) throw new Error('Game changed during review');
+        const updatedAt = Math.max(Date.now(),log.updatedAt+1);
+        tx.update(record.ref,{shareOnProfile:change.share, updatedAt});
+        const target = doc(published,record.id);
+        if (change.share) tx.set(target,sharedGameFields(log,updatedAt));
+        else tx.delete(target);
+      });
+    });
+  }
 }

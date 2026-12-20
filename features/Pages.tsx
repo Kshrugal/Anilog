@@ -1,3 +1,4 @@
+import { ProfileGames } from './ProfileGames';
 import { TileArtwork } from './TileArtwork';
 import { Backlog } from './Backlog';
 import { cataloguePicks } from '../services/backlog';
@@ -2959,9 +2960,12 @@ export function UserProfilePage({ myCharacters = [], db, currentUserId, currentU
         if (entry.skippedAnimeFiller === saved?.skippedAnimeFiller && (entry.skipFillerOnRewatches === true) === (saved?.skipFillerOnRewatches === true)) return entry;
         return { ...entry, skippedAnimeFiller: saved?.skippedAnimeFiller, skipFillerOnRewatches: saved?.skipFillerOnRewatches };
     }) : libraryEntries, [libraryEntries, previewFiller]);
-    const visibleGames = useGameLogs(db, appId, visitor && !visitorPreview && loadedTarget?.targetUid === targetUid && !loading && !libraryPrivate && !loadError ? targetUid : null, true);
-    const otherGames = visitorPreview ? (targetLibraryPublic ? gameLogs.filter(game => game.shareOnProfile) : []) : visibleGames.entries;
-    const gameEntries = visitor ? otherGames : gameLogs;
+    // Preview reads exactly the public game documents a visitor can access.
+    const readSharedGames = visitor && (!visitorPreview || targetLibraryPublic) &&
+      loadedTarget?.targetUid === targetUid && !loading && !libraryPrivate && !loadError;
+    const visibleGames = useGameLogs(db, appId, readSharedGames ? targetUid : null, true);
+    const gamesPending = readSharedGames && visibleGames.loading;
+    const gameEntries = visitor ? (readSharedGames ? visibleGames.entries : []) : gameLogs;
     const profileEntries = useMemo(() => [...list, ...gameEntries], [list, gameEntries]);
     const combinedLibrary = useMemo(() => profileEntries.filter(entry => !entry.hiddenFromStats), [profileEntries]);
     const profileActivity = useMemo(() => {
@@ -3141,13 +3145,17 @@ export function UserProfilePage({ myCharacters = [], db, currentUserId, currentU
     {targetUid === currentUserId && !readOnly && <ProfileOwnerTools preview={visitorPreview} busy={loading || identityState.loading || !!identityState.error} onPreview={() => setVisitorPreview(value => !value)} onCustomize={() => setEditingIdentity(true)} onAccount={() => setPage('profile')} onLogout={onLogout} />}
     {showSavedFillerNotice && !loading && !libraryPrivate && <p className="text-sm text-gray-300">Filler totals in this preview come from your saved log.</p>}
     {editingIdentity && !visitor && !loading && !identityState.loading && !identityState.error && <ProfileIdentityEditor db={db} appId={appId} uid={currentUserId} name={targetUsername} initial={identity} revision={identityState.revision} entries={list} libraryPublic={targetLibraryPublic} onClose={() => setEditingIdentity(false)} onSaved={result => { setEditingIdentity(false); showToast(result.cleanupPending ? 'Profile saved. Image cleanup will retry next time.' : 'Profile saved.'); }} />}
-    <PublicProfileHeader identity={identity} name={targetUsername} entries={combinedLibrary} stats={stats} privateLibrary={libraryPrivate} loading={loading} tab={tab} onTab={next => { setCompareGroup(null); setTab(next); }} onBack={() => setPage('social')} onRefresh={() => setRefresh(value => value + 1)} canFollow={targetUid !== currentUserId && currentUserId && !readOnly} following={isFriend} followBusy={friendBusy} onFollow={handleFriendAction} canCompare={canCompare && !loading} />
+    <PublicProfileHeader identity={identity} name={targetUsername} entries={combinedLibrary} stats={stats} privateLibrary={libraryPrivate} loading={loading || gamesPending} tab={tab} onTab={next => { setCompareGroup(null); setTab(next); }} onBack={() => setPage('social')} onRefresh={() => setRefresh(value => value + 1)} canFollow={targetUid !== currentUserId && currentUserId && !readOnly} following={isFriend} followBusy={friendBusy} onFollow={handleFriendAction} canCompare={canCompare && !loading} />
+    {!visitor && gameLogs.length > 0 && !loading && !loadError && <ProfileGames db={db} appId={appId} uid={currentUserId} games={gameLogs} publicLibrary={targetLibraryPublic}/>}
+    {visitorPreview && readSharedGames && !gamesPending && !visibleGames.unavailable && gameLogs.some(game=>!game.hiddenFromStats && !game.shareOnProfile) &&
+      <p className="text-sm text-gray-300">Only shared games count here. Exit preview and open Games on profile to choose which games visitors see.</p>}
+    {readSharedGames && visibleGames.unavailable && <p role="alert" className="text-sm text-amber-200">Shared games couldn’t load. Totals exclude games. <button className="anilog-control" onClick={visibleGames.retry}>Retry games</button></p>}
     {loadError && <p role="alert" className="text-rose-300">{loadError}</p>}
     {libraryPrivate && <div className="border-y border-white/10 py-12 text-center"><LockIcon className="mx-auto h-6 w-6 text-gray-600" /><p className="mt-3 font-semibold text-white">This library isn’t shared with you</p></div>}
     {tab === 'overview' && <div className="flex flex-col gap-9">
       {identity.modules.map(module => <React.Fragment key={module}>
       {module === 'bio' && identity.modules[0] !== 'bio' && identity.bio && <section className="profile-reordered-bio"><h2 className="text-lg font-semibold mb-3">About</h2><ProfileBio text={identity.bio} /></section>}
-      {module === 'progress' && (loading ? <p role="status" className="py-12 text-gray-400">Loading profile...</p> : !loadError && !libraryPrivate && <PublicProfileOverview entries={combinedLibrary} stats={stats} onSelect={openEntry} onLibrary={openLibrary} onStats={() => setTab('stats')} />)}
+      {module === 'progress' && (loading || gamesPending ? <p role="status" className="py-12 text-gray-400">Loading profile...</p> : !loadError && !libraryPrivate && <PublicProfileOverview entries={combinedLibrary} stats={stats} onSelect={openEntry} onLibrary={openLibrary} onStats={() => setTab('stats')} />)}
       {(['anime', 'vn', 'characters']).includes(module) && <IdentityShowcase compare={visitor && !visitorPreview ? myCharacters : undefined} kind={module as 'anime' | 'vn' | 'characters'} identity={identity} />}
       {!visitor && module === 'activity' && <div className="grid lg:grid-cols-2 gap-8 border-t border-white/10 pt-7">
         <section className="min-w-0"><h2 className="text-lg font-semibold mb-4">Recent activity</h2>
@@ -3186,13 +3194,13 @@ export function UserProfilePage({ myCharacters = [], db, currentUserId, currentU
                             <AnimeCard anime={a} onCardClick={() => openEntry(a)} viewMode={viewMode} catalogueMeta={a.mediaType === 'game' ? { mediaLabel: 'Game' } : undefined} />
                             {a.mediaType !== 'game' && (profileIsVn(a) ? !(Number(a.watchedEpisodes) > 0) : !(Number(a.totalEpisodes || a.episodeCount || a.attributes?.episodeCount || (profileMediaType(a) === 'manga' && a.watchedEpisodes)) > 0)) && <p className="mt-1 px-1 text-xs text-gray-400">{profileProgress(a)}</p>}
                         </div>)}
-                        {mediaFilter === 'game' && visitor && !visitorPreview && visibleGames.unavailable && <p className="col-span-full text-sm text-gray-400">Shared games are unavailable.</p>}
-                    {!loading && !loadError && filtered.length === 0 && <p className="col-span-full text-center text-gray-500 py-20 font-medium">No matching titles.</p>}
+                        {gamesPending && <p role="status" className="col-span-full text-sm text-gray-400">Loading shared games…</p>}
+                    {!loading && !gamesPending && !visibleGames.unavailable && !loadError && filtered.length === 0 && <p className="col-span-full text-center text-gray-500 py-20 font-medium">No matching titles.</p>}
                     </div>
                     {!loading && <MoreTitles {...batch} total={filtered.length}/>}
                 </div>
             )}
-    {tab === 'stats' && !libraryPrivate && !loadError && (loading ? <p role="status" className="py-12 text-gray-400">Loading statistics…</p> : <AnalyticsDashboard key={targetUid} entries={visitor ? combinedLibrary : profileEntries}
+    {tab === 'stats' && !libraryPrivate && !loadError && (loading || gamesPending ? <p role="status" className="py-12 text-gray-400">Loading statistics…</p> : <AnalyticsDashboard key={targetUid} entries={visitor ? combinedLibrary : profileEntries}
       onCompareGroup={canCompare ? group => {
         setCompareGroup({ name: group.name, id:group.id, grouping:group.grouping, ids: new Set(group.entries.map(profileMediaId)) });
         setTab('compare');
@@ -3217,7 +3225,7 @@ export function UserProfilePage({ myCharacters = [], db, currentUserId, currentU
         ? <div role="alert" className="stats-panel flex flex-wrap items-center gap-3 text-sm text-rose-200">{compareError}
             <button type="button" className="anilog-control" onClick={() => setCompareAttempt(value => value + 1)}>Retry comparison</button>
           </div>
-        : compareLoading || loading || !comparison
+        : compareLoading || loading || gamesPending || !comparison
           ? <p role="status" className="py-10 text-sm text-gray-300">Loading comparison…</p>
           : <ProfileCompare key={compareGroup?.name || "full"} gamesUnavailable={visibleGames.unavailable} comparison={comparison} friendName={targetUsername || 'Friend'} onSelect={openEntry}
               checking={matchingLegacy && runtimeState.loading} retryMatching={matchingLegacy && runtimeState.error ? retryCatalogue : undefined} />)}

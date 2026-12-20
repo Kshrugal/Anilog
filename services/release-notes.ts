@@ -6,16 +6,17 @@ export const latestRelease: {
   changes: { icon: 'search' | 'time' | 'fix' | 'new' | 'game' | 'stats'; title: string; text: string }[];
   action?: { label: string; path: string };
 } = {
-  sequence: 2026121501,
+  sequence: 2026122001,
   month: 'December 2026',
-  title: 'Games are here',
+  title: 'Your year in AniLog',
   changes: [
-    { icon: 'game', title: 'Track games in AniLog', text: 'Build a backlog, rate games and choose which ones to share on your profile.' },
-    { icon: 'time', title: 'Connect Steam', text: 'Import games quietly, sync playtime automatically or set your own hours.' },
-    { icon: 'stats', title: 'Fine-tune your franchise stats', text: 'Group games with anime, manga and VNs. Rename franchises or hide titles from Stats.' },
-    { icon: 'fix', title: 'Visual novels count once', text: 'Find a VN by its Steam link in Discover. Link your chosen edition to avoid counting hours twice.' },
+    { icon: 'stats', title: 'AniLog Wrapped is here', text: 'Relive your year in Stats, save a recap card and explore your most-played franchises on the map.' },
+    { icon: 'search', title: 'Find your next title', text: 'Get picks based on your library, browse seasonal anime or pick something from your backlog that fits your free time.' },
+    { icon: 'new', title: 'Make Home yours', text: 'Arrange your shelves, choose alternate covers where available and save a copy of your library for offline browsing.' },
+    { icon: 'time', title: 'Keep a journal or share a review', text: 'Save private moments, publish reviews and compare favorites with friends.' },
+    { icon: 'game', title: 'Steam imports are more selective', text: 'Sync now focuses on recognized anime franchises and visual novels. In Steam settings, choose Review older imports to clean up your list.' },
   ],
-  action: { label: 'Steam settings', path: '/profile?section=steam' },
+  action: { label: 'Explore Stats', path: '/stats' },
 };
 
 const seen = new Map<string, number>();

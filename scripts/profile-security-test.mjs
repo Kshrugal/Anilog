@@ -383,6 +383,22 @@ try {
   assert.equal((await getDoc(plannedLog)).data().status,'planned');
   await denied(getDoc(doc(stranger.firestore(),gameJournal,plannedGame.id)));
   assert.equal((await feedForOwner()).size,beforePlan+3,'only new anime, manga and VN additions create activity');
+  const {setGameVisibility}=await import(await buildService('game-library'));
+  const sharedPlan=doc(db,userPath+'/sharedGames/'+plannedGame.id);
+  const changeShare=async (share,revision)=>setGameVisibility(...args,[{id:plannedGame.id,share,updatedAt:revision}]);
+  await updateDoc(plannedLog,{notes:'private note',steamPlaytime:{steamId:'private-id'},playtimeMinutes:125});
+  const revision=(await getDoc(plannedLog)).data().updatedAt;
+  await allowed(changeShare(true,revision));
+  const publishedPlan=(await getDoc(sharedPlan)).data();
+  assert.equal(publishedPlan.playtimeMinutes,125);
+  assert.equal(publishedPlan.notes,undefined);
+  assert.equal(publishedPlan.steamPlaytime,undefined);
+  await assert.rejects(changeShare(false,revision));
+  await allowed(changeShare(false,publishedPlan.updatedAt));
+  assert.equal((await getDoc(sharedPlan)).exists(),false);
+  await updateDoc(plannedLog,{hiddenFromStats:true});
+  await assert.rejects(changeShare(true,(await getDoc(plannedLog)).data().updatedAt));
+  assert.equal((await feedForOwner()).size,beforePlan+3);
   assert.ok(assertions >= 40);
   console.log(`${assertions} security assertions passed against local Firestore and Storage emulators.`);
 } finally { await env.cleanup(); }
