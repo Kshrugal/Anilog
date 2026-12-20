@@ -87,7 +87,7 @@ function boundary(overrides = {}) {
   const state = {};
   const reads = [];
   const bindings = {
-    useGameLogs: () => ({ entries: [] }),
+    useLibraryBatch:()=>({limit:48}), MoreTitles:()=>null, useGameLogs: () => ({ entries: [] }),
     combinedLibrary: overrides.list || [],
     ...helpers, followedIds: list => list.map(friend => friend.uid || friend), db: {}, appId: 'test', targetUid: 'friend', targetUsername: 'Friend', currentUserId: 'me', readOnly: false, visitorPreview: false, visitor: true,
     tab: 'overview', loading: false, libraryPrivate: false, loadError: '', friendBusy: false, isFriend: false,
@@ -295,4 +295,14 @@ test('visitor preview never loads owner-only library documents, even for its own
   evaluate(effects[0].expression.arguments[0], hidden.bindings)(); await flush();
   assert.equal(hidden.state.setLibraryPrivate, true);
   assert.equal(hidden.reads.some(path => path.endsWith('/publicLibrary') || path.endsWith('/animeList')), false);
+});
+
+test('recommendations require a visible, unmatched high score and keep adaptations separate',()=>{
+  const mine=[{id:'7',anilistId:20,title:'Existing',score:0}].map(profileEntry);
+  const theirs=[{id:'anilist:20',score:10},{id:'manga:20',score:8.5},{id:'v30',score:7.5},
+    {id:'v31',score:10,hiddenFromStats:true},{id:'v32',score:11},{id:'game:steam:410',score:9}].map(profileEntry);
+  const result=helpers.compareProfileLibraries(mine,theirs);
+  assert.deepEqual(result.picks.map(e=>e.id),['game:steam:410','manga:20']);
+  assert.equal(result.titles.length,1);
+  assert.equal(result.meanGap,null);
 });

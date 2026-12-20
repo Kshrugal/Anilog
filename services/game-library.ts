@@ -1,3 +1,4 @@
+import type { Moment } from './moments';
 import type { SteamPlaytime } from './steam-playtime';
 import { gameTime } from './profile';
 import { FOLLOWER_ACTIVITY_AUDIENCE, recentActivityId } from './community-activity';
@@ -17,6 +18,7 @@ export type GameLog = {
   score: number;
   platform: string;
   notes: string;
+  moments?: Moment[];
   updatedAt: number;
   completedAt?: string;
   shareOnProfile?: boolean;
@@ -40,15 +42,6 @@ export function gameLog(title: string, status: string, hours: string, score: num
 const journal = (db: Firestore, appId: string, uid: string) => collection(db, `artifacts/${appId}/privateUsers/${uid}/journal`);
 export const gameLibraryQuery = (db: Firestore, appId: string, uid: string) => query(journal(db, appId, uid), where('mediaType', '==', 'game'));
 export const sharedGames = (db: Firestore, appId: string, uid: string) => collection(db, `artifacts/${appId}/public/data/users/${uid}/sharedGames`);
-
-export async function gameSharingAvailable(db: Firestore, appId: string, uid: string, id: string) {
-  try {
-    await getDocFromServer(doc(sharedGames(db, appId, uid), id));
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 export async function loadGameLog(db: Firestore, appId: string, uid: string, id: string) {
   const snapshot = await getDocFromServer(doc(journal(db, appId, uid), id));

@@ -228,3 +228,8 @@ test('both lists are loaded in one request and an empty list still permits impor
   manga.lists = [];
   assert.deepEqual((await api.getAniListUserLists('Viewer', 'both')).entries.map(item => item.kitsuId), ['anilist:20']);
 });
+
+test('romanization variants and initials match without another request', () => {
+  assert.ok(rankTitles('shonen', [{ id:'1',title:'Shounen' }])[0].score >= 73);
+  assert.ok(rankTitles('AOT', [{ id:'2',title:'Attack on Titan' }])[0].score >= 73);
+});

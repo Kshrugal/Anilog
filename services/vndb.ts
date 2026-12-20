@@ -10,7 +10,7 @@ type Filter = [string, '=', unknown] | [string, '<=', string] | ['and', ...Filte
 export const VN_PAGE_SIZE = 24;
 const API = 'https://api.vndb.org/kana/vn';
 const IMAGE_FIELDS = 'image.url,image.thumbnail,image.sexual,image.violence,image.votecount';
-const FIELDS = `title,alttitle,${IMAGE_FIELDS},rating,length,length_minutes,released,languages,platforms`;
+const FIELDS = `title,alttitle,${IMAGE_FIELDS},rating,length,length_minutes,developers.name,released,languages,platforms`;
 const HEADER_FIELDS = 'screenshots.url,screenshots.dims,screenshots.sexual,screenshots.violence,screenshots.votecount';
 
 export function vnBrowseRequest(term: string, options: Filters, page: number, today = new Date().toISOString().slice(0, 10)) {
@@ -63,6 +63,7 @@ export function mapVnRecord(raw: any) {
   return {
     id: raw.id as string, kitsuId: raw.id as string, title, canonicalTitle: title, alternateTitle: raw.alttitle || '', imageUrl, provider: 'vndb', mediaType: 'vn',
     totalEpisodes: 0, showType: 'Visual Novel', synopsis, posterImage: poster,
+    developers: Array.isArray(raw.developers) ? raw.developers : [],
     rating, length: VN_LENGTHS[raw.length] || '', minutes, released, languages, platforms,
     attributes: { canonicalTitle: title, posterImage: poster, showType: 'Visual Novel', episodeCount: 0, estimatedLengthMinutes: minutes, averageRating: rating, synopsis, released, languages, platforms },
   };

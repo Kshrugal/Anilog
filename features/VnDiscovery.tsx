@@ -11,9 +11,11 @@ const durations = optionList('Any length', VN_LENGTHS);
 const languages = optionList('Any language', VN_LANGUAGES);
 const platforms = optionList('Any platform', VN_PLATFORMS);
 
-export function VnDiscovery({ onSelect, renderTile, renderSkeleton }: {
+export function VnDiscovery({ filterItems = items=>items, onSelect, renderTile, renderSkeleton, renderPicks }: {
+  filterItems?: (items: Novel[]) => Novel[];
   onSelect: (novel: Novel) => void;
   renderTile: (novel: Novel, open: () => void) => ReactNode;
+  renderPicks?: (items: Novel[]) => ReactNode;
   renderSkeleton: () => ReactNode;
 }) {
   const [query, setQuery] = useState('');
@@ -52,6 +54,7 @@ export function VnDiscovery({ onSelect, renderTile, renderSkeleton }: {
   };
   const reset = () => { setQuery(''); setOptions(VN_FILTER_DEFAULTS); setPage(1); setError({ key: '', page: 0, message: '' }); };
   const setSearch = (value: string) => { setQuery(value); setPage(1); setError({ key: '', page: 0, message: '' }); };
+  const visible = current ? filterItems(current.items) : [];
   const filtered = Boolean(search || Object.entries(options).some(([name, value]) => value !== VN_FILTER_DEFAULTS[name]));
   return <section aria-label="Visual novel catalogue" className="min-w-0 space-y-5">
     <div className="relative z-40 space-y-3.5">
@@ -80,9 +83,10 @@ export function VnDiscovery({ onSelect, renderTile, renderSkeleton }: {
     </div>
     {failure && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 border-l-2 border-amber-300/70 bg-white/5 p-3 text-sm text-gray-200">{failure}<button type="button" className="min-h-9 rounded-lg bg-white/10 px-3 text-xs font-semibold text-white hover:bg-white/15" onClick={() => { setError({ key: '', page: 0, message: '' }); setRetry(value => value + 1); }}>Retry</button></div>}
     {loading && !current && <div aria-hidden="true" className={grid}>{Array.from({ length: 6 }, (_, index) => <div key={index}>{renderSkeleton()}</div>)}</div>}
-    {current && !current.items.length && !loading && !failure && <div className="py-12 text-center"><p className="font-semibold text-white">No matching visual novels</p><button type="button" onClick={reset} className="mt-3 rounded-lg px-3 py-2 text-sm text-cyan-200 hover:bg-white/10">Clear filters</button></div>}
-    {current && current.items.length > 0 && <div className={grid}>
-      {current.items.map(novel => <div key={novel.id} className="min-w-0">{renderTile(novel, () => onSelect(novel))}</div>)}
+    {current && !visible.length && !loading && !failure && <div className="py-12 text-center"><p className="font-semibold text-white">No matching visual novels</p><button type="button" onClick={reset} className="mt-3 rounded-lg px-3 py-2 text-sm text-cyan-200 hover:bg-white/10">Clear filters</button></div>}
+    {current && visible.length > 0 && renderPicks?.(current.items)}
+    {current && visible.length > 0 && <div className={grid}>
+      {visible.map(novel => <div key={novel.id} className="min-w-0">{renderTile(novel, () => onSelect(novel))}</div>)}
     </div>}
     {current?.more && <div className="flex justify-center"><button type="button" disabled={loading || !!failure} className="min-h-10 rounded-lg border border-white/15 px-4 text-sm font-semibold text-gray-200 hover:bg-white/10 disabled:opacity-45" onClick={() => setPage(value => value + 1)}>{loading ? 'Loading…' : 'Load more'}</button></div>}
   </section>;

@@ -93,12 +93,16 @@ const profile = deferred();
 let cleanups = [], subscriptions = 0, unsubscribed = 0;
 const cleanup = () => { cleanups.forEach(stop => stop?.()); cleanups = []; };
 const notifications = vm.createContext({
-  React: { createElement: () => null }, motion: { aside: 'aside' }, BellIcon: 'bell', CloseIcon: 'close',
+  React: { createElement: () => null }, motion: { aside: 'aside' }, ActivityTime:'time', BellIcon: 'bell', CloseIcon: 'close',
   useState: initial => [initial, () => {}], useEffect: effect => { cleanups.push(effect()); },
   followedIds: friends => friends, useCommunityPortraits: () => ({}),
   subscribeCommunityActivity: () => { subscriptions++; return () => { unsubscribed++; }; },
-  getDoc: () => profile.promise, doc: () => ({}), appId: 'test',
-  onSnapshot: () => { subscriptions++; return () => { unsubscribed++; }; },
+  doc: () => ({}), appId: 'test',
+  onSnapshot: (_,next) => {
+    subscriptions++;
+    profile.promise.then(data=>{next(data);next(data);});
+    return () => { unsubscribed++; };
+  },
   query: () => ({}), collection: () => ({}), orderBy: () => ({}), limit: () => ({}),
   createPortal: value => value, document: { body: {}, addEventListener() {}, removeEventListener() {} },
 });
@@ -115,6 +119,11 @@ assert.equal(subscriptions, 3);
 cleanup();
 assert.equal(unsubscribed, 3, 'all mounted listeners are unsubscribed');
 
+vm.runInContext('NotificationCenter({db:{},userId:"test",preferences:{value:{disabled:["activity"]}}})', Object.assign(notifications,{categories:{activity:'Following'}}));
+await new Promise(resolve=>setImmediate(resolve));
+assert.equal(subscriptions,4,'disabled activity only subscribes to the profile');
+cleanup();
+assert.equal(unsubscribed,4);
 let opened = 0, incremented = 0;
 let nextFrame = 0;
 const frames = new Map();

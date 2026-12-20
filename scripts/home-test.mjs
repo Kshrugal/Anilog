@@ -83,3 +83,154 @@ test('outgoing library grids remain animated but cannot receive input or screen-
     assert.equal(html.includes('inert=""'), !present); assert.equal(html.includes('aria-hidden="true"'), !present); assert.equal(html.includes('pointer-events:none'), !present);
   }
 });
+
+test('calendar uses local dates, counts beyond 100 events and marks the cursor day incomplete', async () => {
+  const { calendarDays } = await import(url(await readFile(new URL('../services/activity-days.ts', import.meta.url), 'utf8')));
+  const today = new Date(2026, 2, 30, 12);
+  const timestamp = new Date(2026, 2, 29, 23, 59);
+  const events = [...Array.from({ length: 150 }, () => ({ timestamp })), { timestamp: { toDate: () => new Date(today) } }, {}, { timestamp: new Date(2025, 1, 1) }];
+  const days = calendarDays(today, events, timestamp.getTime());
+  assert.equal(days.length, 60);
+  assert.equal(new Set(days.map(day => day.date.toDateString())).size, 60);
+  assert.equal(days.at(-2).count, 150);
+  assert.equal(days.at(-2).partial, true);
+  assert.equal(days.at(-1).count, 1);
+  assert.equal(days.at(-1).partial, false);
+  assert.equal(calendarDays(today, events).some(day => day.partial), false);
+});
+
+test('planned picker includes games and respects the active medium', () => {
+  const library = [{ id: 'game:steam:11', mediaType: 'game', status: 'planned' },
+    { id: 'v3', mediaType: 'vn', status: 'planned' }, { id: 'game:steam:12', mediaType: 'game', status: 'playing' }];
+  assert.equal(profile.profileLibrary(library, 'all', 'planned').items.length, 2);
+  assert.deepEqual(profile.profileLibrary(library, 'game', 'planned').items.map(profile.profileMediaId), ['game:steam:11']);
+});
+
+const discovery = await import(url(await readFile(new URL('../services/discovery.ts', import.meta.url), 'utf8')));
+test('Home keeps its default pair, honors reordering, and safely ignores unknown saved settings', () => {
+  const defaults = discovery.homePreferences();
+  assert.deepEqual(defaults.order.filter(id=>!defaults.hidden.includes(id)), ['resume','activity']);
+  const layout = discovery.homePreferences({ order: ['activity','deleted','activity','next'], hidden: ['resume','deleted'], carousel:true });
+  assert.deepEqual(layout.order.slice(0,2), ['activity','next']);
+  assert.equal(new Set(layout.order).size, defaults.order.length);
+  assert.deepEqual(layout.hidden, ['resume']);
+  assert.equal(layout.carousel, true);
+  assert.deepEqual(discovery.homePreferences(null), defaults);
+});
+
+test('Discover filters use library status separately from release status and preserve original ranking', () => {
+  const items = [
+    {id:'a',attributes:{status:'FINISHED',seasonYear:2026,popularity:220,episodeLength:24}},
+    {id:'b',attributes:{status:'RELEASING',seasonYear:2026,popularity:380,episodeLength:46}},
+    {id:'v2',released:'2025-03-09',minutes:300,attributes:{}},
+  ];
+  const filter = patch => discovery.filterResults(items,{...discovery.emptyFilters,...patch},new Map([['a',{status:'completed'}]])).map(item=>item.id);
+  assert.deepEqual(filter({year:'2026',hideCompleted:true}),['b']);
+  assert.deepEqual(filter({duration:'30'}),['a']);
+  assert.deepEqual(filter({status:'RELEASING'}),['b']);
+  assert.deepEqual(filter({year:'2025'}),['v2']);
+  assert.deepEqual(filter({sort:'popularity'}),['b','a','v2']);
+  assert.deepEqual(filter({}),['a','b','v2']);
+});
+
+test('personal picks explain overlap, reduce dropped signals and skip hidden or consumed entries', () => {
+  const library = [
+    {id:'a',title:'Loved',status:'completed',score:10,genres:['Drama','Action']},
+    {id:'b',title:'Dropped',status:'dropped',score:9,genres:['Action']},
+    {id:'c',title:'Private',status:'completed',favorite:true,score:10,genres:['Fantasy'],hiddenFromStats:true},
+  ];
+  const ranked = discovery.rankPicks(library,[...library,{id:'d',genres:['Action']},{id:'e',genres:['Drama','Action']},{id:'f',genres:['Fantasy']}]);
+  assert.equal(ranked[0].item.id,'e');
+  assert.match(ranked[0].reason,/Loved/);
+  assert.equal(ranked.length,2);
+  assert.deepEqual(discovery.signalGenres(library),['Drama','Action']);
+  assert.equal(discovery.rankPicks([], [{id:'z',priority:'high',status:'planned'}])[0].reason,'High on your list');
+});
+
+async function moduleUrl(name) {
+  let code=await readFile(new URL('../services/'+name+'.ts',import.meta.url),'utf8');
+  for (const [,dep] of code.matchAll(/^import (?!type ).* from '\.\/([\w-]+)'/gm)) {
+    code=code.replace("from './"+dep+"'", "from '"+await moduleUrl(dep)+"'");
+  }
+  return url(code);
+}
+const {backlog,shortlist,cataloguePicks}=await import(await moduleUrl('backlog'));
+
+test('remaining time counts progress, skipped filler and cached VN estimates but never treats logged hours as length',()=>{
+  const rows=backlog([
+    {id:'1',title:'Series',status:'watching',watchedEpisodes:3,totalEpisodes:10,durationMinutes:24,skippedAnimeFiller:'2,5-6'},
+    {id:'2',title:'Ongoing',status:'planning',totalEpisodes:10,durationMinutes:24,nextAiringEpisode:{episode:5}},
+    {id:'v3',title:'Novel',status:'on_hold',watchedEpisodes:75,vnPlaytimeHours:9},
+    {id:'game:steam:9',title:'Game',status:'playing',playtimeMinutes:379},
+    {id:'manga:5',title:'Book',status:'reading',readingTimeHours:2,totalEpisodes:49},
+    {id:'game:steam:10',status:'planned',linkedVnId:'v3'},
+    {id:'4',status:'planned',hiddenFromStats:true},
+    {id:'5',status:'completed'},{id:'6',status:'dropped'}
+  ],{v3:{key:'v3',title:'Novel',estimatedLengthMinutes:240}});
+  assert.equal(rows.length,5);
+  assert.deepEqual(shortlist(rows,'','','short',120,[]).map(r=>r.minutes),[60,120]);
+  assert.deepEqual(shortlist(rows,'','watching','short',120,[]).map(r=>r.id),['1']);
+  assert.equal(shortlist(rows,'vn','paused','match',60,['v3']).length,0);
+  assert.equal(shortlist(rows,'game','watching','recent',0,[])[0].minutes,null);
+  assert.equal(shortlist(rows,'manga','','old',0,[])[0].minutes,null);
+});
+
+test('discover uses cached developers and excludes duplicates, saved aliases and private signals',()=>{
+  const source={id:'v1',title:'Loved story',favorite:true,status:'completed',notes:'secret'};
+  const candidate={id:'v2',title:'Other story',developers:[{name:'Studio A'}]};
+  const nodes={v1:{key:'v1',title:source.title,developers:[{name:'Studio A'}]},
+    'anilist:22':{key:'anilist:22',title:'Alias',aliases:['kitsu:33']}};
+  const picks=cataloguePicks([source,{id:'33',status:'planned'}],
+    [candidate,candidate,{...candidate,id:'anilist:22'}],nodes);
+  assert.equal(picks.length,1);
+  assert.equal(picks[0].item,candidate);
+  assert.match(picks[0].reason,/Studio A.*Loved story/);
+  assert.doesNotMatch(picks[0].reason,/secret/);
+  assert.equal(cataloguePicks([{...source,hiddenFromStats:true}],[candidate],nodes).length,0);
+});
+
+test('priority, cross-media series, genre penalties and sparse libraries keep the full backlog usable',()=>{
+  const rows=backlog([
+    {id:'v1',title:'Story',franchiseName:'Universe',status:'completed',score:9.5},
+    {id:'1',title:'Show',status:'planned',genres:['Drama']},
+    {id:'2',title:'Abandoned',status:'dropped',genres:['Drama']},
+    {id:'game:steam:123',title:'Game',status:'planned',franchiseName:'Universe'},
+    {id:'3',title:'New',status:'planned',priority:'high'},
+    {id:'4',title:'Untimed',status:'planned'}
+  ],{});
+  assert.deepEqual(rows.map(r=>r.title),['Game','New','Untimed','Show']);
+  assert.match(rows[0].reason,/Universe.*Story.*9.5/);
+  assert.equal(rows[3].reason,'');
+  assert.deepEqual(backlog([],{}),[]);
+});
+
+test('offline copies are opt-in, account-scoped and limited to display fields',async()=>{
+  const store=new Map();
+  const storage={getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)};
+  const code=await readFile(new URL('../services/offline.ts',import.meta.url),'utf8');
+  const {readCopy,storeCopy,forgetCopy}=new Function('localStorage','profileEntry','profileProgress',
+    compile(code.replace(/^import .*$/gm,'').replace(/^export /gm,''))+';return {readCopy,storeCopy,forgetCopy};')(storage,profile.profileEntry,profile.profileProgress);
+  assert.equal(readCopy('a'),null);
+  storeCopy('a',[
+    {id:'v3',title:'Story',watchedEpisodes:80,status:'reading',notes:'private',vnJournal:{},moments:['private'],personalTags:['private']},
+    {id:'game:steam:12',title:'Game',playtimeMinutes:120,status:'playing',steamId:'private'},
+    {id:'game:steam:13',title:'Linked',linkedVnId:'v3'},
+    {id:'4',title:'Hidden',hiddenFromStats:true},
+  ]);
+  assert.equal(readCopy('b'),null);
+  const rows=readCopy('a').rows;
+  assert.deepEqual(rows.map(r=>r.progress),['2h played','80% read']);
+  assert.deepEqual(Object.keys(rows[1]).sort(),['medium','progress','score','status','title']);
+  assert.doesNotMatch(JSON.stringify(rows),/private|Linked|Hidden/);
+  forgetCopy('a');
+  assert.equal(readCopy('a'),null);
+  storage.getItem=()=>'{';
+  assert.equal(readCopy('a'),null);
+});
+
+test('large library search and counts include entries beyond the initial batch',()=>{
+  const rows=Array.from({length:5000},(_,i)=>({id:String(i),title:'Story '+i,status:i%2?'completed':'watching'}));
+  assert.equal(home.libraryStatusCounts(rows).completed,2500);
+  assert.equal(profile.profileLibrary(rows,'all','completed','Story 4999').items[0].id,'4999');
+  assert.equal(rows[0].id,'0');
+});

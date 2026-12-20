@@ -1,3 +1,5 @@
+import { animeGame } from '../server/steam-media.mjs';
+import { recordHistory } from './steam-history';
 import { getAuth } from 'firebase/auth';
 import { arrayRemove, arrayUnion, setDoc, collection, doc, getDocFromServer, getDocsFromServer, query, runTransaction, where, type Firestore } from 'firebase/firestore';
 import { gameTitle } from './game-catalogue';
@@ -5,7 +7,7 @@ import { sharedGames, type GameLog } from './game-library';
 import { mergeSteamPlaytime, totalSteamPlaytime } from './steam-playtime';
 import { readVnJournal, vnJournalFields, vnTotals, vnTrackedMinutes } from './vn-journal';
 
-export type SteamGame = { appId: number; title: string; minutes: number };
+export type SteamGame = { novelId?: string; appId: number; title: string; minutes: number };
 export type SteamConnection = {
   steamId: string;
   link: string;
@@ -20,6 +22,9 @@ export type SteamConnection = {
   lease?: { id: string; expires: number };
 };
 export const steamSyncInterval = 6 * 60 * 60_000;
+export function nextSteamSync(connection: SteamConnection) {
+  return Math.max((connection.lastSyncAt || 0) + steamSyncInterval, connection.retryAfter || 0, connection.lease?.expires || 0);
+}
 const steamConfigDoc = import.meta.env.VITE_DEPLOY_ENV === 'preview' ? 'steam-connection-preview' : 'steam-connection';
 const root = (appId: string, uid: string) => `artifacts/${appId}/privateUsers/${uid}/journal`;
 export const steamConnectionRef = (db: Firestore, appId: string, uid: string) => doc(db, root(appId, uid), steamConfigDoc);
@@ -96,7 +101,7 @@ const steamVisualNovelIds: Partial<Record<number, string>> = {
 export const steamVisualNovelId = (appId: number, connection?: SteamConnection) =>
   connection?.novelLinks?.[appId] || steamVisualNovelIds[appId];
 export const steamImportGames = (games: SteamGame[], connection?: SteamConnection) =>
-  games.filter(game => !steamVisualNovelId(game.appId, connection));
+  games.filter(game => !game.novelId && !steamVisualNovelId(game.appId, connection) && animeGame(game));
 const steamNovelRef = (db: Firestore, appId: string, uid: string, id: string) => doc(db, `artifacts/${appId}/public/data/users/${uid}/animeList`, id);
 
 export type NovelChoice = { id: string; title: string; minutes: number; revision: number; steamApp?: number; steamId?: string; override?: boolean };
@@ -121,7 +126,7 @@ export function suggestNovels(rows: SteamGame[], choices: NovelChoice[], connect
   }
   const suggestions = new Map<number, string>();
   for (const row of rows) {
-    const id = existing.get(row.appId) || steamVisualNovelId(row.appId, connection) || catalogue[row.appId] || names.get(key(row.title));
+    const id = existing.get(row.appId) || steamVisualNovelId(row.appId, connection) || row.novelId || catalogue[row.appId] || names.get(key(row.title));
     if (id) suggestions.set(row.appId, id);
   }
   return suggestions;
@@ -281,7 +286,7 @@ export async function syncSteamGames(db: Firestore, appId: string, uid: string, 
     const saved = new Map(current.docs.map(item => [item.id, item.data() as GameLog] as const));
     const changes = [...byApp].filter(([id, row]) => {
       const existing = saved.get(id);
-      if (existing?.linkedVnId) return false;
+      if (existing?.linkedVnId || (existing?.steamPlaytime?.steamId === connection.steamId && existing.steamPlaytime.minutes > row.minutes)) return false;
       return selected ? existing?.steamPlaytime?.steamId !== connection.steamId || existing.steamPlaytime.minutes !== row.minutes
         : existing && existing.steamPlaytime?.minutes !== row.minutes;
     });
@@ -289,17 +294,18 @@ export async function syncSteamGames(db: Firestore, appId: string, uid: string, 
     let changed = 0;
     for (let offset = 0; offset < changes.length; offset += 120) {
       const batch = changes.slice(offset, offset + 120);
-      changed += await runTransaction(db, async transaction => {
+      const result = await runTransaction(db, async transaction => {
         const linked = (await transaction.get(connectionRef)).data() as SteamConnection | undefined;
         if (linked?.lease?.id !== lease.id) throw new Error('The Steam connection changed. Review the import again.');
         const originals = await Promise.all(batch.map(([id]) => transaction.get(doc(journal, id))));
+        const deltas: { id: string; minutes: number }[] = [];
         let count = 0;
         originals.forEach((snapshot, index) => {
           const currentLog = snapshot.data() as GameLog | undefined;
           const [id, row] = batch[index];
           if (currentLog?.linkedVnId) return;
           if (!selected && currentLog?.steamPlaytime?.steamId !== connection.steamId) return;
-          if (currentLog?.steamPlaytime?.steamId === connection.steamId && currentLog.steamPlaytime.minutes === row.minutes) return;
+          if (currentLog?.steamPlaytime?.steamId === connection.steamId && currentLog.steamPlaytime.minutes >= row.minutes) return;
           const source = mergeSteamPlaytime(connection.steamId, row.minutes, currentLog?.steamPlaytime, currentLog?.playtimeMinutes);
           const updatedAt = Math.max(Date.now(), (currentLog?.updatedAt || 0) + 1);
           const playtimeMinutes = totalSteamPlaytime(source);
@@ -312,15 +318,21 @@ export async function syncSteamGames(db: Firestore, appId: string, uid: string, 
             // Coupled with the private write. Never publish the Steam identity, source, or notes.
             transaction.update(doc(sharedGames(db, appId, uid), id), { playtimeMinutes, updatedAt });
           }
+          if (!selected && !currentLog.hiddenFromStats && source.mode !== 'manual') {
+            deltas.push({ id, minutes: row.minutes - currentLog.steamPlaytime.minutes });
+          }
           count++;
         });
-        return count;
+        return { count, deltas };
       });
+      changed += result.count;
+      recordHistory(uid, result.deltas);
     }
     for (let start = 0; start < novels.length; start += 120) {
       const batch = novels.slice(start, start + 120);
       const refs = batch.map(row => steamNovelRef(db, appId, uid, steamVisualNovelId(row.appId, activeLease)));
-      await runTransaction(db, async transaction => {
+      const committed = await runTransaction(db, async transaction => {
+        const deltas: { id: string; minutes: number }[] = [];
         const [linked, ...originals] = await Promise.all([connectionRef, ...refs].map(ref => transaction.get(ref)));
         if (linked.data()?.lease?.id !== lease.id) throw new Error('The Steam connection changed. Review the import again.');
         originals.forEach((snapshot, index) => {
@@ -330,9 +342,14 @@ export async function syncSteamGames(db: Firestore, appId: string, uid: string, 
           const journal = readVnJournal(entry);
           const existing = journal.steamPlaytime;
           if (existing?.steamId !== connection.steamId || existing.appId !== row.appId || existing.minutes > row.minutes || vnSteamIsCurrent(entry, journal, row)) return;
+          if (existing.include && !entry.hiddenFromStats && row.minutes > existing.minutes) {
+            deltas.push({ id: steamVisualNovelId(row.appId, activeLease), minutes: row.minutes - existing.minutes });
+          }
           transaction.update(snapshot.ref, steamNovelFields(entry, connection.steamId, row));
         });
+        return deltas;
       });
+      recordHistory(uid, committed);
     }
     completed = true;
     return changed;
@@ -341,8 +358,59 @@ export async function syncSteamGames(db: Firestore, appId: string, uid: string, 
       const current = (await transaction.get(connectionRef)).data() as SteamConnection | undefined;
       if (current?.lease?.id !== lease.id) return;
       transaction.update(connectionRef, completed
-        ? { lease: null, lastSyncAt: Date.now(), retryAfter: 0, imported: true, libraryFingerprint: fingerprint }
+        ? { lease: null, ...(!selected || !current.imported ? { lastSyncAt: Date.now() } : {}), retryAfter: 0, imported: true, libraryFingerprint: fingerprint }
         : { lease: null, retryAfter: Date.now() + 60 * 60_000 });
     });
   }
+}
+
+// Never infer removal from a missing Steam response. Check the saved import itself.
+export type OldImport = GameLog & { id:string };
+export function outdatedImport(row:OldImport, connection:SteamConnection, releases:Record<string,string>) {
+  const appId = Number(/^game:steam:([1-9]\d*)$/.exec(row.id)?.[1]);
+  return Number.isSafeInteger(appId) && row.mediaType==='game' && row.steamPlaytime?.steamId===connection.steamId &&
+    !row.linkedVnId && !connection.visualNovels?.includes(appId) && !steamVisualNovelId(appId,connection) &&
+    !releases[appId] && !animeGame({appId,title:row.title});
+}
+
+export async function reviewOldImports(db:Firestore, appId:string, uid:string, connection:SteamConnection, releases:Record<string,string>) {
+  const journal=collection(db,root(appId,uid));
+  const result=await getDocsFromServer(query(journal,where('steamPlaytime.steamId','==',connection.steamId)));
+  return result.docs.map(doc=>({...doc.data(),id:doc.id} as OldImport))
+    .filter(row=>outdatedImport(row,connection,releases))
+    .sort((a,b)=>a.title.localeCompare(b.title));
+}
+
+export function untouchedImport(row:OldImport) {
+  const source=row.steamPlaytime;
+  return source?.mode==='steam' && source.manualMinutes===0 && source.minutes===row.playtimeMinutes &&
+    row.status===(source.minutes ? 'paused' : 'planned') && row.platform==='Steam' && !row.score && !row.notes &&
+    !row.moments?.length && !row.completedAt && !row.franchiseName && !row.shareOnProfile && !row.hiddenFromStats;
+}
+
+export async function removeOldImports(db:Firestore, appId:string, uid:string, connection:SteamConnection,
+  selected:OldImport[], releases:Record<string,string>) {
+  const journal=collection(db,root(appId,uid));
+  let removed=0;
+  for (let i=0;i<selected.length;i+=30) {
+    const batch=selected.slice(i,i+30);
+    removed+=await runTransaction(db,async tx=>{
+      const current=(await tx.get(steamConnectionRef(db,appId,uid))).data() as SteamConnection | undefined;
+      if (!current || current.link!==connection.link || current.steamId!==connection.steamId || (current.lease?.expires || 0)>Date.now())
+        throw new Error('Steam changed or is syncing. Review older imports again.');
+      const docs=await Promise.all(batch.map(row=>tx.get(doc(journal,row.id))));
+      let count=0;
+      docs.forEach((snapshot,index)=>{
+        const data=snapshot.data() as GameLog | undefined;
+        const reviewed=batch[index];
+        if (!data || data.updatedAt!==reviewed.updatedAt || data.title!==reviewed.title ||
+          !outdatedImport({...data,id:snapshot.id},current,releases)) return;
+        tx.delete(snapshot.ref);
+        if (data.shareOnProfile) tx.delete(doc(sharedGames(db,appId,uid),snapshot.id));
+        count++;
+      });
+      return count;
+    });
+  }
+  return removed;
 }

@@ -45,8 +45,8 @@ assert.doesNotMatch(shellStyle.match(/@keyframes anilog-page-enter[\s\S]+?(?=@ke
 assert.match(app, /guestMode \? \['search'\] : \['home', 'search', 'social', 'stats'\]/);
 assert.match(app, /navItem === 'stats' && <StatsIcon/);
 assert.match(app, /onClick=\{\(\) => setPage\(navItem\)\}/);
-assert.match(app, /<MouseTrail themeId=\{themeId\} active=\{showTrail && !reducedMotion\}/);
-assert.match(app, /<StarField active=\{showAmbient && !reducedMotion\}/);
+assert.match(app, /<MouseTrail themeId=\{themeId\} active=\{showTrail && !surface\.black && !reducedMotion\}/);
+assert.match(app, /<StarField active=\{showAmbient && !surface\.black && !reducedMotion\}/);
 assert.match(app, /setShowTrail, setPage, sidebarCollapsed, setSidebarCollapsed, density, setDensity, showQuickTip, setShowQuickTip/);
 assert.match(app, /flex-grow min-w-0 w-full container mx-auto p-4 pb-32 z-10/);
 assert.match(app, /case "schedule": return <SchedulePage/);
@@ -118,10 +118,10 @@ const mobileMenu = () => find(render(), element => element.props.id === 'header-
 const trigger = find(render(), element => element.props['aria-label'] === 'More tools')[0];
 trigger.props.onClick();
 assert.equal(open, true);
-for (const [index, expected] of ['schedule', 'notifications'].entries()) {
+for (const [index, expected] of ['commands', 'schedule', 'notifications'].entries()) {
   open = true;
   const actions = find(mobileMenu(), element => element.type === 'button');
-  assert.equal(actions.length, 2);
+  assert.equal(actions.length, 3);
   actions[index].props.onClick();
   assert.equal(open, false, 'menu closes after an action');
   assert.equal(calls.at(-1), expected);
@@ -139,7 +139,8 @@ listeners.get('pointerdown')({ target: 'outside' });
 assert.equal(open, false);
 open = true;
 const guestMenu = find(render(true), element => element.props.id === 'header-tools-menu')[0];
-assert.equal(find(guestMenu, element => element.type === 'button').length, 1, 'guests cannot access notifications');
+assert.equal(find(guestMenu, element => element.type === 'button').length, 2, 'guests can search and see the schedule');
+assert.ok(!JSON.stringify(guestMenu).includes('Notifications'), 'guests cannot access notifications');
 cleanup?.();
 assert.equal(listeners.size, 0, 'menu listeners are cleaned up');
 console.log('Official shell, mobile menu, and preview safety contracts passed (no Git history required).');

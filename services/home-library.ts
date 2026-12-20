@@ -27,6 +27,6 @@ export function normalizeSavedViews(value: unknown) {
 }
 
 export function libraryStatusCounts(entries: any[], media = 'all') {
-  return profileLibrary(entries, media).counts;
+  return profileLibrary(entries, media, 'all', '', 'none').counts;
 }
 

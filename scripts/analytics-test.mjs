@@ -99,23 +99,30 @@ const insightTree = ts.createSourceFile('StatsInsights.tsx', insightUI, ts.Scrip
 const insightBody = insightTree.statements.filter(node => !ts.isImportDeclaration(node)).map(node => node.getText(insightTree).replace(/^export /, '')).join('\n');
 const insightBindings = { React, ...helpers, ...insights, ArrowUpRight: icons.ArrowUpRight, Star: icons.Star, useMemo: React.useMemo, useState: React.useState };
 const insightViews = new Function(...Object.keys(insightBindings), `${compile(insightBody)}\nreturn {StatsRatings};`)(...Object.values(insightBindings));
+const asModule = code => 'data:text/javascript;base64,' + Buffer.from(code).toString('base64');
+const journalUrl = asModule(compile(await readFile(new URL('../services/vn-journal.ts',import.meta.url),'utf8')));
+const historyLogic = await import(asModule(compile(await readFile(new URL('../services/stats-history.ts',import.meta.url),'utf8'))
+  .replace("from './analytics'", "from '"+analyticsUrl+"'").replace("from './franchises'", "from '"+franchiseUrl+"'").replace("from './vn-journal'", "from '"+journalUrl+"'")));
+const historyUI = await readFile(new URL('../features/StatsHistory.tsx',import.meta.url),'utf8');
+const historyBindings = { React, ...helpers, ...historyLogic, useEffect:React.useEffect, useState:React.useState, useMemo:React.useMemo };
+const historyViews = new Function(...Object.keys(historyBindings),compile(historyUI.replace(/^import .*$/gm,'').replace(/^export /gm,''))+'\nreturn { StatsTimeline, StatsPatterns };')(...Object.values(historyBindings));
 function render(tab, format = 'all', data = entries, { editableGroups = true, preferences } = {}) {
   let index = 0;
   const state = { 1: tab, ...(format ? { 3: format } : {}) };
   const iconBindings = Object.fromEntries(dashboardSource.match(/import \{([^}]+)\} from 'lucide-react'/)[1].split(',').map(name => name.trim()).map(name => [name, icons[name]]));
-  const binding = { React, ...helpers, ...iconBindings, useFranchiseCatalogue: () => ({ catalogue: {}, state: { loading: false, done: 0, total: data.length }, retry() {} }), useEffect() {}, useMemo: callback => callback(), useState: initial => [Object.hasOwn(state, index) ? state[index++] : (index++, typeof initial === 'function' ? initial() : initial), () => {}], localStorage: { getItem: key => key === 'anilog:stats-view:test' ? JSON.stringify(preferences) : '{}' } };
+  const binding = { React, FranchiseMap: ({groups})=>React.createElement("div",{"data-franchise-map":groups.length}), ...helpers, ...iconBindings, useFranchiseCatalogue: () => ({ catalogue: {}, state: { loading: false, done: 0, total: data.length }, retry() {} }), useEffect() {}, useMemo: callback => callback(), useState: initial => [Object.hasOwn(state, index) ? state[index++] : (index++, typeof initial === 'function' ? initial() : initial), () => {}], localStorage: { getItem: key => key === 'anilog:stats-view:test' ? JSON.stringify(preferences) : '{}' } };
   const js = compile(body).replace(/export \{\};?/, '');
-  Object.assign(binding, insightViews);
+  Object.assign(binding, insightViews, historyViews);
   const Dashboard = new Function(...Object.keys(binding), `${js}\nreturn AnalyticsDashboard;`)(...Object.values(binding));
   return renderToStaticMarkup(React.createElement(Dashboard, { entries: data, userId: 'test', editableGroups, onSelect() {} }));
 }
 test('all analytics tabs render real fixture and empty states without invalid numbers', () => {
-  for (const tab of ['overview', 'ratings', 'franchises', 'timeline']) for (const data of [entries, []]) {
+  for (const tab of ['overview', 'ratings', 'franchises', 'timeline', 'patterns']) for (const data of [entries, []]) {
     const html = render(tab, 'all', data); assert.ok(!/NaN|Infinity/.test(html)); assert.match(html, /Counting &amp; estimates/);
   }
   assert.match(render('overview'), /stats-score-chart/);
   assert.match(render('overview'), /stats-status-ribbon/);
-  assert.match(render('overview'), /stats-time-tile/);
+  for (const tab of ['overview','franchises']) assert.match(render(tab), /data-franchise-map/);
   assert.match(render('overview'), /class="stats-media"/);
   assert.match(render('franchises'), /Edit group for Story/);
   assert.match(render('timeline'), /Completion year/);
@@ -174,7 +181,7 @@ test('hidden games leave every stats view and only owners get restore controls',
   const hidden = { id: 'game:steam:123', title: 'Private game', hiddenFromStats: true,
     mediaType: 'game', status: 'completed', score: 10, playtimeMinutes: 1000, completedAt: '2025-04-01' };
   assert.deepEqual(analyze([...entries, hidden]), analyze(entries));
-  for (const tab of ['overview', 'ratings', 'timeline', 'franchises']) {
+  for (const tab of ['overview', 'ratings', 'timeline', 'franchises', 'patterns']) {
     assert.doesNotMatch(render(tab, 'game', [hidden], { editableGroups: false }), /Private game|Restore|Hide from Stats/);
   }
   assert.match(render('franchises', 'all', [hidden]), /Restore/);
@@ -228,4 +235,146 @@ test('linked Steam VNs use the same single total for owners and visitors', () =>
       assert.equal(stats.groups[0].entries.length, 1);
     }
   }
+});
+
+const explorerCode = compile(await readFile(new URL('../services/franchise-explorer.ts', import.meta.url), 'utf8'))
+  .replace("from './analytics'", `from '${analyticsUrl}'`).replace("from './franchises'", `from '${franchiseUrl}'`);
+const { exploreGroup, mapGroups } = await import('data:text/javascript;base64,' + Buffer.from(explorerCode).toString('base64'));
+
+test('explorer uses saved identities, reversible links and only confirmed catalogue discoveries', () => {
+  const catalogue = Object.fromEntries(Array.from({ length: 7 }, (_,i) => {
+    const key = 'anilist:' + (i+1);
+    return [key, { key, title: 'Story ' + (i+1), year: 2000+i }];
+  }));
+  catalogue['anilist:1'].aliases = ['kitsu:55'];
+  catalogue['anilist:1'].relations = ['SEQUEL','ADAPTATION','PREQUEL','OTHER','SIDE_STORY','PARENT'].map((type,i) =>
+    ({ type, key:'anilist:'+(i+2), official:i!==4 }));
+  catalogue['anilist:3'].type = 'MANGA';
+  const library = [
+    { id:'55', title:'Story 1', score:8.5 }, { id:'anilist:2', title:'Story 2', score:12 },
+    { id:'anilist:4', title:'Hidden', hiddenFromStats:true }, { id:'anilist:7', title:'Moved', franchiseName:'Other' }
+  ];
+  const stats = analyze(library,{},false,{catalogue});
+  const group = stats.groups.find(g=>g.entries.some(e=>e.id==='55'));
+  const { rows, rated, related } = exploreGroup(group,catalogue,library);
+  assert.equal(rows.length,2);
+  assert.equal(rows[0].year,2000);
+  assert.equal(rows[1].edges[0].label,'Prequel');
+  assert.equal(rows[1].edges[0].entry.id,'55');
+  assert.deepEqual(related.map(r=>r.url),['https://anilist.co/manga/3']);
+  assert.deepEqual(rated.map(r=>r.score),[8.5]);
+});
+
+test('map shares stats time across media and filters by valid finish year without changing totals', () => {
+  const library = [...entries, { id:'game:steam:45', title:'Game', playtimeMinutes:90, status:'completed', completedAt:'2026-09-09', score:7.5 }]
+    .map(e=>({...e, franchiseName:'Together'}));
+  const { groups, times, minutes } = analyze(library, {}, true);
+  assert.equal(mapGroups(groups,times,'','time')[0].value,minutes);
+  assert.equal(mapGroups(groups,times,'2026','completed')[0].value,2);
+  assert.equal(mapGroups(groups,times,'2026','rating')[0].value,8);
+  assert.equal(mapGroups(groups,times,'2026','time')[0].value,times['1'].minutes+90);
+  assert.deepEqual(mapGroups(groups,times,'2018','time'),[]);
+  assert.equal(groups[0].entries.length,library.length);
+});
+
+test('VNDB connections distinguish official sequels and same-universe titles from unofficial links', () => {
+  const catalogue = {v1:{key:'v1',title:'Original',relations:[{key:'v2',type:'seq',official:true},{key:'v3',type:'set',official:true},{key:'v4',type:'seq',official:false}]}};
+  for(const key of ['v2','v3','v4']) catalogue[key]={key,title:key};
+  const library=[{id:'v1',title:'Original',vnPlaytimeHours:10}];
+  const group=analyze(library,{},false,{catalogue}).groups[0];
+  assert.deepEqual(exploreGroup(group,catalogue,library).related.map(r=>r.label),['Sequel','Same universe']);
+});
+
+test('timeline separates private events from shared dates and keeps missing dates undated', () => {
+  const vn = {id:'v44', title:'Novel', status:'completed',startedAt:'2024-02-29',completedAt:'2024-03-01',
+    vnJournal:{ version:1,runs:[{id:'run',sessions:[{id:'s',date:'2024-02-29',minutes:30}]}]}};
+  const library = [vn,{...vn,id:'v45',title:'Secret',hiddenFromStats:true},
+    {id:'2',title:'Undated',status:'completed',completedAt:'2025-02-29',updatedAt:Date.now()}];
+  const observations = ['v44','v45','deleted'].map(id=>({id,day:'2024-03-01',minutes:60}));
+  const owner = historyLogic.timeline(library,true,observations);
+  assert.equal(owner.total,1);
+  assert.deepEqual(owner.undated.map(entry=>entry.title),['Undated']);
+  assert.deepEqual(owner.months.flatMap(([,rows])=>rows.map(r=>r.kind)),['Finished','Steam','Started','Session']);
+  const publicData = historyLogic.timeline(library,false,observations);
+  assert.deepEqual([...publicData.days.values()],[1,1]);
+  assert.equal(publicData.months[0][1][0].milestone,1);
+  assert.doesNotMatch(render('timeline','all',library,{editableGroups:false}),/Steam history|Reading session|Secret/);
+});
+
+test('insights pair direct adaptations once, respect hidden records and skip unknown runtimes', () => {
+  const catalogue = {
+    'anilist:11':{key:'anilist:11',type:'MANGA',title:'Original',year:1999,relations:[{key:'anilist:12',type:'ADAPTATION'}]},
+    'anilist:12':{key:'anilist:12',title:'Show',year:2001,averageScore:70,popularity:5000,relations:[{key:'anilist:11',type:'SOURCE'}]},
+  };
+  const library = [
+    {id:'manga:11',title:'Original',score:7,status:'completed'},
+    {id:'anilist:12',title:'Show',score:8.5,status:'completed',startedAt:'2024-02-28',completedAt:'2024-03-01'},
+    {id:'1',title:'Later',status:'planned',durationMinutes:20,totalEpisodes:8,watchedEpisodes:2},
+    {id:'2',title:'Unknown',status:'planned'},
+    {id:'3',title:'Hidden',status:'planned',durationMinutes:30,totalEpisodes:40,hiddenFromStats:true}
+  ];
+  const result = historyLogic.patterns(library,analyze(library,{},false,{catalogue}),catalogue);
+  assert.equal(result.pairs.length,1);
+  assert.equal(result.pairs[0][0].title,'Original');
+  assert.deepEqual(result.eras.map(([era])=>era),[2000,1990]);
+  assert.equal(result.gems[0].gap,1.5);
+  assert.equal(result.spans[0].days,3);
+  assert.deepEqual([result.plans,result.estimated,result.backlog],[2,1,120]);
+});
+
+const wrappedLogic = new Function('analyticsMedia','entryId','statusOf','validCompletionDate','mean','rating','timeline',
+  compile((await readFile(new URL('../services/wrapped.ts',import.meta.url),'utf8')).replace(/^import .*$/gm,'').replace(/^export /gm,''))+
+  '\nreturn {priorPeriod,cutoff,datedLibrary,recap};')(helpers.analyticsMedia,helpers.entryId,helpers.statusOf,helpers.validCompletionDate,historyLogic.mean,historyLogic.rating,historyLogic.timeline);
+
+test('Wrapped compares matching calendar spans and caps leap days and shorter months',()=>{
+  const {priorPeriod,cutoff}=wrappedLogic;
+  assert.equal(priorPeriod('2025-01'),'2024-12');
+  assert.equal(cutoff('2024','2024-02-29'),'2023-02-28');
+  assert.equal(cutoff('2024-03','2024-03-31'),'2024-02-29');
+  assert.equal(cutoff('2025-05','2025-05-31'),'2025-04-30');
+  assert.equal(cutoff('2026-01','2026-01-01'),'2025-12-01');
+  assert.match(render('overview'),/Wrapped/);
+  assert.doesNotMatch(render('overview','all',entries,{editableGroups:false}),/Wrapped/);
+});
+
+test('Wrapped keeps sync increases separate from sessions and omits future, undated, linked and hidden finishes',()=>{
+  const today='2024-03-05';
+  const novel={id:'v3',title:'Novel',status:'completed',favorite:true,score:8.5,startedAt:'2024-02-29',completedAt:'2024-03-01',
+    vnJournal:{version:1,runs:[{id:'run',sessions:[{id:'s',date:'2024-02-29',minutes:25}]}]}};
+  const game={id:'game:steam:1',title:'Game',status:'completed',playtimeMinutes:5500,completedAt:'2024-03-02'};
+  const library=[novel,game,{...game,id:'game:steam:2',linkedVnId:'v3'},{...game,id:'hidden',hiddenFromStats:true},
+    {...game,id:'future',completedAt:'2024-04-05'},{...game,id:'missing',completedAt:'2023-02-29'},
+    {...game,id:'earlier',completedAt:'2023-03-04'},{...game,id:'later',completedAt:'2023-03-06'}];
+  const history=[game.id,'hidden','v3','deleted'].map(id=>({id,minutes:30,day:'2024-03-03'}));
+  const {events,missing}=wrappedLogic.datedLibrary(library,history,today);
+  const result=wrappedLogic.recap(events,'2024',today,analyze(library));
+  assert.equal(missing,1);
+  assert.equal(result.now.finished.length,2);
+  assert.equal(result.before.finished.length,1);
+  assert.equal(result.now.starts,1);
+  assert.equal(result.now.days,3);
+  assert.equal(result.now.streak,3);
+  assert.equal(result.now.peak[0],'2024-02-29');
+  assert.equal(result.now.best.month,'2024-03');
+  assert.equal(result.now.average,8.5);
+  assert.equal(result.now.steamMinutes,60);
+  assert.equal(result.now.sessionMinutes,25);
+  assert.equal(result.discovery,novel);
+  assert.equal(result.biggest,game);
+  assert.equal(result.total,4);
+  assert.equal(result.next,10);
+  assert.equal(wrappedLogic.recap(events,'2024-01',today,analyze(library)).now.activity,0);
+});
+
+test('Wrapped awards dated milestones once, carries progress forward and honors custom groups',()=>{
+  const library=Array.from({length:26},(_,i)=>({id:String(i+1),status:'completed',title:'Film '+i,
+    franchiseName:'Collection',durationMinutes:90,totalEpisodes:1,completedAt:i<9?'2023-12-30':'2024-01-01'}));
+  const {events}=wrappedLogic.datedLibrary(library,[],'2024-12-31');
+  const result=wrappedLogic.recap(events,'2024-01','2024-12-31',analyze(library));
+  assert.deepEqual(result.milestones.map(e=>e.milestone),[10,25]);
+  assert.equal(result.next,50);
+  assert.equal(result.groups[0].group.name,'Collection');
+  assert.equal(result.groups[0].time,17*90);
+  assert.equal(result.now.rated,0);
+  assert.equal(result.now.best,undefined);
 });

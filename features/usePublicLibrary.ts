@@ -4,9 +4,11 @@ import { publicLibraryEntry, type SharedFillerSelection } from '../services/prof
 
 export function usePublicLibrary(db: any, appId: string, uid: string) {
   const [error, setError] = useState('');
+  const [catalogue, setCatalogue] = useState<{ uid: string; owner:any[]; entries: any[] } | null>(null);
   const [filler, setFiller] = useState<{ uid: string; byId: ReadonlyMap<string, SharedFillerSelection> } | null>(null);
   useEffect(() => {
     setError('');
+    setCatalogue(null);
     if (!db || !uid) return;
     let active = true;
     let queue = Promise.resolve();
@@ -14,7 +16,13 @@ export function usePublicLibrary(db: any, appId: string, uid: string) {
     let publishFiller = true;
     const base = `artifacts/${appId}/public/data/users/${uid}`;
     const unsubscribe = onSnapshot(collection(db, `${base}/animeList`), { includeMetadataChanges: true }, snapshot => {
-      if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+      if (!active || snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+      // Reuse the owner snapshot without forwarding notes, journals or private tags.
+      const owner:any[]=snapshot.docs.map(row=>({...row.data(),id:row.id}));
+      setCatalogue({ uid, owner, entries: owner.map(row => {
+        const { title, status, mediaType, genres, favorite, score, provider, hiddenFromStats, franchiseName, imageUrl, updatedAt, anilistId } = row;
+        return { id: row.id, title, status, mediaType, genres, favorite, score, provider, hiddenFromStats, franchiseName, imageUrl, updatedAt, anilistId };
+      }) });
       queue = queue.catch(() => {}).then(async () => {
         if (!active) return;
         if (!published) {
@@ -22,7 +30,7 @@ export function usePublicLibrary(db: any, appId: string, uid: string) {
           published = new Map(existing.docs.map(d => [d.id, d.data()]));
         }
         if (!active) return;
-        const rows = snapshot.docs.filter(d => !d.data().hiddenFromStats).map(d => ({ id: d.id, entry: { kitsuId: d.id, ...d.data() } }));
+        const rows = owner.filter(d => !d.hiddenFromStats).map(d => ({ id: d.id, entry: { kitsuId: d.id, ...d } }));
         const old = published;
         const project = (includeFiller: boolean) => new Map(rows.map(({ id, entry }) => [id, publicLibraryEntry(entry, includeFiller)]));
         const sync = async (desired: Map<string, Record<string, any>>) => {
@@ -69,8 +77,8 @@ export function usePublicLibrary(db: any, appId: string, uid: string) {
         }
         if (active) setError('');
       }).catch(() => { published = null; if (active) setError('Public library sync failed. Your private library is safe; reload to retry.'); });
-    }, () => { if (active) setError('Public library sync is unavailable.'); });
+    }, () => { if (active) {setCatalogue(null);setError('Library connection unavailable.');} });
     return () => { active = false; unsubscribe(); };
   }, [db, appId, uid]);
-  return { error, filler: db && uid && filler?.uid === uid ? filler.byId : null };
+  return { error, owner: db && uid && catalogue?.uid === uid ? catalogue.owner : null, catalogue: db && uid && catalogue?.uid === uid ? catalogue.entries : null, filler: db && uid && filler?.uid === uid ? filler.byId : null };
 }

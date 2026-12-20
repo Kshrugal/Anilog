@@ -1,7 +1,7 @@
 type Index = Record<string, string>;
 const indexes = new Map<string, Promise<Index>>();
 
-function loadIndex(name: 'ids' | 'aliases') {
+function loadIndex(name: string) {
   if (!indexes.has(name)) {
     const request = fetch('/steam-vn-' + name + '.json', { signal: AbortSignal.timeout(15000) }).then(async response => {
       if (!response.ok) throw new Error();
@@ -27,5 +27,6 @@ export async function steamVnSearch(text: string) {
   if (key.length < 4) return;
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
   const hash = Array.from(new Uint8Array(bytes, 0, 12), n => n.toString(16).padStart(2, '0')).join('');
-  return (await loadIndex('aliases'))[hash];
+  const bucket = await loadIndex('aliases-' + hash[0]).catch(() => loadIndex('aliases'));
+  return bucket[hash];
 }

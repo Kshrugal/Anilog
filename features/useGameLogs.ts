@@ -7,13 +7,16 @@ export type GameEntry = ReturnType<typeof gameTitle> & GameLog & { kitsuId: stri
 const empty: GameEntry[] = [];
 
 export function useGameLogs(db: Firestore, appId: string, uid: string | null, shared = false) {
+  const [attempt, setAttempt] = useState(0);
+  const retry = () => { setResult(null); setAttempt(value => value + 1); };
   const [result, setResult] = useState<{ uid: string; shared: boolean; entries: GameEntry[]; unavailable?: boolean } | null>(null);
   useEffect(() => {
     if (!db || !uid) return;
     const ref = shared ? sharedGames(db, appId, uid) : gameLibraryQuery(db, appId, uid);
     let loaded = false;
-    return onSnapshot(ref, { includeMetadataChanges: shared }, snapshot => {
-      if (shared && snapshot.metadata.fromCache) return;
+    return onSnapshot(ref, { includeMetadataChanges: true }, snapshot => {
+      // Acknowledgements can be metadata-only after a local write.
+      if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) { loaded=false; return; }
       if (loaded && !snapshot.docChanges().length) return;
       loaded = true;
       const entries = snapshot.docs.filter(item => !item.data().linkedVnId).map(item => {
@@ -23,6 +26,6 @@ export function useGameLogs(db: Firestore, appId: string, uid: string | null, sh
       });
       setResult({ uid, shared, entries });
     }, () => setResult({ uid, shared, entries: empty, unavailable: true }));
-  }, [appId, db, shared, uid]);
-  return result?.uid === uid && result.shared === shared ? { entries: result.entries, unavailable: Boolean(result.unavailable), loading: false } : { entries: empty, unavailable: false, loading: Boolean(db && uid) };
+  }, [appId, db, shared, uid, attempt]);
+  return result?.uid === uid && result.shared === shared ? { retry, entries: result.entries, unavailable: Boolean(result.unavailable), loading: false } : { retry, entries: empty, unavailable: false, loading: Boolean(db && uid) };
 }

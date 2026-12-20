@@ -1,3 +1,7 @@
+import { ConnectionNotice } from './features/Offline';
+import { forgetCopy } from './services/offline';
+import { categories, muted, topicFor } from './features/useSocialPreferences';
+import './features/social.css';
 import React, {
   lazy,
   Suspense,
@@ -13,8 +17,11 @@ import { createPortal } from "react-dom";
 import { useLocation, useNavigate } from "react-router-dom";
 import { getAniListMedia } from "./services/anilist";
 import { mediaDetailsCache } from "./services/media-cache";
+import { rankTitles } from './services/title-search';
 import { profileMediaType, profileProgress } from './services/profile';
 import { sharedTitleId } from './services/title-links';
+import { useDialogFocus } from './features/useDialogFocus';
+import { useSurfaceSettings } from './features/SurfaceSettings';
 import { MediaPoster } from './features/MediaPoster';
 import { fetchVnDetails } from "./services/vndb";
 import { useSteamConnection } from './features/useSteamConnection';
@@ -76,7 +83,6 @@ import {
   Users as SocialIcon,
   Dices as DiceIcon,
   Heart as HeartIcon,
-  FileText as DocumentTextIcon,
   Bell as BellIcon,
   CalendarDays as ScheduleIcon,
   Menu as MenuIcon,
@@ -309,6 +315,8 @@ export const ThemeContext = createContext({
   setBackdrop: (_value: string) => {},
   reduceEffects: false,
   setReduceEffects: (_value: boolean) => {},
+  surface: { black: false, opacity: 85, intensity: 100 },
+  setSurface: (_value: React.SetStateAction<{ black: boolean; opacity: number; intensity: number }>) => {},
   solidSurfaces: false,
   setSolidSurfaces: (_value: boolean) => {},
   setShowTrail: (show) => {},
@@ -710,7 +718,7 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
             }
         },
     };
-    const percentWidth = isVn ? progress : Math.min(100, (progress / (total || 12)) * 100);
+    const percentWidth = Math.max(0, Math.min(100, isVn ? progress : total > 0 ? progress / total * 100 : 0));
 
     const isAiring = kind === 'anime' && [status, anime.attributes?.status].some(value => value === 'current' || value === 'RELEASING');
     const airingAt = anime.nextAiringEpisode?.airingAt ?? anime.attributes?.nextAiringEpisode?.airingAt;
@@ -789,6 +797,13 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
             >
                 <MediaPoster src={image} kind={anime.mediaType === 'game' ? 'game' : undefined} className="anilog-poster-motion w-full h-full object-cover" alt={title} />
                 
+                <div className="poster-preview" aria-hidden="true">
+                    <strong>{title}</strong>
+                    <span>{[kind === 'vn' ? 'Visual novel' : kind, anime.seasonYear || anime.attributes?.seasonYear,
+                        status && String(status).replaceAll('_', ' ')].filter(Boolean).join(' · ')}</span>
+                    {status && String(status) === String(status).toLowerCase() && <span>{profileProgress(anime)}</span>}
+                    {Array.isArray(anime.genres) && <span>{anime.genres.filter(item => typeof item === 'string').slice(0, 2).join(' · ')}</span>}
+                </div>
                 <motion.div style={{ background: sheenGradient }} className="anilog-poster-sheen absolute inset-0 pointer-events-none z-20" />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent opacity-60 z-10"></div>
                 
@@ -812,23 +827,23 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
                 )}
 
                 {onQuickIncrement && (
-                    <div className="absolute inset-0 flex items-end justify-end p-2 opacity-100 [@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity [@media(hover:hover)_and_(pointer:fine)]:items-center [@media(hover:hover)_and_(pointer:fine)]:justify-center [@media(hover:hover)_and_(pointer:fine)]:bg-black/40 [@media(hover:hover)_and_(pointer:fine)]:backdrop-blur-[2px] z-30">
+                    <div className="poster-quick absolute bottom-2 right-2 opacity-100 [@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity z-30">
                          <button 
                             type="button"
                             aria-label={incrementLabel}
                             disabled={incrementPending}
                             title={incrementLabel}
                             onClick={(e) => { e.stopPropagation(); onQuickIncrement(); }}
-                            className={`w-12 h-12 rounded-full bg-white/20 backdrop-blur-md flex items-center justify-center text-white hover:bg-white/30 transition-colors border border-white/20 shadow-xl disabled:opacity-50 disabled:cursor-wait ${theme.accentText}`}
+                            className={`w-12 h-12 rounded-full bg-black/80 flex items-center justify-center text-white hover:bg-slate-800 transition-colors border border-white/20 shadow-xl disabled:opacity-50 disabled:cursor-wait ${theme.accentText}`}
                          >
                              <span aria-hidden="true" className="flex items-center gap-0.5"><PlusIcon className="h-4 w-4" /><span className="text-xs font-bold">{isVn ? '5%' : '1'}</span></span>
                          </button>
                     </div>
                 )}
 
-                {progress > 0 && (
+                {percentWidth > 0 && (
                      <div className="absolute bottom-0 left-0 right-0 h-1 bg-gray-800 z-30">
-                          <div className={`h-full ${theme.progressbar}`} style={{ width: `${percentWidth}%` }}></div>
+                          <div className={`poster-progress h-full ${theme.progressbar}`} style={{ transform: `scaleX(${percentWidth / 100})` }}></div>
                      </div>
                 )}
             </motion.div>
@@ -875,15 +890,19 @@ export function AnimeCarousel({ title, animeList = [], onAnimeClick, isKitsuList
 }
 
 // --- Global Command Palette ---
-function CommandPalette({ isOpen, onClose, setPage, setThemeId, userId }) {
+function CommandPalette({ isOpen, onClose, setPage, setThemeId, userId, library, games }) {
+    const navigate = useNavigate();
+    const [cursor, setCursor] = useState(0);
+    const dialog = useDialogFocus(onClose, false, isOpen);
     const [query, setQuery] = useState("");
     const inputRef = useRef(null);
 
     useEffect(() => {
-        if(isOpen) inputRef.current?.focus();
+        if(isOpen) { setQuery(""); setCursor(0); inputRef.current?.focus(); }
     }, [isOpen]);
 
     const filteredActions = useMemo(() => {
+        if (!isOpen) return [];
         const q = query.toLowerCase();
         const actions = [
             { id: 'home', label: 'Go to Home', icon: <HomeIcon />, action: () => setPage('home') },
@@ -901,8 +920,26 @@ function CommandPalette({ isOpen, onClose, setPage, setThemeId, userId }) {
             action: () => setThemeId(t.id)
         }));
 
-        return [...actions, ...themes].filter(a => a.label.toLowerCase().includes(q));
-    }, [query, setPage, setThemeId, userId]);
+        const commands = [...actions, ...themes].filter(a => a.label.toLowerCase().includes(q));
+        const term = query.trim();
+        if (term.length < 2) return commands;
+        const search = (value: string, scope = 'titles') => navigate('/search', { state: { term: value, scope } });
+        const matches = rankTitles(term, [...(library || []), ...games]).filter(row => row.score >= 73).slice(0,6);
+        const results = matches.map(({title:item}) => ({
+            id: 'saved-' + item.id, icon: <HomeIcon/>, label: item.title + ' · ' + item.status,
+            action: () => navigate('/search', { state: { entry: item.id, term: '', scope:'titles' } }),
+        }));
+        const scope = term.startsWith('@') && userId ? 'people' : 'titles';
+        return [{ id:'lookup', label: (scope === 'people' ? 'Find user ' : 'Search Discover for ') + term,
+            icon:<SearchIcon/>, action: () => search(scope === 'people' ? term.slice(1) : term, scope) }, ...results, ...commands, ...(['characters','franchises','studios', ...(userId && scope !== 'people' ? ['people'] : [])]).map(id=>({
+              id:'scope-'+id, label:'Search '+id+' for '+term, icon:<SearchIcon/>, action:()=>search(term,id),
+            }))];
+    }, [query, setPage, setThemeId, userId, library, games, navigate, isOpen]);
+
+    const active = Math.max(0, Math.min(cursor, filteredActions.length - 1));
+    useEffect(() => {
+      if (isOpen) document.getElementById('command-' + active)?.scrollIntoView({ block: 'nearest' });
+    }, [active, isOpen]);
 
     if (!isOpen) return null;
 
@@ -911,7 +948,7 @@ function CommandPalette({ isOpen, onClose, setPage, setThemeId, userId }) {
             <motion.div 
                 initial={{ opacity: 0, y: -6 }}
                 animate={{ opacity: 1, y: 0 }}
-                className="anilog-glass w-full max-w-lg rounded-2xl overflow-hidden"
+                ref={dialog} role="dialog" aria-modal="true" aria-label="Quick search" tabIndex={-1} className="anilog-glass w-full max-w-lg rounded-2xl overflow-hidden"
                 onClick={e => e.stopPropagation()}
             >
                 <div className="border-b border-white/10 p-4 flex items-center gap-3">
@@ -920,21 +957,30 @@ function CommandPalette({ isOpen, onClose, setPage, setThemeId, userId }) {
                         ref={inputRef}
                         type="text" 
                         value={query}
-                        onChange={e => setQuery(e.target.value)}
-                        placeholder="Type a command or search..."
+                        maxLength={100} aria-label="Search or run a command" aria-controls="command-results"
+                        onChange={e => { setCursor(0); setQuery(e.target.value); }}
+                        onKeyDown={event => {
+                          if (event.nativeEvent.isComposing || !filteredActions.length) return;
+                          if (event.key === 'Enter') { event.preventDefault(); filteredActions[active].action(); onClose(); }
+                          if (['ArrowDown','ArrowUp'].includes(event.key)) {
+                            event.preventDefault();
+                            setCursor((active + (event.key === 'ArrowDown' ? 1 : -1) + filteredActions.length) % filteredActions.length);
+                          }
+                        }}
+                        placeholder="Titles, @people or commands…"
                         className="bg-transparent w-full text-white focus:outline-none font-medium placeholder-gray-600"
                     />
                     <div className="text-xs font-mono text-gray-500 bg-white/5 px-2 py-1 rounded border border-white/5">ESC</div>
                 </div>
-                <div className="max-h-[300px] overflow-y-auto p-2">
+                <div id="command-results" className="max-h-[min(48dvh,300px)] overflow-y-auto p-2">
                     {filteredActions.map((action, i) => (
                         <button 
-                            key={action.id}
+                            key={action.id} id={'command-' + i} aria-current={i === active}
                             onClick={() => { action.action(); onClose(); }}
-                            className={`w-full flex items-center gap-3 p-3 rounded-lg hover:bg-white/5 text-left transition-colors ${i === 0 ? 'bg-white/5' : ''}`}
+                            className={`w-full flex items-center gap-3 p-3 rounded-lg hover:bg-white/5 text-left transition-colors ${i === active ? 'bg-white/10' : ''}`}
                         >
                             <span className="text-gray-400">{action.icon}</span>
-                            <span className="text-gray-200 text-sm font-medium">{action.label}</span>
+                            <span className="text-gray-200 text-sm font-medium truncate">{action.label}</span>
                         </button>
                     ))}
                     {filteredActions.length === 0 && <p className="text-gray-500 text-center py-4 text-sm">No commands found.</p>}
@@ -946,48 +992,57 @@ function CommandPalette({ isOpen, onClose, setPage, setThemeId, userId }) {
 
 // "The Oracle" Randomizer Modal
 export function DeciderModal({ list, onClose, onSelect }) {
+    const { reduceEffects } = useContext(ThemeContext);
+    const dialog = useDialogFocus(onClose);
     const [shuffling, setShuffling] = useState(true);
     const [current, setCurrent] = useState(null);
     const [winner, setWinner] = useState(null);
 
     useEffect(() => {
-        if(list.length === 0) return;
+        if (!list.length) { onClose(); return; }
+        if (reduceEffects || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            setWinner(list[Math.floor(Math.random() * list.length)]);
+            setShuffling(false);
+            return;
+        }
         
         // Shuffle Animation
         const interval = setInterval(() => {
             const random = list[Math.floor(Math.random() * list.length)];
             setCurrent(random);
-        }, 100);
+        }, 170);
 
-        // Stop after 2.5 seconds
+
         const timeout = setTimeout(() => {
             clearInterval(interval);
             const final = list[Math.floor(Math.random() * list.length)];
             setWinner(final);
             setShuffling(false);
-        }, 2500);
+        }, 1050);
 
         return () => {
             clearInterval(interval);
             clearTimeout(timeout);
         }
-    }, [list]);
+    }, [list, reduceEffects, onClose]);
 
     return (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/90 backdrop-blur-xl p-4" onClick={onClose}>
              <motion.div 
-                initial={{ scale: 0.8, opacity: 0 }}
+                ref={dialog} role="dialog" aria-modal="true" aria-label="Pick a planned title" tabIndex={-1}
+                initial={{ scale: 0.98, opacity: 0 }}
                 animate={{ scale: 1, opacity: 1 }}
-                className="w-full max-w-md bg-gray-900 border border-white/10 rounded-3xl p-8 text-center shadow-2xl overflow-hidden relative"
+                className="w-full max-w-md bg-zinc-950/85 backdrop-blur-xl border border-white/10 rounded-3xl p-8 text-center shadow-2xl max-h-[90dvh] overflow-y-auto relative"
                 onClick={e => e.stopPropagation()}
              >
                  <div className="absolute top-0 left-0 w-full h-2 bg-gradient-to-r from-blue-500 via-purple-500 to-pink-500 animate-pulse" />
                  
+                 <button aria-label="Close picker" onClick={onClose} className="absolute right-3 top-3 anilog-toolbar-icon">×</button>
                  <h3 className="text-2xl font-black text-white uppercase tracking-tighter mb-8 flex items-center justify-center gap-2">
                      <DiceIcon /> The Oracle Speaks
                  </h3>
 
-                 <div className="h-64 flex items-center justify-center mb-8 relative">
+                 <div className="min-h-80 flex items-center justify-center mb-8 relative">
                      <AnimatePresence mode="wait">
                         {shuffling && current && (
                             <motion.div 
@@ -998,20 +1053,20 @@ export function DeciderModal({ list, onClose, onSelect }) {
                                 transition={{ duration: 0.1 }}
                                 className="absolute inset-0 flex flex-col items-center justify-center"
                             >
-                                <img src={current.imageUrl} className="w-32 h-48 object-cover rounded-xl shadow-2xl mb-4 grayscale opacity-50" referrerPolicy="no-referrer" />
+                                <MediaPoster alt="" kind={current.mediaType === 'game' ? 'game' : undefined} src={current.imageUrl} className="w-32 h-48 object-cover rounded-xl shadow-2xl mb-4 grayscale opacity-50" />
                                 <h4 className="text-xl font-bold text-gray-500 truncate w-full px-4">{current.title}</h4>
                             </motion.div>
                         )}
                         {!shuffling && winner && (
                             <motion.div 
                                 key="winner"
-                                initial={{ scale: 0.5, opacity: 0 }}
+                                initial={reduceEffects ? false : { scale: 0.96, opacity: 0 }}
                                 animate={{ scale: 1, opacity: 1 }}
-                                transition={{ type: "spring", bounce: 0.5 }}
+                                transition={{ duration: 0.18 }}
                                 className="absolute inset-0 flex flex-col items-center justify-center z-10"
                             >
-                                <img src={winner.imageUrl} className="w-40 h-56 object-cover rounded-xl shadow-blue-500/50 shadow-2xl mb-4 border-2 border-white" referrerPolicy="no-referrer" />
-                                <h4 className="text-2xl font-black text-white px-4">{winner.title}</h4>
+                                <MediaPoster alt="" kind={winner.mediaType === 'game' ? 'game' : undefined} src={winner.imageUrl} className="w-40 h-56 object-cover rounded-xl shadow-blue-500/50 shadow-2xl mb-4 border-2 border-white" />
+                                <h4 className="text-2xl font-black text-white px-4 line-clamp-2 break-words">{winner.title}</h4>
                                 <p className="text-blue-400 text-sm font-bold mt-2 uppercase">Your next mission</p>
                             </motion.div>
                         )}
@@ -1025,7 +1080,7 @@ export function DeciderModal({ list, onClose, onSelect }) {
                         onClick={() => onSelect(winner)}
                         className="w-full py-4 bg-white text-black font-black uppercase tracking-widest rounded-xl hover:bg-gray-200 transition-colors"
                      >
-                         Accept Destiny
+                         View title
                      </motion.button>
                  )}
              </motion.div>
@@ -1034,37 +1089,6 @@ export function DeciderModal({ list, onClose, onSelect }) {
 }
 
 // "Captain's Log" Journal View
-export function JournalView({ list }) {
-    const notesList = list.filter(a => a.notes && a.notes.trim().length > 0);
-
-    return (
-        <div className="space-y-6">
-            <h3 className="text-xl font-black text-white flex items-center gap-2"><DocumentTextIcon /> Captain's Log</h3>
-            {notesList.length === 0 ? (
-                <div className="text-center py-10 border border-white/5 rounded-2xl bg-white/5">
-                    <p className="text-gray-500 font-medium">No log entries found.</p>
-                    <p className="text-xs text-gray-600 mt-1">Add notes to a title or game to see them here.</p>
-                </div>
-            ) : (
-                <div className="columns-1 sm:columns-2 gap-4 space-y-4">
-                    {notesList.map((item, index) => (
-                        <div key={item.kitsuId || item.id || index} className="break-inside-avoid bg-white/5 border border-white/10 rounded-2xl p-5 hover:bg-white/10 transition-colors">
-                            <div className="flex items-center gap-3 mb-3 border-b border-white/5 pb-3">
-                                <MediaPoster src={item.imageUrl} kind={item.mediaType === 'game' ? 'game' : undefined} className="w-8 h-10 object-cover rounded" alt="" />
-                                <div>
-                                    <p className="text-sm font-bold text-white line-clamp-1">{item.title}</p>
-                                    <p className="text-[10px] text-gray-500 uppercase">{new Date(item.updatedAt || Date.now()).toLocaleDateString()}</p>
-                                </div>
-                            </div>
-                            <p className="text-sm text-gray-300 italic whitespace-pre-wrap">"{item.notes}"</p>
-                        </div>
-                    ))}
-                </div>
-            )}
-        </div>
-    )
-}
-
 const loadPages = () => import('./features/Pages');
 const AuthPage = lazy(() => loadPages().then(module => ({ default: module.AuthPage })));
 const HomePage = lazy(() => loadPages().then(module => ({ default: module.HomePage })));
@@ -1088,8 +1112,9 @@ function PreviewBanner() {
   );
 }
 
-function NotificationCenter({ db, userId, onClose, setPage, openUserProfile, onOpenActivity, onReleaseNotes, notices = [], noticeError = false }) {
+function NotificationCenter({ preferences, db, userId, onClose, setPage, openUserProfile, onOpenActivity, onReleaseNotes, notices = [], noticeError = false }) {
   const [items, setItems] = useState([]);
+  const activityEnabled = !preferences?.value.disabled.includes('activity');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [following, setFollowingIds] = useState<string[] | null>(null);
@@ -1098,11 +1123,34 @@ function NotificationCenter({ db, userId, onClose, setPage, openUserProfile, onO
 
   useEffect(() => {
     if (!db || !userId) return;
-    return onSnapshot(doc(db, `artifacts/${appId}/public/data/users/${userId}`), profile => {
+    let disposed = false;
+    let stop = () => {};
+    let previous = '';
+    setItems([]);
+    setLoading(activityEnabled);
+    setError(false);
+    const stopProfile = onSnapshot(doc(db, `artifacts/${appId}/public/data/users/${userId}`), profile => {
+      if (disposed) return;
       const data = profile.data();
-      setFollowingIds(followedIds(data?.followingIds || data?.friends || []));
-    }, () => setFollowingIds(null));
-  }, [db, userId]);
+      const authors = followedIds(data?.followingIds || data?.friends || []).filter(id => id !== userId).sort();
+      setFollowingIds(authors);
+      const key = JSON.stringify(authors);
+      if (!activityEnabled || key===previous) return;
+      previous = key;
+      stop();
+      setItems([]);
+      setLoading(true);
+      stop = subscribeCommunityActivity(db, appId, userId, authors, 12, next => {
+        if (disposed || key!==previous) return;
+        setItems(next); setError(false); setLoading(false);
+      }, () => { if (!disposed && key===previous) { setError(true); setLoading(false); } });
+    }, () => {
+      if (disposed) return;
+      previous = '';
+      stop(); setItems([]); setFollowingIds(null); setError(true); setLoading(false);
+    });
+    return () => { disposed = true; stopProfile(); stop(); };
+  }, [db, userId, activityEnabled]);
 
   const followBack = async (notice: FollowNotice) => {
     if (pending) return;
@@ -1115,26 +1163,8 @@ function NotificationCenter({ db, userId, onClose, setPage, openUserProfile, onO
     } finally { setPending(null); }
   };
 
-  useEffect(() => {
-    setItems([]);
-    setError(false);
-    setLoading(Boolean(db && userId));
-    if (!db || !userId) return;
-    let disposed = false;
-    let unsubscribe = () => {};
-    getDoc(doc(db, `artifacts/${appId}/public/data/users/${userId}`)).then(profile => {
-      if (disposed) return;
-      const data = profile.data();
-      const authors = followedIds(data?.followingIds || data?.friends || []).filter(id => id !== userId);
-      unsubscribe = subscribeCommunityActivity(db, appId, userId, authors, 12, next => {
-        if (disposed) return;
-        setItems(next); setError(false); setLoading(false);
-      }, () => { if (!disposed) { setError(true); setLoading(false); } });
-    }).catch(() => { if (!disposed) { setError(true); setLoading(false); } });
-    return () => { disposed = true; unsubscribe(); };
-  }, [db, userId]);
-
-  const portraits = useCommunityPortraits(db, appId, [...notices, ...items].map(item => item.userId));
+  const visible = items.filter(item=>!muted(item,preferences.value));
+  const portraits = useCommunityPortraits(db, appId, [...notices, ...visible].map(item => item.userId));
   const reactionNotices = notices.filter(notice => notice.kind && notice.activityId);
   const followNotices = notices.filter(notice => !notice.kind);
   useEffect(() => {
@@ -1149,6 +1179,13 @@ function NotificationCenter({ db, userId, onClose, setPage, openUserProfile, onO
       <motion.aside initial={{ opacity: 0, x: 8, y: -4 }} animate={{ opacity: 1, x: 0, y: 0 }} className="anilog-glass absolute right-3 top-20 flex max-h-[calc(100dvh-6rem)] w-[min(420px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl text-gray-100" onClick={event => event.stopPropagation()}>
         <div className="flex items-center justify-between border-b border-white/5 p-4"><h2 className="text-lg font-bold text-white">Notifications</h2><button autoFocus aria-label="Close notifications" title="Close notifications" onClick={onClose} className="anilog-toolbar-icon"><CloseIcon size={17} /></button></div>
         <div className="overflow-y-auto p-2">
+          {preferences && <details className="inbox-options">
+            <summary>Notification preferences</summary>
+            <div>{Object.entries(categories).map(([key,label])=><label key={key}>
+              <input type="checkbox" checked={!preferences.value.disabled.includes(key)} onChange={()=>preferences.toggleCategory(key)}/>{label}
+            </label>)}</div>
+            <p>{preferences.error || 'Applies to this account on this browser. Manage muted people and series in Community.'}</p>
+          </details>}
           {noticeError && <p role="alert" className="px-3 py-2 text-sm text-gray-400">Notifications could not be loaded.</p>}
           {reactionNotices.length > 0 && <section aria-label="Activity notifications" className="border-b border-white/10 pb-2">
             <h3 className="px-3 pt-2 text-xs font-bold text-gray-400">Activity on your posts</h3>
@@ -1156,6 +1193,7 @@ function NotificationCenter({ db, userId, onClose, setPage, openUserProfile, onO
               <CommunityAvatar name={notice.username} portrait={portraits[notice.userId]} />
               <span className="min-w-0 break-words">
                 <b className="text-white">{notice.username}</b>{notice.kind === 'like' ? ' liked your activity' : ' replied to your activity'}
+                <ActivityTime timestamp={notice.timestamp} className="block text-xs text-gray-400" />
               </span>
             </button>)}
           </section>}
@@ -1175,7 +1213,7 @@ function NotificationCenter({ db, userId, onClose, setPage, openUserProfile, onO
                 : <button type="button" aria-label={`Follow back ${notice.username}`} disabled={pending !== null} onClick={() => void followBack(notice)} className="rounded-lg bg-blue-500/20 px-2.5 py-1.5 text-xs font-semibold text-blue-200 hover:bg-blue-500/30 disabled:opacity-50">{pending === notice.userId ? 'Following...' : 'Follow back'}</button>)}
             </div>)}
           </section>}
-          {loading ? <p className="p-8 text-center text-sm text-gray-500">Loading activity…</p> : error ? <p role="alert" className="p-8 text-center text-sm text-gray-400">Activity could not be loaded.</p> : items.length ? items.map(item => <button key={item.id} onClick={() => { onClose(); openUserProfile({ uid: item.userId, username: item.username }); }} className="flex w-full items-start gap-3 rounded-lg p-3 text-left transition-colors hover:bg-white/5"><CommunityAvatar name={item.username} portrait={portraits[item.userId]} /><span className="min-w-0"><span className="block text-xs leading-relaxed text-gray-300"><b className="text-white">{item.username || 'Someone'}</b> {item.context || item.type} <ActivityMediaBadge mediaId={activityTitle(item)?.kitsuId} /><b className="text-blue-300">{item.animeTitle}</b></span><ActivityTime timestamp={item.timestamp} className="mt-1 block text-xs text-gray-400" /></span></button>) : <div className="p-10 text-center"><BellIcon className="mx-auto h-6 w-6 text-gray-700" /><p className="mt-3 text-sm font-bold text-gray-400">No recent activity</p><p className="mt-1 text-xs text-gray-600">New activity from people you follow appears here.</p></div>}
+          {!activityEnabled ? !notices.length && <p className="p-5 text-sm text-gray-400">No visible notifications.</p> : loading ? <p className="p-8 text-center text-sm text-gray-500">Loading activity…</p> : error ? <p role="alert" className="p-8 text-center text-sm text-gray-400">Activity could not be loaded.</p> : visible.length ? visible.map(item => <button key={item.id} onClick={() => { onClose(); onOpenActivity(item.id); }} className="flex w-full items-start gap-3 rounded-lg p-3 text-left transition-colors hover:bg-white/5"><CommunityAvatar name={item.username} portrait={portraits[item.userId]} /><span className="min-w-0"><span className="block text-xs leading-relaxed text-gray-300"><b className="text-white">{item.username || 'Someone'}</b> {item.context || item.type} {preferences.value.watching.some(x=>x.id===topicFor(item)?.id) && <small className="text-amber-200">★ </small>}<ActivityMediaBadge mediaId={activityTitle(item)?.kitsuId} /><b className="text-blue-300">{item.animeTitle}</b></span><ActivityTime timestamp={item.timestamp} className="mt-1 block text-xs text-gray-400" /></span></button>) : <div className="p-10 text-center"><BellIcon className="mx-auto h-6 w-6 text-gray-700" /><p className="mt-3 text-sm font-bold text-gray-400">No recent activity</p><p className="mt-1 text-xs text-gray-600">New activity from people you follow appears here.</p></div>}
         </div>
         <div className="grid shrink-0 grid-cols-2 divide-x divide-white/10 border-t border-white/10 text-xs font-semibold">
           <button type="button" onClick={() => { onClose(); onReleaseNotes(); }} className="min-h-11 text-gray-200 hover:bg-white/5">What’s new</button>
@@ -1191,6 +1229,7 @@ function HeaderTools({ guestMode, setPage, onCommands, onNotifications, unreadNo
   const menuRef = useRef(null);
   const triggerRef = useRef(null);
   const tools = [
+    { label: 'Quick search', Icon: SearchIcon, action: onCommands },
     { label: 'Schedule', Icon: ScheduleIcon, action: () => setPage('schedule') },
     ...(!guestMode ? [{ label: 'Notifications', Icon: BellIcon, action: onNotifications, unread: unreadNotifications }] : []),
   ];
@@ -1245,8 +1284,8 @@ export default function App() {
   const [signInTitle, setSignInTitle] = useState('');
   const guestMode = guestPreference || (!loading && Boolean(sharedTitle) && signInTitle !== sharedTitle && (!currentUser || currentUser.isAnonymous));
   const steamStatus = useSteamConnection(db, appId, guestMode ? null : userId);
-  const ownGames = useGameLogs(db, appId, !guestMode && ['home', 'stats', 'user_profile'].includes(page) ? userId : null);
-  const { error: publicLibraryError, filler: ownFillerPreview } = usePublicLibrary(db, appId, guestMode ? null : userId);
+  const ownGames = useGameLogs(db, appId, !guestMode && ['home', 'stats', 'user_profile', 'search'].includes(page) ? userId : null);
+  const { error: publicLibraryError, owner: ownerLibrary, catalogue: myCatalogue, filler: ownFillerPreview } = usePublicLibrary(db, appId, guestMode ? null : userId);
   const ownIdentity = useProfileIdentity(db, appId, guestMode ? null : userId);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastId = useRef(0);
@@ -1321,6 +1360,7 @@ export default function App() {
   const [showAmbient, setShowAmbient] = useState(() => localStorage.getItem('anilog_ambient') !== 'false');
   const [backdrop, setBackdrop] = useState(() => localStorage.getItem('anilog_backdrop') === 'graphite' ? 'graphite' : 'tinted');
   const [reduceEffects, setReduceEffects] = useState(() => localStorage.getItem('anilog_reduce_motion') === 'true');
+  const { surface, setSurface } = useSurfaceSettings();
   const [solidSurfaces, setSolidSurfaces] = useState(() => localStorage.getItem('anilog_solid_surfaces') === 'true');
   const systemReducedMotion = useReducedMotion();
   const reducedMotion = reduceEffects || systemReducedMotion;
@@ -1357,7 +1397,11 @@ export default function App() {
   // Global Keybind for Command Palette
   useEffect(() => {
       const down = (e) => {
-          if (document.querySelector('dialog[open]')) return;
+          if (e.defaultPrevented || e.isComposing || document.querySelector('dialog[open], [aria-modal="true"]:not([aria-label="Quick search"])')) return;
+          if (e.key === '/' && !e.altKey && !e.metaKey && !e.ctrlKey && !e.target?.closest?.('input,textarea,select,[contenteditable]')) {
+              e.preventDefault();
+              setIsCmdOpen(true);
+          }
           if (e.key === 'k' && (e.metaKey || e.ctrlKey)) {
               e.preventDefault();
               setIsCmdOpen((open) => !open);
@@ -1535,6 +1579,7 @@ export default function App() {
     if (!auth) return;
     try {
       await signOut(auth);
+      try { forgetCopy(userId); } catch { showToast('Could not clear the offline copy. Clear site data on this browser.', 'error'); }
       setPage("home");
       showToast("Logged out successfully");
     } catch (error) {
@@ -1579,44 +1624,44 @@ export default function App() {
     if (!db && ['social', 'user_profile'].includes(page)) {
       return <div className="py-24 text-center"><h1 className="text-xl font-bold text-white">Community unavailable</h1><p role="status" className="mt-3 text-sm text-gray-400">Discover and Schedule are still available.</p><button onClick={() => setPage('search')} className="mt-5 rounded-lg bg-white px-4 py-2.5 text-sm font-bold text-black">Open Discover</button></div>;
     }
-    const cataloguePage = <SearchPage db={db} userId={userId} username={username} showToast={showToast} onConfetti={triggerConfetti} onSignIn={auth ? leaveGuestMode : undefined} onDismissSharedTitle={guestMode ? enterGuestMode : undefined} readOnly={guestMode} />;
+    const cataloguePage = <SearchPage key={userId || "guest"} library={myCatalogue} gameState={ownGames} openUserProfile={openUserProfile} db={db} userId={userId} username={username} showToast={showToast} onConfetti={triggerConfetti} onSignIn={auth ? leaveGuestMode : undefined} onDismissSharedTitle={guestMode ? enterGuestMode : undefined} readOnly={guestMode} />;
     switch (page) {
       case "home": return guestMode
         ? cataloguePage
-        : <HomePage key={userId} db={db} userId={userId} username={username} showToast={showToast} gameLogs={ownGames.entries} />;
+        : <HomePage key={userId} library={ownerLibrary} libraryError={publicLibraryError} gamesReady={!ownGames.loading && !ownGames.unavailable} db={db} userId={userId} username={username} showToast={showToast} gameLogs={ownGames.entries} />;
       case "search": return cataloguePage;
       case "stats": return guestMode
         ? cataloguePage
-        : <StatsPage key={userId} db={db} userId={userId} username={username} gameState={ownGames} showToast={showToast} />;
+        : <StatsPage key={userId} library={ownerLibrary} libraryError={publicLibraryError} db={db} userId={userId} username={username} gameState={ownGames} showToast={showToast} />;
       case "social": return guestMode
         ? cataloguePage
-        : <SocialPage key={userId} db={db} userId={userId} username={username} showToast={showToast} openUserProfile={openUserProfile} />;
-      case "schedule": return <SchedulePage db={db} userId={userId} username={username} readOnly={guestMode} />;
+        : <SocialPage key={userId} library={myCatalogue} db={db} userId={userId} username={username} showToast={showToast} openUserProfile={openUserProfile} />;
+      case "schedule": return <SchedulePage library={myCatalogue} db={db} userId={userId} username={username} readOnly={guestMode} />;
       case "profile": return guestMode
         ? cataloguePage
         : <ProfilePage key={userId} db={db} userId={userId} username={username} setUsername={setUsername} showToast={showToast} steamStatus={steamStatus} openUserProfile={openUserProfile} />;
       case "user_profile": return viewTargetUser && viewTargetUser.uid === targetProfileUid
-        ? <UserProfilePage key={targetProfileUid} db={db} currentUserId={userId} currentUsername={username} targetUser={viewTargetUser} showToast={showToast} setPage={setPage} onLogout={handleLogout} readOnly={guestMode} customize={location.state?.customize === true} gameLogs={ownGames.entries} ownFillerPreview={targetProfileUid === userId ? ownFillerPreview : null} />
+        ? <UserProfilePage key={targetProfileUid} myCharacters={ownIdentity.identity.modules.includes("characters") ? ownIdentity.identity.showcases.characters : []} db={db} currentUserId={userId} currentUsername={username} targetUser={viewTargetUser} showToast={showToast} setPage={setPage} onLogout={handleLogout} readOnly={guestMode} customize={location.state?.customize === true} gameLogs={ownGames.entries} ownFillerPreview={targetProfileUid === userId ? ownFillerPreview : null} />
         : <div className="py-24 text-center text-gray-500">Loading profile…</div>;
-      default: return <HomePage db={db} userId={userId} username={username} showToast={showToast} gameLogs={ownGames.entries} />;
+      default: return <HomePage library={ownerLibrary} libraryError={publicLibraryError} gamesReady={!ownGames.loading && !ownGames.unavailable} db={db} userId={userId} username={username} showToast={showToast} gameLogs={ownGames.entries} />;
     }
   };
 
   return (
     <ErrorBoundary>
       <MotionConfig reducedMotion={reducedMotion ? 'always' : 'never'}>
-      <ThemeContext.Provider value={{ theme, setThemeId, viewMode, setViewMode, showTrail, setShowTrail, setPage, sidebarCollapsed, setSidebarCollapsed, density, setDensity, showQuickTip, setShowQuickTip, showAmbient, setShowAmbient, backdrop, setBackdrop, reduceEffects, setReduceEffects, solidSurfaces, setSolidSurfaces }}>
+      <ThemeContext.Provider value={{ theme, setThemeId, viewMode, setViewMode, showTrail, setShowTrail, setPage, sidebarCollapsed, setSidebarCollapsed, density, setDensity, showQuickTip, setShowQuickTip, showAmbient, setShowAmbient, backdrop, setBackdrop, reduceEffects, setReduceEffects, solidSurfaces, setSolidSurfaces, surface, setSurface }}>
       <div className="min-h-screen bg-[#050505] text-gray-100 font-sans flex flex-col relative overflow-x-clip selection:bg-white/20" style={{ '--scene-accent': theme.scrollbarThumb } as React.CSSProperties}>
         <ToastContainer toasts={toasts.filter(toast => !toast.action || (!guestMode && toast.action.userId === userId))} removeToast={removeToast} />
-        <CommandPalette isOpen={isCmdOpen} onClose={() => setIsCmdOpen(false)} setPage={setPage} setThemeId={setThemeId} userId={guestMode ? null : userId} />
+        <CommandPalette library={myCatalogue} games={ownGames.entries} isOpen={isCmdOpen} onClose={() => setIsCmdOpen(false)} setPage={setPage} setThemeId={setThemeId} userId={guestMode ? null : userId} />
         
-        {!guestMode && userId && <ReleaseNotes key={userId} uid={userId}
+        {!guestMode && userId && <ReleaseNotes db={db} appId={appId} key={userId} uid={userId}
           automatic={page === 'home' && !isCmdOpen && !isNotificationsOpen}
           requested={releaseReader === userId} onClose={() => setReleaseReader(null)} />}
-        {isNotificationsOpen && !guestMode && <NotificationCenter key={userId} onReleaseNotes={() => setReleaseReader(userId)} db={db} userId={userId} onClose={closeNotifications} setPage={setPage} openUserProfile={openUserProfile} onOpenActivity={id => navigate(`/social?activity=${encodeURIComponent(id)}`)} notices={followInbox.notices} noticeError={followInbox.error} />}
+        {isNotificationsOpen && !guestMode && <NotificationCenter key={userId} preferences={followInbox.preferences} onReleaseNotes={() => setReleaseReader(userId)} db={db} userId={userId} onClose={closeNotifications} setPage={setPage} openUserProfile={openUserProfile} onOpenActivity={id => navigate(`/social?activity=${encodeURIComponent(id)}`)} notices={followInbox.notices} noticeError={followInbox.error} />}
         <div className="anilog-backdrop" data-backdrop={backdrop} aria-hidden="true" />
-        <StarField active={showAmbient && !reducedMotion} />
-        <MouseTrail themeId={themeId} active={showTrail && !reducedMotion} />
+        <StarField active={showAmbient && !surface.black && !reducedMotion} />
+        <MouseTrail themeId={themeId} active={showTrail && !surface.black && !reducedMotion} />
 
         <PreviewBanner />
 
@@ -1644,6 +1689,7 @@ export default function App() {
         )}
 
         <main className={`flex-grow min-w-0 w-full container mx-auto p-4 pb-32 z-10 ${density === "compact" ? "sm:px-3" : "sm:px-4"}`}>
+          <ConnectionNotice key={guestMode?'guest':userId} uid={guestMode?null:userId} library={ownerLibrary} games={ownGames.entries}/>
           {publicLibraryError && <p role="status" className="text-sm text-amber-300 mb-4">{publicLibraryError}</p>}
           {appearanceError && <p role="status" className="text-sm text-amber-300 mb-4">{appearanceError}</p>}
           <div key={page} className="anilog-page">

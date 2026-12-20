@@ -92,12 +92,12 @@ function renderProfile(state, props = {}) {
   const names = component.body.statements.filter(ts.isVariableStatement).flatMap(s => [...s.declarationList.declarations]).filter(n => ts.isArrayBindingPattern(n.name) && n.initializer?.expression?.getText(ast) === 'useState').map(n => n.name.elements[0].name.text);
   let index = 0;
   const values = { loadedTarget: { targetUid: 'friend', currentUserId: 'me', readOnly: false }, libraryEntries: entries, loading: false, activityLoading: false, ...state };
-  const bound = { useGameLogs: () => ({ entries: state.sharedGameEntries || [] }), React, ...profile, ...analytics, ...identity, ...ui, ProfileCompare, appId: 'test', IdentityShowcase: () => null, ProfileBio, useProfileIdentity: () => ({ identity: state.identity || identity.defaultIdentity(), revision: 0, loading: false, error: '' }), useState: initial => { const name = names[index++]; return [Object.hasOwn(values, name) ? values[name] : typeof initial === 'function' ? initial() : initial, () => {}]; }, useMemo: callback => callback(), useEffect() {}, useContext: () => ({ theme: {} }), ThemeContext: {},
+  const bound = { useLibraryBatch:()=>({limit:48}), MoreTitles:()=>null, useGameLogs: () => ({ entries: state.sharedGameEntries || [] }), React, ...profile, ...analytics, ...identity, ...ui, ProfileCompare, appId: 'test', IdentityShowcase: () => null, ProfileBio, useProfileIdentity: () => ({ identity: state.identity || identity.defaultIdentity(), revision: 0, loading: false, error: '' }), useState: initial => { const name = names[index++]; return [Object.hasOwn(values, name) ? values[name] : typeof initial === 'function' ? initial() : initial, () => {}]; }, useMemo: callback => callback(), useEffect() {}, useContext: () => ({ theme: {} }), ThemeContext: {},
     useFranchiseCatalogue: () => ({ catalogue: {}, state: { loading: false } }),
     AnalyticsDashboard: props => React.createElement('div', { 'data-public-statistics': props.title, 'data-editable': String(props.editableGroups), 'data-counted-minutes': analytics.analyze(props.entries).minutes }),
     ProfileIdentityEditor: () => React.createElement('div', { 'data-profile-editor': 'open' }),
     ActivityHeatmap: () => React.createElement('div'), groupProgressActivity: items => items, LockIcon: icons.Lock, SettingsIcon: icons.Settings, LogoutIcon: icons.LogOut,
-    AnimeDetailsModal: props => React.createElement('div', { 'data-log-owner': props.ownerId, 'data-log-read-only': String(props.readOnly), 'data-shared-progress': props.sharedProgress?.username, 'data-preview-filler': props.visitorPreviewLog?.skippedAnimeFiller, 'data-log-title': props.anime.kitsuId }),
+    TitleStack: props => React.createElement('div', { 'data-log-owner': props.ownerId, 'data-log-read-only': String(props.readOnly), 'data-shared-progress': props.sharedProgress?.username, 'data-preview-filler': props.visitorPreviewLog?.skippedAnimeFiller, 'data-log-title': props.anime.kitsuId }),
   };
   const Page = new Function(...Object.keys(bound), `${compile(component.getText(ast).replace(/^export /, ''))};return UserProfilePage;`)(...Object.values(bound));
   return renderToStaticMarkup(React.createElement(Page, { db: {}, currentUserId: 'me', targetUser: { uid: 'friend', username: 'Friend' }, readOnly: false, ...props }));
@@ -185,4 +185,21 @@ test('owner visitor preview uses saved filler while the shared library excludes 
   assert.match(regularVisitor, /data-counted-minutes="5060"/);
   assert.doesNotMatch(regularVisitor, /Filler totals in this preview/);
   assert.doesNotMatch(renderProfile({ ...state, libraryPrivate: true }, props), /data-preview-filler|data-counted-minutes/);
+});
+
+test('each comparison collection handles rated, planned and unmatched titles',()=>{
+  const mine = [profile.profileEntry({id:'v1',title:'Shared',score:8,status:'watching'})];
+  const theirs = [profile.profileEntry({id:'v1',title:'Shared',score:9,status:'reading'}),
+    profile.profileEntry({id:'v2',title:'Suggested',score:9.5,status:'completed'})];
+  const comparison = profile.compareProfileLibraries(mine,theirs);
+  for (const focus of ['all','picks','favorites','split','together','backlog','next']) {
+    let index=0;
+    const bindings={...compareBindings,useState:value=>React.useState(index++===1?focus:value)};
+    const View=new Function(...Object.keys(bindings),compile(compareBody)+';return ProfileCompare;')(...Object.values(bindings));
+    const html=renderToStaticMarkup(React.createElement(View,{comparison,friendName:'Friend',checking:false,onSelect(){}}));
+    assert.match(html,/90%/);
+    if(focus==='picks') assert.match(html,/Suggested/);
+    if(['favorites','together'].includes(focus)) assert.match(html,/8\/10/);
+    if(['split','next','backlog'].includes(focus)) assert.match(html,/No titles match/);
+  }
 });

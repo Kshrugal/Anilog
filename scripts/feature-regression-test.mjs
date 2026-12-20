@@ -48,6 +48,12 @@ function visit(localStorage = { getItem: key => saved.get(key), setItem: (key, v
 const first = visit();
 const { sequence, title, changes } = first.latestRelease;
 assert.ok(Number.isSafeInteger(sequence) && sequence > 0 && title && changes.length > 0);
+const previousRelease = 2026121501;
+assert.ok(sequence > previousRelease);
+first.markReleaseSeen('returning', previousRelease);
+assert.equal(visit().hasSeenRelease('returning', sequence), false);
+visit().markReleaseSeen('returning', sequence);
+assert.equal(visit().hasSeenRelease('returning', sequence), true);
 assert.equal(first.hasSeenRelease('one', sequence), false);
 first.markReleaseSeen('one', sequence);
 assert.equal(visit().hasSeenRelease('one', sequence), true);

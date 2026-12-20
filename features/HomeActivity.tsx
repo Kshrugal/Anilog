@@ -1,3 +1,4 @@
+import { muted, useSocialPreferences } from './useSocialPreferences';
 import React, { useEffect, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { doc, onSnapshot, type Firestore } from 'firebase/firestore';
@@ -14,7 +15,8 @@ const activityFilters = [
 ] as const;
 const previewCount = 4;
 
-export function HomeActivity({ db, appId, userId, accentText, onOpen, onSelectTitle }: {
+export function HomeActivity({ initialFollowing = false, db, appId, userId, accentText, onOpen, onSelectTitle }: {
+  initialFollowing?: boolean;
   db: Firestore;
   appId: string;
   userId: string;
@@ -22,9 +24,9 @@ export function HomeActivity({ db, appId, userId, accentText, onOpen, onSelectTi
   onOpen: () => void;
   onSelectTitle: (title: NonNullable<ReturnType<typeof activityTitle>>) => void;
 }) {
-  const [items, setItems] = useState<any[]>([]);
+  const [rawItems, setItems] = useState<any[]>([]);
   const [status, setStatus] = useState('loading');
-  const [filter, setFilter] = useState<(typeof activityFilters)[number]['id']>('all');
+  const [filter, setFilter] = useState<(typeof activityFilters)[number]['id']>(initialFollowing ? 'following' : 'all');
 
   useEffect(() => {
     let stopActivity: (() => void) | undefined;
@@ -54,6 +56,8 @@ export function HomeActivity({ db, appId, userId, accentText, onOpen, onSelectTi
     return () => { stopProfile(); stopActivity?.(); };
   }, [db, appId, userId, filter]);
 
+  const preferences = useSocialPreferences(userId);
+  const items = rawItems.filter(item=>item.userId===userId || !muted(item,preferences.value));
   const portraits = useCommunityPortraits(db, appId, items.map(item => item.userId));
   return <section aria-labelledby="home-activity-heading" className="anilog-surface min-w-0 rounded-3xl px-5 py-4">
     <div className="flex items-center justify-between gap-3">

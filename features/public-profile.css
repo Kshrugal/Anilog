@@ -61,3 +61,8 @@
 .profile-identity .border-cyan-300 { border-color:var(--profile-accent); }
 .profile-identity .bg-cyan-300 { background-color:var(--profile-accent); }
 .profile-identity .text-cyan-200\/70 { color:color-mix(in srgb,var(--profile-accent) 70%,transparent); }
+
+@container public-profile (max-width:440px) {
+  .public-profile-header nav { gap:0; padding-inline:0; }
+  .public-profile-header nav button { flex:1 0 auto; padding:14px 5px; font-size:12px; }
+}

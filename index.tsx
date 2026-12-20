@@ -4,7 +4,8 @@ import './styles/shell.css';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { MotionConfig } from 'framer-motion';
-import App from './App';
+import App, { auth } from './App';
+import { OfflineStart } from './features/Offline';
 
 const rootElement = document.getElementById('root');
 if (!rootElement) {
@@ -16,7 +17,7 @@ root.render(
   <React.StrictMode>
     <MotionConfig reducedMotion="user" transition={{ type: 'tween', duration: 0.2, ease: [0.22, 0.72, 0.25, 1] }}>
       <BrowserRouter>
-        <App />
+        {document.documentElement.hasAttribute('data-anilog-offline') ? <OfflineStart auth={auth}/> : <App />}
       </BrowserRouter>
     </MotionConfig>
   </React.StrictMode>

@@ -68,7 +68,10 @@ function render(name, state, context = {}) {
   const theme = { accentText: 'text-blue-400', progressbar: 'bg-blue-500', gradient: 'from-blue-400 to-purple-400', accentBorder: 'border-blue-500' };
   const stub = label => props => React.createElement('div', { 'data-component': label }, props.children);
   const bindings = {
-    React, ...home, ...profile, useRef: value => ({ current: value }), useState: initial => {
+    OfflineSettings:()=>null, useLibraryBatch:()=>({limit:48}), MoreTitles:()=>null,
+    useDashboard: () => ({ layout:{following:false} }), DashboardSettings: () => null,
+    Dashboard: ({resume,activity}) => React.createElement(React.Fragment,null,resume,activity),
+    MediumIcon: () => null, React, ...home, ...profile, useRef: value => ({ current: value }), useState: initial => {
       const key = stateNames[index++];
       return [Object.hasOwn(state, key) ? state[key] : typeof initial === 'function' ? initial() : initial, () => {}];
     },
@@ -90,10 +93,10 @@ function render(name, state, context = {}) {
     const fixtures = { loading: 'ready', all: state.activityFilter || 'all' };
     return [Array.isArray(initial) ? state.activityItems || [] : fixtures[String(initial)], () => {}];
   };
-  bindings.HomeActivity = new Function('React', 'useState', 'useEffect', 'useCommunityPortraits', 'CommunityAvatar', 'ArrowRight', 'activityTitle', 'ActivityTime', 'ActivityMediaBadge', `${ts.transpileModule(activityBody, { compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText};return HomeActivity;`)(React, activityState, () => {}, () => ({}), stub('Avatar'), 'i', item => item.animeKitsuId ? { kitsuId: item.animeKitsuId } : null, ActivityTime, ActivityMediaBadge);
+  bindings.HomeActivity = new Function('useSocialPreferences','muted','React', 'useState', 'useEffect', 'useCommunityPortraits', 'CommunityAvatar', 'ArrowRight', 'activityTitle', 'ActivityTime', 'ActivityMediaBadge', `${ts.transpileModule(activityBody, { compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText};return HomeActivity;`)(()=>({value:{}}),()=>false,React, activityState, () => {}, () => ({}), stub('Avatar'), 'i', item => item.animeKitsuId ? { kitsuId: item.animeKitsuId } : null, ActivityTime, ActivityMediaBadge);
   const js = ts.transpileModule(node.getText(ast).replace(/^export /, ''), { compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText;
   const Page = new Function(...Object.keys(bindings), `${js}\nreturn ${name};`)(...Object.values(bindings));
-  return renderToStaticMarkup(React.createElement(Page, { db: {}, userId: 'test', username: 'Viewer' }));
+  return renderToStaticMarkup(React.createElement(Page, { db: {}, userId: 'test', library:state.myList, username: 'Viewer' }));
 }
 
 const list = [
@@ -159,7 +162,10 @@ test('Home retains all secondary filters and Journal respects the filtered libra
 test('Stats isolates analytics from library writes and exposes load failures', () => {
   const stats = component('StatsPage').getText(ast);
   assert.match(stats, /AnalyticsDashboard/);
-  assert.match(stats, /id: item.id/);
+  assert.match(stats, /const myList=useMemo.*library/);
+  for (const name of ['HomePage','StatsPage','SocialPage','SchedulePage']) {
+    assert.doesNotMatch(component(name).getText(ast), /\/animeList/,name+' must reuse the owner subscription');
+  }
   assert.match(stats, /role="alert"/);
   assert.doesNotMatch(stats, /updateDoc|setDoc|fetch\(/);
 });

@@ -12,6 +12,8 @@ export function nextProgress(entry: any, now = Date.now()) {
     changes: {
       watchedEpisodes: progress,
       updatedAt: now,
+      ...(!current && !entry.startedAt && !entry.completedAt && !entry.repeatCount
+        ? { startedAt: new Date(now).toISOString().slice(0, 10) } : {}),
       ...(completed ? { status: 'completed', completedAt: entry.completedAt || new Date(now).toISOString().slice(0, 10) } : {}),
     },
   };

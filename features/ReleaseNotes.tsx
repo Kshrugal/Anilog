@@ -1,13 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, ChartNoAxesColumn, CheckCheck, Clock3, Gamepad2, Search, Sparkles, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import type { Firestore } from 'firebase/firestore';
+import { readOptions, saveOptions } from '../services/account-options';
 import { hasSeenRelease, latestRelease as release, markReleaseSeen } from '../services/release-notes';
 
 const icons = { game: Gamepad2, stats: ChartNoAxesColumn, search: Search, time: Clock3, fix: CheckCheck, new: Sparkles };
 
-type Props = { uid: string; automatic: boolean; requested: boolean; onClose: () => void };
+type Props = { db: Firestore; appId: string; uid: string; automatic: boolean; requested: boolean; onClose: () => void };
 
-export function ReleaseNotes({ uid, automatic, requested, onClose }: Props) {
+export function ReleaseNotes({ db, appId, uid, automatic, requested, onClose }: Props) {
   const [announcing, setAnnouncing] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const navigate = useNavigate();
@@ -15,13 +17,22 @@ export function ReleaseNotes({ uid, automatic, requested, onClose }: Props) {
 
   useEffect(() => {
     if (!automatic || requested) { setAnnouncing(false); return; }
-    const announce = () => {
-      if (!document.hidden && !hasSeenRelease(uid, release.sequence)) setAnnouncing(true);
+    if (hasSeenRelease(uid, release.sequence)) return;
+    let active = true;
+    let checking = false;
+    const announce = async () => {
+      if (document.hidden || checking || hasSeenRelease(uid, release.sequence)) return;
+      checking = true;
+      const options = await readOptions(db, appId, uid).catch(() => null);
+      checking = false;
+      if (!active) return;
+      if (options && options.seen >= release.sequence) markReleaseSeen(uid, release.sequence);
+      else if (!document.hidden) setAnnouncing(true);
     };
-    announce();
+    void announce();
     document.addEventListener('visibilitychange', announce);
-    return () => document.removeEventListener('visibilitychange', announce);
-  }, [uid, automatic, requested]);
+    return () => { active = false; document.removeEventListener('visibilitychange', announce); };
+  }, [db, appId, uid, automatic, requested]);
 
   useLayoutEffect(() => {
     const node = dialog.current;
@@ -37,6 +48,9 @@ export function ReleaseNotes({ uid, automatic, requested, onClose }: Props) {
   }, [open, uid]);
 
   function dismiss() {
+    if (announcing) void saveOptions(db, appId, uid, { seen: release.sequence }).catch(() => {
+      // This device still remembers dismissal when account storage is unavailable.
+    });
     setAnnouncing(false);
     onClose();
   }

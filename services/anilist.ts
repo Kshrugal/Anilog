@@ -23,6 +23,7 @@ const MEDIA_FIELDS = `
   bannerImage
   season
   seasonYear
+  startDate { year }
   siteUrl
 `;
 
@@ -72,6 +73,8 @@ export function mapAniListMedia(media: any) {
     mediaType,
     attributes: {
       canonicalTitle: title,
+      idMal: media.idMal,
+      artworkColor: media.coverImage?.color || undefined,
       titles: media.title,
       synonyms: media.synonyms || [],
       posterImage: { original: poster, large: poster, medium: media.coverImage?.medium || poster, small: media.coverImage?.medium || poster, tiny: media.coverImage?.medium || poster },
@@ -87,7 +90,7 @@ export function mapAniListMedia(media: any) {
       status: media.status,
       genres: media.genres || [],
       season: media.season,
-      seasonYear: media.seasonYear,
+      seasonYear: media.seasonYear || media.startDate?.year,
       siteUrl: media.siteUrl,
       provider: 'anilist',
       anilistId: media.id,
@@ -347,4 +350,36 @@ function mapImportCollection(collection: any, mediaType: 'anime' | 'manga') {
       updatedAt: entry.updatedAt ? entry.updatedAt * 1000 : Date.now(),
     };
   });
+}
+
+export async function searchStudios(term: string, signal: AbortSignal) {
+  const data = await queryAniList(`query ($term:String!) {
+    Page(perPage:12) { studios(search:$term) { id name siteUrl } }
+  }`, { term }, signal);
+  return (data.Page?.studios || []).map((item: any) => ({
+    id: String(item.id), title: item.name, url: 'https://anilist.co/studio/' + item.id,
+  }));
+}
+
+const nextCache = createMediaCache<any[]>({ ttlMs: 15 * 60_000, maxEntries: 5 });
+export function upcomingFor(ids: number[]) {
+  return nextCache.get(ids.join(','), async () => {
+    const data = await queryAniList(`query ($ids:[Int]) {
+      Page(perPage:25) { media(id_in:$ids, type:ANIME, isAdult:false) {
+        id nextAiringEpisode { episode airingAt }
+        relations { edges { relationType node { id type isAdult status title { english romaji } coverImage { medium } } } }
+      } }
+    }`, { ids });
+    return data.Page?.media || [];
+  });
+}
+
+// Reverse lookup for Kitsu titles with an exact MAL or AniList mapping.
+export async function mappedAnimePoster(id:number, byMal:boolean) {
+  const field=byMal?'idMal':'id';
+  const data=await queryAniList(`query ($id:Int!) {
+    Media(${field}:$id, type:ANIME, isAdult:false) { id idMal coverImage { extraLarge large } }
+  }`,{id});
+  const media=data.Media;
+  return media?.[field]===id ? media.coverImage?.extraLarge || media.coverImage?.large : '';
 }

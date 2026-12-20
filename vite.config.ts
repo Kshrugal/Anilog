@@ -1,10 +1,22 @@
+import { readFileSync } from 'node:fs'
 
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), {
+    name: 'steam-vn-alias-buckets',
+    generateBundle() {
+      const { data, ...source } = JSON.parse(readFileSync('public/steam-vn-aliases.json', 'utf8'))
+      const buckets = Array.from({ length: 16 }, () => ({} as Record<string, unknown>))
+      for (const [hash, id] of Object.entries(data)) buckets[parseInt(hash[0], 16)][hash] = id
+      buckets.forEach((data, i) => this.emitFile({
+        type: 'asset', fileName: 'steam-vn-aliases-' + i.toString(16) + '.json',
+        source: JSON.stringify({ ...source, data }),
+      }))
+    },
+  }],
   build: {
     rolldownOptions: {
       output: {

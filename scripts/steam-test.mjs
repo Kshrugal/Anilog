@@ -1,10 +1,11 @@
+import { animeGame } from '../server/steam-media.mjs';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { createAniLogServer } from '../server/index.mjs';
-import { createSteamHandler, steamGames } from '../server/steam.mjs';
+import { createSteamHandler, steamGames, steamSelection } from '../server/steam.mjs';
 
 const testKey = 'fixture-key';
 const projectId = 'steam-fixture';
@@ -54,7 +55,7 @@ const fetcher = async (url, options) => {
   }
   assert.equal(request.searchParams.get('include_played_free_games'), '1');
   upstreamRequests++;
-  return json({ response: privateLibrary ? {} : { games: [{ appid: 1902690, name: 'Fate/Samurai Remnant', playtime_forever: 135 }] } });
+  return json({ response: privateLibrary ? {} : { games: [{ appid: 1902690, name: 'Fate/Samurai Remnant', playtime_forever: 135 },{appid:2767030,name:'Marvel Rivals',playtime_forever:60},{appid:412020,name:'Metro Exodus',playtime_forever:99}] } });
 };
 handler = createSteamHandler({ origin, projectId, appId, connectionDoc: 'steam-connection-preview', apiKey: testKey, fetcher, now: () => time });
 
@@ -124,7 +125,10 @@ let journalQueries = 0;
 let steamRows = [{ appId: 1902690, title: 'Fate/Samurai Remnant', minutes: 180 }, { appId: 601150, title: 'Devil May Cry 5', minutes: 240 }];
 const snap = ref => ({ ref, id: ref.split('/').at(-1), data: () => docs.get(ref), exists: () => docs.has(ref) });
 const store = (ref, payload) => { writes.push(ref); docs.set(ref, { ...docs.get(ref), ...payload }); };
-const service = runInNewContext((await load('steam-playtime')) + '\n' + (await load('vn-journal')) + '\n' + (await load('steam-sync')) + '\n({ restoreSteamConnection, keepSteamGame, syncSteamGames, steamImportGames, linkSteamNovel, savedNovelChoices, suggestNovels, mergeSteamPlaytime, totalSteamPlaytime });', {
+const browserStore = new Map();
+const service = runInNewContext((await load('steam-history')) + '\n' + (await load('steam-playtime')) + '\n' + (await load('vn-journal')) + '\n' + (await load('steam-sync')) + '\n({ reviewOldImports, outdatedImport, untouchedImport, removeOldImports, readHistory, setHistory, recordHistory, restoreSteamConnection, keepSteamGame, syncSteamGames, steamImportGames, linkSteamNovel, savedNovelChoices, suggestNovels, mergeSteamPlaytime, totalSteamPlaytime });', {
+  animeGame, localStorage: {getItem:k=>browserStore.get(k),setItem:(k,v)=>browserStore.set(k,v),removeItem:k=>browserStore.delete(k)},
+  window:{dispatchEvent(){}}, Event,
   Date, crypto, TextEncoder, AbortSignal, fetch: async () => json({ games: steamRows }),
   getAuth: () => fakeAuth, gameTitle: (id, title) => ({ id, title }), sharedGames: () => 'sharedGames',
   arrayRemove: id => ({ id, remove: true }), arrayUnion: id => ({ id }),
@@ -148,6 +152,9 @@ const fakeAuth = { currentUser: { uid: 'owner', getIdToken: async () => 'test-to
 const connection = docs.get('journal/steam-connection-preview');
 const db = { app: {} };
 const sync = games => service.syncSteamGames(db, appId, 'owner', connection, 'manual', games);
+service.recordHistory('owner',[{id:'ignored',minutes:5}]);
+assert.equal(browserStore.size,0,'private history defaults off');
+service.setHistory('owner',true);
 const selected = [{ appId: 1902690, title: 'Fate/Samurai Remnant', minutes: 135 }];
 assert.equal(await sync(selected), 1);
 let record = docs.get('journal/game:steam:1902690');
@@ -171,9 +178,12 @@ const journalQueriesAfterSync = journalQueries;
 steamRows = [...steamRows].reverse();
 assert.equal(await sync(), 0);
 assert.equal(journalQueries, journalQueriesAfterSync, 'unchanged playtime skips saved-game reads even if Steam reorders its response');
-assert.equal(await sync(selected), 1);
+const lastFullSync = docs.get('journal/steam-connection-preview').lastSyncAt;
+assert.equal(await sync(selected), 0, 'a stale import must not roll back tracked hours');
+assert.equal(docs.get('journal/game:steam:1902690').steamPlaytime.minutes, 180);
+assert.equal(docs.get('journal/steam-connection-preview').lastSyncAt, lastFullSync);
 assert.equal(docs.get('journal/steam-connection-preview').libraryFingerprint, null, 'importing a review invalidates the previous snapshot');
-assert.equal(await sync(), 1, 'sync corrects a game imported from a stale review');
+assert.equal(await sync(), 0, 'full sync keeps the newer playtime');
 assert.equal(docs.get('journal/game:steam:1902690').steamPlaytime.minutes, 180);
 steamRows = steamRows.map(row => row.appId === 1902690 ? { ...row, minutes: 185 } : row);
 assert.equal(await sync(), 1);
@@ -182,6 +192,7 @@ assert.equal(docs.get('journal/game:steam:1902690').playtimeMinutes, 200, 'syncs
 assert.ok(writes.every(path => path.startsWith('journal/')));
 assert.equal(service.steamImportGames([{ appId: 2396980 }, { appId: 1902690 }]).length, 1);
 
+assert.equal(service.readHistory('owner').length,0,'imports and manual game overrides do not create minutes');
 const novel = { appId: 303310, title: 'The House in Fata Morgana', minutes: 180 };
 const vnPath = 'animeList/v12402';
 const choice = id => service.savedNovelChoices([{ ...docs.get('animeList/' + id), id }])[0];
@@ -214,6 +225,12 @@ steamRows = steamRows.map(row => row.appId === novel.appId ? { ...row, minutes: 
 await sync();
 assert.equal(docs.get(vnPath).vnPlaytimeHours, 2, 'refresh respects the manual journal override');
 assert.equal(docs.get(vnPath).vnJournal.steamPlaytime.minutes, 480);
+const observations = service.readHistory('owner');
+assert.equal(observations.reduce((n,r)=>n+r.minutes,0),180,'only two increases after initial VN linking, with no manual time');
+assert.ok(observations.every(r=>r.id==='v12402'));
+assert.equal(service.readHistory('visitor'),null);
+service.setHistory('owner',false);
+assert.equal(browserStore.size,0);
 assert.ok(writes.every(path => path.startsWith('journal/') || path === vnPath), 'Steam updates never write activity or Steam details to a public projection');
 console.log('Steam access, silent game and visual novel sync, duplicate checks, and manual playtime checks passed.');
 
@@ -332,3 +349,37 @@ assert.equal(docs.get(alternate).linkedVnId, null);
 assert.equal(docs.get(alternate).shareOnProfile, false);
 assert.equal(docs.get(alternate).score, 9);
 assert.equal(docs.get(alternate).playtimeMinutes, 60);
+
+const selection=steamSelection([{appId:1372280,title:'Localized'},{appId:622220,title:'Localized'},
+  {appId:511680,title:'Localized'},{appId:698780,title:'Localized'},{appId:5555555,title:'Unlisted'},
+  {appId:412020,title:'Metro Exodus'},{appId:2767030,title:'Marvel Rivals'},
+  {appId:88888881,title:'ONE PIECE: World Seeker'},{appId:88888882,title:'An unrelated anime skin'}],
+  {5555555:{stringValue:'v98765'}});
+assert.deepEqual(selection.map(r=>r.appId),[1372280,622220,511680,698780,5555555,88888881]);
+assert.equal(selection[3].novelId,'v21905');
+assert.equal(selection[4].novelId,'v98765');
+assert.equal(service.steamImportGames([...selection,{appId:412020,title:'Metro Exodus'}]).length,4);
+for(const [key,id] of Object.entries(releases)) {
+  assert.equal(steamSelection([{appId:Number(key),title:'Localized'}])[0]?.novelId,id);
+}
+console.log('Steam anime filtering, manual links and full VNDB release index passed.');
+
+const proof=docs.get('journal/steam-connection-preview');
+const obsolete={id:'game:steam:412020',title:'Metro Exodus',mediaType:'game',platform:'Steam',status:'paused',playtimeMinutes:99,updatedAt:111,steamPlaytime:{steamId:proof.steamId,minutes:99,manualMinutes:0,mode:'steam'}};
+assert.ok(service.outdatedImport(obsolete,proof,releases));
+assert.ok(service.untouchedImport(obsolete));
+for (const edit of [{notes:'mine'},{score:7},{shareOnProfile:true},{moments:[{}]},{steamPlaytime:{...obsolete.steamPlaytime,mode:'manual'}}]) assert.ok(!service.untouchedImport({...obsolete,...edit}));
+for (const edit of [{id:'game:steam:1372280'},{id:'game:steam:698780'},{linkedVnId:'v11'},{steamPlaytime:null},{steamPlaytime:{steamId:'other'}}]) assert.ok(!service.outdatedImport({...obsolete,...edit},proof,releases));
+const reviewed={...obsolete,shareOnProfile:true};
+docs.set('journal/'+reviewed.id,reviewed);
+docs.set('sharedGames/'+reviewed.id,{title:reviewed.title});
+const reviewRows=await service.reviewOldImports(db,appId,'owner',proof,releases);
+assert.ok(reviewRows.some(row=>row.id===reviewed.id));
+assert.ok(!reviewRows.some(row=>row.id==='game:steam:1902690'));
+const clean=(entry,account=proof)=>service.removeOldImports(db,appId,'owner',account,[entry],releases);
+await assert.rejects(clean(reviewed,{...proof,link:'old'}));
+assert.equal(await clean({...reviewed,updatedAt:110}),0);
+assert.ok(docs.has('journal/'+reviewed.id));
+assert.equal(await clean(reviewed),1);
+assert.ok(!docs.has('journal/'+reviewed.id)&&!docs.has('sharedGames/'+reviewed.id));
+console.log('Steam cleanup ownership, protected VNs, stale edits and shared removal passed.');

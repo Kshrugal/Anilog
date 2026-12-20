@@ -1,3 +1,4 @@
+import ts from 'typescript';
 import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
@@ -52,8 +53,12 @@ try {
   await denied(updateDoc(doc(stranger.firestore(), `${gameJournal}/${gameId}`), { playtimeMinutes: 0 }));
   await allowed(deleteDoc(doc(owner.firestore(), `${gameJournal}/${gameId}`)));
   const projectionPath = `${userPath}/sharedGames/${gameId}`;
+  const privateMoments = [{ id:'mine',kind:'Quote',text:'Secret text',location:'Route 3',spoiler:true,favorite:true }];
+  await allowed(updateDoc(doc(owner.firestore(), `${userPath}/animeList/anilist:20`), {moments:privateMoments}));
+  await denied(getDoc(doc(stranger.firestore(), `${userPath}/animeList/anilist:20`)));
   const sharedGame = { ...game, updatedAt: 1, score: 8.5, completedAt: '2026-12-01' };
   await denied(setDoc(doc(stranger.firestore(), projectionPath), sharedGame));
+  await denied(setDoc(doc(owner.firestore(), projectionPath), { ...sharedGame, moments:privateMoments }));
   await denied(setDoc(doc(owner.firestore(), projectionPath), { ...sharedGame, notes: 'PRIVATE' }));
   await denied(setDoc(doc(owner.firestore(), projectionPath), { ...sharedGame, completedAt: '2026-99-01' }));
   await allowed(setDoc(doc(owner.firestore(), projectionPath), sharedGame));
@@ -63,6 +68,51 @@ try {
   await denied(getDocs(collection(stranger.firestore(), `${userPath}/sharedGames`)));
   await allowed(updateDoc(doc(owner.firestore(), userPath), { libraryPublic: true }));
   await allowed(deleteDoc(doc(owner.firestore(), projectionPath)));
+  // Exercise the application transaction against the same emulator as the profile projection.
+  const moduleUrl = code => 'data:text/javascript;base64,' + Buffer.from(ts.transpile(code, {
+    target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext,
+  })).toString('base64');
+  const serviceSource = name => readFile(new URL('../services/' + name + '.ts', import.meta.url), 'utf8');
+  const loadService = async name => import(moduleUrl((await serviceSource(name))
+    .replace("'firebase/firestore'", JSON.stringify(import.meta.resolve('firebase/firestore')))
+    .replace("'./profile'", JSON.stringify(moduleUrl(await serviceSource('profile'))))
+    .replace('import.meta.env.VITE_DEPLOY_ENV', "'preview'")));
+  const { updateSelection } = await loadService('bulk-library');
+  const { readOptions, saveOptions } = await loadService('account-options');
+  const db = owner.firestore();
+  const args = [db, 'demo-anilog', 'owner'];
+  assert.equal((await readOptions(...args)).postGames, false);
+  await allowed(saveOptions(...args, { postGames: true }));
+  await allowed(saveOptions(...args, { seen: 5 }));
+  assert.deepEqual(await readOptions(...args), { postGames: true, seen: 5 });
+  await denied(readOptions(stranger.firestore(), 'demo-anilog', 'owner'));
+  const privateGame = doc(db, gameJournal, gameId);
+  const publicGame = doc(db, projectionPath);
+  await allowed(setDoc(publicGame, sharedGame));
+  const anime = doc(db, userPath + '/animeList/bulk-test');
+  await allowed(setDoc(privateGame, { ...sharedGame, shareOnProfile: true, notes: 'Private', steamPlaytime: { minutes: 165 } }));
+  await allowed(setDoc(anime, { updatedAt: 1, status: 'planned' }));
+  const mixed = [{ id: gameId, updatedAt: 1 }, { id: anime.id, updatedAt: 1 }];
+  await allowed(updateSelection(...args, mixed, 'completed'));
+  const after = (await getDoc(privateGame)).data();
+  assert.equal(after.completedAt, sharedGame.completedAt);
+  assert.equal(after.notes, 'Private');
+  assert.equal(after.steamPlaytime.minutes, 165);
+  assert.equal((await getDoc(anime)).data().status, 'completed');
+  assert.equal((await getDoc(publicGame)).data().status, 'completed');
+  await assert.rejects(updateSelection(...args, mixed, 'planned'), /Selection changed/);
+  const editGame = async action => updateSelection(...args, [{ id: gameId, updatedAt: (await getDoc(privateGame)).data().updatedAt }], action);
+  await allowed(editGame('watching'));
+  assert.equal((await getDoc(publicGame)).data().status, 'playing');
+  assert.equal((await getDoc(publicGame)).data().completedAt, undefined);
+  await allowed(editGame('hide'));
+  assert.equal((await getDoc(publicGame)).exists(), false);
+  assert.equal((await getDoc(privateGame)).data().shareOnProfile, false);
+  assert.equal((await getDoc(privateGame)).data().hiddenFromStats, true);
+  await updateDoc(privateGame, { linkedVnId: 'v1' });
+  await assert.rejects(editGame('planned'), /Selection changed/);
+  await deleteDoc(privateGame);
+  await deleteDoc(anime);
   const legacy = env.authenticatedContext('legacy').firestore();
   await allowed(updateDoc(doc(legacy, `${root}/users/legacy`), { libraryPublic: true }));
   await denied(updateDoc(doc(legacy, `${root}/users/legacy`), { top10: ['changed'] }));
@@ -129,6 +179,7 @@ try {
     vn: Array.from({ length: 8 }, (_, i) => ({ ...favorite, id: `vndb:v${i + 1}`, source: 'vndb', kind: 'vn' })),
     characters: Array.from({ length: 8 }, (_, i) => ({ ...favorite, id: `anilist:${i + 1}`, kind: 'characters' })),
   };
+  full.characters[0].title='Example\n[Manga · Supporting] Example series\nWhy I like them';
   const batch = writeBatch(owner.firestore());
   batch.update(doc(owner.firestore(), identityPath), { revision: 3 });
   for (const [kind, items] of Object.entries(full)) batch.set(doc(owner.firestore(), `${identityPath}/showcases/${kind}`), { revision: 3, items });
@@ -304,6 +355,34 @@ try {
   await denied(owner.storage().ref(path).put(new Uint8Array([4]), { contentType: 'image/webp' }));
   await denied(stranger.storage().ref(path).delete());
   await allowed(owner.storage().ref(path).delete());
+  // Exercise quick planning using the real private journal, activity and projection rules.
+  async function buildService(name) {
+    let source = (await serviceSource(name)).replace("'firebase/firestore'", JSON.stringify(import.meta.resolve('firebase/firestore')));
+    for (const dep of ['profile','community-activity','game-library']) {
+      if (source.includes("'./" + dep + "'")) source = source.replace("'./" + dep + "'", JSON.stringify(await buildService(dep)));
+    }
+    return moduleUrl(source);
+  }
+  const { planTitle } = await import(await buildService('quick-plan'));
+  const planArgs = [...args, 'Planner'];
+  const feedForOwner = () => getDocs(query(collection(db, root + '/activity'), where('userId', '==', 'owner')));
+  const beforePlan = (await feedForOwner()).size;
+  for (const [id,mediaType] of [['anilist:91','anime'],['manga:91','manga'],['v91','vn']]) {
+    const title = { id, mediaType, canonicalTitle: 'Test title', episodeCount: 12, chapterCount: mediaType === 'manga' ? 20 : 0 };
+    assert.equal(await allowed(planTitle(...planArgs, title)), true);
+    const target = doc(db, userPath + '/animeList/' + id);
+    assert.equal((await getDoc(target)).data().status,'planned');
+    await updateDoc(target, { score: 9, watchedEpisodes: 4, notes: 'Do not overwrite' });
+    assert.equal(await allowed(planTitle(...planArgs, title)), false);
+    assert.equal((await getDoc(target)).data().notes, 'Do not overwrite');
+    assert.equal((await getDoc(target)).data().watchedEpisodes, 4);
+  }
+  const plannedGame = {id:'game:steam:90123',title:'Example Game',mediaType:'game'};
+  assert.equal(await allowed(planTitle(...planArgs, plannedGame)),true);
+  const plannedLog = doc(db, gameJournal, plannedGame.id);
+  assert.equal((await getDoc(plannedLog)).data().status,'planned');
+  await denied(getDoc(doc(stranger.firestore(),gameJournal,plannedGame.id)));
+  assert.equal((await feedForOwner()).size,beforePlan+3,'only new anime, manga and VN additions create activity');
   assert.ok(assertions >= 40);
   console.log(`${assertions} security assertions passed against local Firestore and Storage emulators.`);
 } finally { await env.cleanup(); }
