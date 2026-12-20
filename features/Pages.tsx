@@ -1,3 +1,5 @@
+import { Backlog } from './Backlog';
+import { cataloguePicks } from '../services/backlog';
 import { JournalView, MomentEditor } from './Moments';
 import { readMoments, reviewFields, type Moment } from '../services/moments';
 import { FeedControls, PostTools, ReplyBody, spoilerPrefix } from './SocialTools';
@@ -126,7 +128,7 @@ import { gameCatalogue, gameTitle, searchGames, type GameTitle } from '../servic
 import { gameLibraryQuery, sharedGames } from '../services/game-library';
 import { GamePrivacy } from './GamePrivacy';
 import { MediumIcon, ScoreControl, LogSkeleton } from './TitleControls';
-import { emptyFilters, filterResults, rankPicks, signalGenres } from '../services/discovery';
+import { emptyFilters, filterResults, signalGenres } from '../services/discovery';
 import { planTitle } from '../services/quick-plan';
 import { DiscoverContext, BrowseRail, BrowseTile, ExploreDirectory, PlanButton, TitleFilters, scopes } from './DiscoverTools';
 import { Dashboard, DashboardSettings, useDashboard } from './Dashboard';
@@ -621,9 +623,25 @@ function vnCatalogueMeta(novel) {
     };
 }
 
+function MatchRail({items,onSelect}) {
+    const {library,filters,saved}=useContext(DiscoverContext);
+    const [expanded,setExpanded]=useState(false);
+    const picks=useMemo(()=>expanded ? cataloguePicks(library,items) : [],[expanded,library,items]);
+    if (!library.length) return null;
+    const visible=filterResults(picks.map(p=>p.item),filters,saved).slice(0,10);
+    return <section className="space-y-3">
+        <button type="button" className="anilog-control" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>
+            {expanded?'Hide matches':'Find matches for me'}
+        </button>
+        {expanded && (visible.length ? <BrowseRail title="For you from this selection" items={visible} onSelect={onSelect}
+            reasons={new Map(picks.map(p=>[p.item.id,p.reason]))}/> :
+            <p role="status" className="text-sm text-gray-400">No new matches in this selection. Try another filter or rate more titles.</p>)}
+    </section>;
+}
+
 function VnCatalogue({ onSelect }) {
     const {filters, saved} = useContext(DiscoverContext);
-    return <VnDiscovery filterItems={items => filterResults(items, filters, saved)} onSelect={onSelect} renderSkeleton={() => <AnimeCardSkeleton />}
+    return <VnDiscovery renderPicks={items=><MatchRail items={items} onSelect={onSelect}/>} filterItems={items => filterResults(items, filters, saved)} onSelect={onSelect} renderSkeleton={() => <AnimeCardSkeleton />}
         renderTile={(novel, open) => <BrowseTile item={novel} onSelect={open} meta={vnCatalogueMeta(novel)} />} />;
 }
 
@@ -851,6 +869,7 @@ export function SearchPage({ library, gameState, openUserProfile, db, userId, us
                 }}>Clear recent searches</button>
             </div>
         </details>}
+        {gameOwner && !term && !linkedTitle && !gamesOnly && <Backlog key={gameOwner} compact library={personal} open={openResult}/>}
         {browseStarted && !gamesOnly && <div hidden={Boolean(term || linkedTitle)}>
             <DiscoveryPage db={db} userId={userId} readOnly={readOnly} onSelect={setSelected} />
         </div>}
@@ -878,6 +897,7 @@ export function SearchPage({ library, gameState, openUserProfile, db, userId, us
           </label>}
         {!showGameLibrary && !checkedSteamGame && !pendingRelease && !(releaseLookup && release?.key === key && release.failed) && !(gamesOnly && steamVn) && !visible.length && (gamesOnly ? ready : current && (!current.failures.length || current.titles.length > 0)) &&
             <p role="status" className="break-words py-10 text-gray-400">{filter === 'all' ? 'No' : `No ${searchTypes.find(([id]) => id === filter)[1].toLowerCase()}`} results for “{term}”.</p>}
+        {gameOwner && !showGameLibrary && visible.length>0 && !steamApp && <MatchRail items={visible} onSelect={openResult}/>}
         {!showGameLibrary && visible.length > 0 && <div className={gameGrid}>
             {visible.map(media => {
                 const rating = 'averageRating' in media ? Number(media.averageRating) : 0;
@@ -2141,7 +2161,7 @@ function MangaDiscovery({ onSelect }) {
     if (failed) return <p role="alert" className="py-8 text-sm text-rose-200">Manga charts could not be loaded. <button type="button" className="min-h-11 px-2 underline" onClick={() => { setFailed(false); setAttempt(value => value + 1); }}>Retry</button></p>;
     if (!manga) return <AnimeCarouselSkeleton title="Loading popular manga…" />;
     if (!manga.length) return <p role="status" className="py-8 text-sm text-gray-400">No manga in the chart right now.</p>;
-    return <BrowseRail title="Popular manga" items={manga} onSelect={onSelect} />;
+    return <><MatchRail items={manga} onSelect={onSelect}/><BrowseRail title="Popular manga" items={manga} onSelect={onSelect} /></>;
 }
 
 function SeasonalCharts({ onSelect }) {
@@ -2207,6 +2227,9 @@ function AnimeDiscoveryPage({ db, userId, readOnly, onSelect }) {
         return () => { active = false; };
     }, [db, userId, readOnly, recommend, genreKey]);
 
+    const picks = useMemo(()=>recommendations && JSON.stringify(recommendations.genres)===genreKey ?
+        cataloguePicks(library,recommendations.items) : [], [library,recommendations,genreKey]);
+    const chartTitles=useMemo(()=>discovery ? [...discovery.trending,...discovery.airing,...discovery.rated,...discovery.upcoming] : [],[discovery]);
     if (chartError) return <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-rose-500/25 p-4 text-sm text-rose-200">
         Anime charts could not be loaded.
         <button type="button" onClick={() => { setChartError(false); setAttempt(value => value + 1); }} className="min-h-11 rounded-lg bg-white/10 px-3 font-semibold text-white">Retry</button>
@@ -2217,7 +2240,7 @@ function AnimeDiscoveryPage({ db, userId, readOnly, onSelect }) {
     const heroAnime = filterResults(trending, filters, saved)[0];
     const airingMatches = filterResults(topAiring, filters, saved).slice(0,6);
     const upcomingMatches = filterResults(upcoming, filters, saved).slice(0,6);
-    const picks = recommendations ? rankPicks(library, recommendations.items.filter(media=>!saved.has(media.id))) : [];
+
 
     return (
         <div className="space-y-12 pb-20">
@@ -2242,6 +2265,7 @@ function AnimeDiscoveryPage({ db, userId, readOnly, onSelect }) {
 
             <SeasonalCharts onSelect={onSelect} />
 
+            <MatchRail items={chartTitles} onSelect={onSelect}/>
             <BrowseRail title="Trending Now" items={trending} onSelect={onSelect} />
             
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-12">

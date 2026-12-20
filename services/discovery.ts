@@ -18,30 +18,71 @@ export const timeOf = (entry: Entry) => Number(entry.updatedAt?.toMillis?.() ?? 
 export function signalGenres(library: Entry[]) {
   const weights = new Map<string, number>();
   for (const item of library) {
-    if (item.hiddenFromStats || item.status === 'planned') continue;
+    if (item.hiddenFromStats || item.linkedVnId || item.status === 'planned') continue;
     const weight = item.status === 'dropped' ? -3 : (item.favorite ? 4 : 0) + (item.score ? Number(item.score) - 6 : 0);
-    for (const genre of item.genres || []) if (typeof genre === 'string') weights.set(genre, (weights.get(genre) || 0) + weight);
+    for (const genre of Array.isArray(item.genres) ? item.genres : []) if (typeof genre === 'string') weights.set(genre, (weights.get(genre) || 0) + weight);
   }
   return [...weights].filter(([, score]) => score > 0).sort((a,b) => b[1] - a[1]).map(([name]) => name);
 }
-export function rankPicks(library: Entry[], candidates: Entry[]) {
-  const likes = library.filter(item => !item.hiddenFromStats && !['planned','dropped'].includes(item.status) && (item.favorite || item.score >= 8));
-  const genres = signalGenres(library).slice(0, 10);
-  const seen = new Set(library.filter(item => item.status !== 'planned').map(item => item.kitsuId || item.id));
-  return candidates.flatMap(item => {
-    const data = item.attributes || item;
-    if (item.hiddenFromStats || seen.has(item.kitsuId || item.id)) return [];
-    const overlap = genres.filter(genre => data.genres?.includes(genre));
-    const family = item.franchiseName || item.franchise;
-    const source = likes.find(other => family && family === (other.franchiseName || other.franchise))
-      || likes.find(other => overlap.length && other.genres?.includes(overlap[0]));
-    const same = family && source && family === (source.franchiseName || source.franchise);
-    const why = same ? family : overlap.slice(0,2).join(' and ');
-    const reason = why && source ? `${why} · Like ${source.title || source.canonicalTitle}`
-      : why ? `${why} · Based on your ratings` : item.priority === 'high' ? 'High on your list' : '';
-    return reason ? [{ item, reason, weight: (same ? 12 : 0) + (item.priority === 'high' ? 5 : 0) +
-      overlap.reduce((sum, genre) => sum + 1 + (10 - genres.indexOf(genre)) / 10, 0) }] : [];
-  }).sort((a,b) => b.weight - a.weight);
+// Index once per library. Only structured catalogue fields and explicit tags are signals.
+function signals(item: Entry) {
+  const data = { ...item.attributes, ...item };
+  const features = new Map<string, {label:string; strength:number}>();
+  function add(kind:string, value:unknown, strength:number) {
+    if (typeof value !== 'string' || !value.trim()) return;
+    const name = value.trim();
+    features.set(kind + ':' + name.normalize('NFKC').toLowerCase(), {label:name, strength});
+  }
+  add('series', data.franchiseName || data.franchise, 6);
+  for (const [key, strength] of [['genres',1],['personalTags',2],['studios',2],['developers',4],['authors',4]] as const) {
+    if (Array.isArray(data[key])) for (const v of data[key]) add(key, v?.name || v, strength);
+  }
+  return features;
+}
+
+export function rankPicks(library: Entry[], candidates: Entry[], includeUnmatched = false) {
+  const ratings = library.filter(e=>!e.hiddenFromStats && !e.linkedVnId && e.status!=='planned' && e.status!=='dropped' && e.score>0 && e.score<=10);
+  const baseline = ratings.length >= 4 ? ratings.reduce((n,e)=>n+Number(e.score),0)/ratings.length : 7;
+  const index = new Map<string,{total:number; best:number; source?:Entry}>();
+  const seen = new Set<string>();
+  const id = (e:Entry)=>String(e.kitsuId || e.id || '');
+  for (const entry of library) {
+    if (entry.status!=='planned' || entry.hiddenFromStats || entry.linkedVnId) seen.add(id(entry));
+    if (entry.hiddenFromStats || entry.linkedVnId || entry.status==='planned') continue;
+    const score = Number(entry.score);
+    const weight = entry.status==='dropped' ? -3 : entry.favorite ? 5 :
+      score>0 && score<=5 ? Math.max(-4,score-6) :
+      score>5 && score<=10 ? Math.max(-4,Math.min(4,score-baseline+(score>=8 ? 1 : 0))) : 0;
+    if (!weight) continue;
+    for (const key of signals(entry).keys()) {
+      const signal = index.get(key) || {total:0, best:0};
+      signal.total += weight;
+      if (weight>signal.best) { signal.best=weight; signal.source=entry; }
+      index.set(key,signal);
+    }
+  }
+  return candidates.flatMap(item=>{
+    if (!id(item) || seen.has(id(item)) || item.hiddenFromStats || item.linkedVnId) return [];
+    seen.add(id(item));
+    let weight = item.priority==='high' ? 5 : item.priority==='low' ? -2 : 0;
+    const evidence:{label:string; source:Entry; points:number}[]=[];
+    for (const [key,feature] of signals(item)) {
+      const signal=index.get(key);
+      if (!signal) continue;
+      const points=Math.sign(signal.total)*Math.log2(1+Math.abs(signal.total))*feature.strength;
+      weight+=points;
+      if (points>0 && signal.source) evidence.push({label:feature.label,source:signal.source,points});
+    }
+    evidence.sort((a,b)=>b.points-a.points);
+    const source=evidence[0]?.source;
+    const title=source?.title || source?.canonicalTitle;
+    const labels=[...new Set(evidence.filter(e=>e.source===source).map(e=>e.label))].slice(0,2);
+    const why = title ? labels.join(' & ')+' · Like '+title+(source.favorite?' (favorite)':' ('+Number(source.score)+'/10)') :
+      labels.length ? labels.join(' & ')+' · Based on your ratings' : '';
+    const reason = [item.priority==='high'?'High on your list':'',why].filter(Boolean).join(' · ');
+    if (!includeUnmatched && (!reason || (weight<=0 && item.priority!=='high'))) return [];
+    return [{item,weight,reason}];
+  }).sort((a,b)=>b.weight-a.weight);
 }
 export const emptyFilters = { hideCompleted: false, year: '', status: '', duration: '', sort: '' };
 export function filterResults<T extends Entry>(items: T[], filters: typeof emptyFilters, saved: Map<string, any>) {

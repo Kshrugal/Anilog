@@ -1,6 +1,7 @@
+import { Backlog } from './Backlog';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, SlidersHorizontal } from 'lucide-react';
-import { homePreferences, rankPicks, sectionLabels, timeOf, type Section } from '../services/discovery';
+import { homePreferences, sectionLabels, timeOf, type Section } from '../services/discovery';
 import { profileMediaId, profileProgress } from '../services/profile';
 import { progressCommand } from '../services/home-library';
 import { upcomingFor } from '../services/anilist';
@@ -122,9 +123,9 @@ export function Dashboard({ layout, library, resume, activity, queue, open, incr
     if (id==='stats') return <button className="dashboard-stats anilog-surface" onClick={()=>go('stats')}>
       {Object.entries({Titles:recent.length,'In progress':queue.filter(item=>!item.hiddenFromStats).length,Completed:recent.filter(item=>item.status==='completed').length,Planned:recent.filter(item=>item.status==='planned').length})
         .map(([label,value])=><span key={label}><strong>{value}</strong>{label}</span>)}</button>;
-    const rows:Row[] = id==='picks' ? rankPicks(recent, recent.filter(item=>item.status==='planned')).slice(0,10)
-      : (id==='resume'?queue:recent.slice(0,10)).map(item=>({item,reason:profileProgress(item)}));
-    if (!rows.length) return <p className="text-sm text-gray-400">{id==='picks'?'Rate titles or mark planned titles high priority to get backlog picks.':'No recent updates yet.'}</p>;
+    if (id==='picks') return <Backlog library={recent} open={open}/>;
+    const rows:Row[] = (id==='resume'?queue:recent.slice(0,10)).map(item=>({item,reason:profileProgress(item)}));
+    if (!rows.length) return <p className="text-sm text-gray-400">No recent updates yet.</p>;
     return <Shelf title={sectionLabels[id]}>{rows.map(({item,reason})=><article key={item.id}>
       <button className="shelf-title" onClick={()=>open(item)}>
         <MediaPoster src={item.imageUrl} alt="" kind={item.mediaType==='game'?'game':undefined} className="object-cover"/>

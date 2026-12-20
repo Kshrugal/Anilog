@@ -146,3 +146,60 @@ test('personal picks explain overlap, reduce dropped signals and skip hidden or 
   assert.deepEqual(discovery.signalGenres(library),['Drama','Action']);
   assert.equal(discovery.rankPicks([], [{id:'z',priority:'high',status:'planned'}])[0].reason,'High on your list');
 });
+
+async function moduleUrl(name) {
+  let code=await readFile(new URL('../services/'+name+'.ts',import.meta.url),'utf8');
+  for (const [,dep] of code.matchAll(/^import (?!type ).* from '\.\/([\w-]+)'/gm)) {
+    code=code.replace("from './"+dep+"'", "from '"+await moduleUrl(dep)+"'");
+  }
+  return url(code);
+}
+const {backlog,shortlist,cataloguePicks}=await import(await moduleUrl('backlog'));
+
+test('remaining time counts progress, skipped filler and cached VN estimates but never treats logged hours as length',()=>{
+  const rows=backlog([
+    {id:'1',title:'Series',status:'watching',watchedEpisodes:3,totalEpisodes:10,durationMinutes:24,skippedAnimeFiller:'2,5-6'},
+    {id:'2',title:'Ongoing',status:'planning',totalEpisodes:10,durationMinutes:24,nextAiringEpisode:{episode:5}},
+    {id:'v3',title:'Novel',status:'on_hold',watchedEpisodes:75,vnPlaytimeHours:9},
+    {id:'game:steam:9',title:'Game',status:'playing',playtimeMinutes:379},
+    {id:'manga:5',title:'Book',status:'reading',readingTimeHours:2,totalEpisodes:49},
+    {id:'game:steam:10',status:'planned',linkedVnId:'v3'},
+    {id:'4',status:'planned',hiddenFromStats:true},
+    {id:'5',status:'completed'},{id:'6',status:'dropped'}
+  ],{v3:{key:'v3',title:'Novel',estimatedLengthMinutes:240}});
+  assert.equal(rows.length,5);
+  assert.deepEqual(shortlist(rows,'','','short',120,[]).map(r=>r.minutes),[60,120]);
+  assert.deepEqual(shortlist(rows,'','watching','short',120,[]).map(r=>r.id),['1']);
+  assert.equal(shortlist(rows,'vn','paused','match',60,['v3']).length,0);
+  assert.equal(shortlist(rows,'game','watching','recent',0,[])[0].minutes,null);
+  assert.equal(shortlist(rows,'manga','','old',0,[])[0].minutes,null);
+});
+
+test('discover uses cached developers and excludes duplicates, saved aliases and private signals',()=>{
+  const source={id:'v1',title:'Loved story',favorite:true,status:'completed',notes:'secret'};
+  const candidate={id:'v2',title:'Other story',developers:[{name:'Studio A'}]};
+  const nodes={v1:{key:'v1',title:source.title,developers:[{name:'Studio A'}]},
+    'anilist:22':{key:'anilist:22',title:'Alias',aliases:['kitsu:33']}};
+  const picks=cataloguePicks([source,{id:'33',status:'planned'}],
+    [candidate,candidate,{...candidate,id:'anilist:22'}],nodes);
+  assert.equal(picks.length,1);
+  assert.equal(picks[0].item,candidate);
+  assert.match(picks[0].reason,/Studio A.*Loved story/);
+  assert.doesNotMatch(picks[0].reason,/secret/);
+  assert.equal(cataloguePicks([{...source,hiddenFromStats:true}],[candidate],nodes).length,0);
+});
+
+test('priority, cross-media series, genre penalties and sparse libraries keep the full backlog usable',()=>{
+  const rows=backlog([
+    {id:'v1',title:'Story',franchiseName:'Universe',status:'completed',score:9.5},
+    {id:'1',title:'Show',status:'planned',genres:['Drama']},
+    {id:'2',title:'Abandoned',status:'dropped',genres:['Drama']},
+    {id:'game:steam:123',title:'Game',status:'planned',franchiseName:'Universe'},
+    {id:'3',title:'New',status:'planned',priority:'high'},
+    {id:'4',title:'Untimed',status:'planned'}
+  ],{});
+  assert.deepEqual(rows.map(r=>r.title),['Game','New','Untimed','Show']);
+  assert.match(rows[0].reason,/Universe.*Story.*9.5/);
+  assert.equal(rows[3].reason,'');
+  assert.deepEqual(backlog([],{}),[]);
+});

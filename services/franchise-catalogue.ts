@@ -52,10 +52,10 @@ async function aniBatch(ids: number[], malIds: number[] = []) {
   return media.map((m: any) => `anilist:${m.id}`);
 }
 async function vnBatch(ids: string[]) {
-  const data = await json('https://api.vndb.org/kana/vn', { filters: ids.length === 1 ? ['id', '=', ids[0]] : ['or', ...ids.map(id => ['id', '=', id])], fields: 'title,alttitle,aliases,developers.id,developers.name,staff.id,staff.name,staff.role,relations.id,relations.title,relations.relation,relations.relation_official', results: 100 });
+  const data = await json('https://api.vndb.org/kana/vn', { filters: ids.length === 1 ? ['id', '=', ids[0]] : ['or', ...ids.map(id => ['id', '=', id])], fields: 'title,alttitle,aliases,length_minutes,developers.id,developers.name,staff.id,staff.name,staff.role,relations.id,relations.title,relations.relation,relations.relation_official', results: 100 });
   for (const item of data.results || []) {
     for (const relation of item.relations || []) if (!nodes[relation.id]) nodes[relation.id] = { key: relation.id, title: relation.title, cachedAt: Date.now() };
-    nodes[item.id] = { key: item.id, title: item.title, titles: [item.alttitle, ...(item.aliases || [])].filter(Boolean), fetchedAt: Date.now(), developers: item.developers, creators: item.staff?.filter((s: any) => s.role === 'scenario').map((s: any) => ({ id: s.id, name: s.name, role: s.role })), relations: item.relations?.map((r: any) => ({ key: r.id, type: r.relation, official: r.relation_official })) };
+    nodes[item.id] = { key: item.id, title: item.title, titles: [item.alttitle, ...(item.aliases || [])].filter(Boolean), fetchedAt: Date.now(), estimatedLengthMinutes: item.length_minutes || 0, developers: item.developers, creators: item.staff?.filter((s: any) => s.role === 'scenario').map((s: any) => ({ id: s.id, name: s.name, role: s.role })), relations: item.relations?.map((r: any) => ({ key: r.id, type: r.relation, official: r.relation_official })) };
   }
 }
 
