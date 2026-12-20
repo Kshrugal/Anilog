@@ -27,7 +27,6 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
   const reduceMotion = useReducedMotion() || reduceEffects;
   const custom = game.id.startsWith('game:custom:');
   const [form, setForm] = useState({ title: game.title, status: 'planned', hours: '', score: 0, platform: '', notes: '', completedAt: '' });
-  const [shareOnProfile, setShareOnProfile] = useState(false);
   const [franchiseName, setFranchiseName] = useState('');
   const [hidden, setHidden] = useState(false);
   const [defaultReady, setDefaultReady] = useState(false);
@@ -81,7 +80,6 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
       setSteamMode(log?.steamPlaytime?.mode || 'steam');
       setFranchiseName(log?.franchiseName || '');
       setHidden(Boolean(log?.hiddenFromStats));
-      setShareOnProfile(Boolean(log?.shareOnProfile));
       setForm(log ? { title: log.title, status: log.status, hours: hoursText(log.steamPlaytime?.mode === 'additional' ? log.steamPlaytime.manualMinutes : log.playtimeMinutes),
         score: log.score, platform: log.platform, notes: log.notes, completedAt: validCompletionDate(log.completedAt) ? log.completedAt : '' }
         : { title: game.title, status: 'planned', hours: '', score: 0, platform: '', notes: '', completedAt: '' });
@@ -109,7 +107,7 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
       const source = data && saved?.steamPlaytime ? { ...saved.steamPlaytime, mode: steamMode, manualMinutes: data.playtimeMinutes } : null;
       if (source) data.playtimeMinutes = totalSteamPlaytime(source);
       await saveGameLog(db, appId, uid, game.id, saved, data ? {
-        ...data, ...(moments.length ? {moments} : {}), franchiseName: franchiseName.trim(), hiddenFromStats: hidden, shareOnProfile: !hidden && shareOnProfile, ...(source ? { steamPlaytime: source } : {}), ...(form.completedAt ? { completedAt: form.completedAt } : {}),
+        ...data, ...(moments.length ? {moments} : {}), franchiseName: franchiseName.trim(), hiddenFromStats: hidden, ...(source ? { steamPlaytime: source } : {}), ...(form.completedAt ? { completedAt: form.completedAt } : {}),
       } : null, {
         imageUrl: game.imageUrl, username, postActivity: defaultReady && !hidden && postActivity,
       });
@@ -230,10 +228,7 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
                   <label className="flex items-center gap-2 text-sm">
                     <input type="checkbox" checked={hidden} onChange={event => setHidden(event.target.checked)} /> Hide from Stats and profile
                   </label>
-                  {hidden ? <p className="text-xs text-gray-400">Kept in your personal library. Saving turns off profile sharing for this game.</p> : <label className="flex items-center gap-2 text-sm">
-                    <input type="checkbox" checked={shareOnProfile} onChange={event => setShareOnProfile(event.target.checked)} /> Show this game on my profile
-                  </label>}
-                  {!hidden && shareOnProfile && <p className="text-xs text-gray-400">This game follows your library visibility.</p>}
+                  <p className="text-xs text-gray-400">{hidden ? 'Only you can see this game in your library.' : 'This game follows your library visibility and counts in profile Stats. Notes and moments stay private.'}</p>
                   {!hidden && hasActivity && <label className="flex items-center gap-2 text-sm">
                     <input type="checkbox" disabled={!defaultReady} checked={postActivity} onChange={event => setPostActivity(event.target.checked)} /> Post this update to followers
                   </label>}

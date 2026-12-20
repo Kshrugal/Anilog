@@ -1,4 +1,3 @@
-import { ProfileGames } from './ProfileGames';
 import { TileArtwork } from './TileArtwork';
 import { Backlog } from './Backlog';
 import { cataloguePicks } from '../services/backlog';
@@ -860,7 +859,7 @@ export function SearchPage({ library, gameState, openUserProfile, db, userId, us
             </details>}
             {gameOwner && !term && !gamesOnly && <Backlog key={gameOwner} compact library={personal} open={openResult}/>}
         </div>}
-        {!showGameLibrary && !linkedTitle && gameOwner && <p className="text-xs text-gray-400">{gamesOnly ? 'Search the catalogue and your games, or paste a Steam store link. Quick additions are private.' : 'Adding to Planned shares an update with followers. Games are added privately.'}</p>}
+        {!showGameLibrary && !linkedTitle && gameOwner && <p className="text-xs text-gray-400">{gamesOnly ? 'Search the catalogue and your games, or paste a Steam store link. Games follow library visibility without posting to the feed.' : 'Adding to Planned shares an update with followers. Games follow library visibility without posting.'}</p>}
         {!showGameLibrary && gameOwner && gameState.unavailable && <p role="status" className="text-xs text-amber-200">Saved games unavailable. <button className="underline" onClick={gameState.retry}>Retry</button></p>}
         {!showGameLibrary && !ready && term && <p className="text-sm text-gray-400">Enter at least 2 characters.</p>}
         {browseStarted && !gamesOnly && <div hidden={Boolean(term || linkedTitle)}>
@@ -3146,9 +3145,6 @@ export function UserProfilePage({ myCharacters = [], db, currentUserId, currentU
     {showSavedFillerNotice && !loading && !libraryPrivate && <p className="text-sm text-gray-300">Filler totals in this preview come from your saved log.</p>}
     {editingIdentity && !visitor && !loading && !identityState.loading && !identityState.error && <ProfileIdentityEditor db={db} appId={appId} uid={currentUserId} name={targetUsername} initial={identity} revision={identityState.revision} entries={list} libraryPublic={targetLibraryPublic} onClose={() => setEditingIdentity(false)} onSaved={result => { setEditingIdentity(false); showToast(result.cleanupPending ? 'Profile saved. Image cleanup will retry next time.' : 'Profile saved.'); }} />}
     <PublicProfileHeader identity={identity} name={targetUsername} entries={combinedLibrary} stats={stats} privateLibrary={libraryPrivate} loading={loading || gamesPending} tab={tab} onTab={next => { setCompareGroup(null); setTab(next); }} onBack={() => setPage('social')} onRefresh={() => setRefresh(value => value + 1)} canFollow={targetUid !== currentUserId && currentUserId && !readOnly} following={isFriend} followBusy={friendBusy} onFollow={handleFriendAction} canCompare={canCompare && !loading} />
-    {!visitor && gameLogs.length > 0 && !loading && !loadError && <ProfileGames db={db} appId={appId} uid={currentUserId} games={gameLogs} publicLibrary={targetLibraryPublic}/>}
-    {visitorPreview && readSharedGames && !gamesPending && !visibleGames.unavailable && gameLogs.some(game=>!game.hiddenFromStats && !game.shareOnProfile) &&
-      <p className="text-sm text-gray-300">Only shared games count here. Exit preview and open Games on profile to choose which games visitors see.</p>}
     {readSharedGames && visibleGames.unavailable && <p role="alert" className="text-sm text-amber-200">Shared games couldn’t load. Totals exclude games. <button className="anilog-control" onClick={visibleGames.retry}>Retry games</button></p>}
     {loadError && <p role="alert" className="text-rose-300">{loadError}</p>}
     {libraryPrivate && <div className="border-y border-white/10 py-12 text-center"><LockIcon className="mx-auto h-6 w-6 text-gray-600" /><p className="mt-3 font-semibold text-white">This library isn’t shared with you</p></div>}

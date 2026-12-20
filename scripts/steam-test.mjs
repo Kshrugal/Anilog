@@ -127,6 +127,7 @@ const snap = ref => ({ ref, id: ref.split('/').at(-1), data: () => docs.get(ref)
 const store = (ref, payload) => { writes.push(ref); docs.set(ref, { ...docs.get(ref), ...payload }); };
 const browserStore = new Map();
 const service = runInNewContext((await load('steam-history')) + '\n' + (await load('steam-playtime')) + '\n' + (await load('vn-journal')) + '\n' + (await load('steam-sync')) + '\n({ reviewOldImports, outdatedImport, untouchedImport, removeOldImports, readHistory, setHistory, recordHistory, restoreSteamConnection, keepSteamGame, syncSteamGames, steamImportGames, linkSteamNovel, savedNovelChoices, suggestNovels, mergeSteamPlaytime, totalSteamPlaytime });', {
+  sharedGameFields:runInNewContext((await load('game-library'))+'\nsharedGameFields'),
   animeGame, localStorage: {getItem:k=>browserStore.get(k),setItem:(k,v)=>browserStore.set(k,v),removeItem:k=>browserStore.delete(k)},
   window:{dispatchEvent(){}}, Event,
   Date, crypto, TextEncoder, AbortSignal, fetch: async () => json({ games: steamRows }),
@@ -189,7 +190,13 @@ steamRows = steamRows.map(row => row.appId === 1902690 ? { ...row, minutes: 185 
 assert.equal(await sync(), 1);
 assert.equal(docs.get('journal/game:steam:1902690').steamPlaytime.minutes, 185);
 assert.equal(docs.get('journal/game:steam:1902690').playtimeMinutes, 200, 'syncs preserve a manual override');
-assert.ok(writes.every(path => path.startsWith('journal/')));
+assert.ok(writes.every(path => path.startsWith('journal/') || path.startsWith('sharedGames/')));
+assert.equal(await sync(steamRows.filter(row=>row.appId===601150)),1);
+const imported=docs.get('sharedGames/game:steam:601150');
+assert.equal(imported.playtimeMinutes,240);
+assert.equal(imported.steamPlaytime,undefined);
+assert.equal(imported.notes,undefined);
+assert.equal(docs.get('journal/game:steam:601150').shareOnProfile,true);
 assert.equal(service.steamImportGames([{ appId: 2396980 }, { appId: 1902690 }]).length, 1);
 
 assert.equal(service.readHistory('owner').length,0,'imports and manual game overrides do not create minutes');
@@ -231,7 +238,7 @@ assert.ok(observations.every(r=>r.id==='v12402'));
 assert.equal(service.readHistory('visitor'),null);
 service.setHistory('owner',false);
 assert.equal(browserStore.size,0);
-assert.ok(writes.every(path => path.startsWith('journal/') || path === vnPath), 'Steam updates never write activity or Steam details to a public projection');
+assert.ok(writes.every(path => path.startsWith('journal/') || path.startsWith('sharedGames/') || path === vnPath), 'Steam updates never write activity or Steam details to a public projection');
 console.log('Steam access, silent game and visual novel sync, duplicate checks, and manual playtime checks passed.');
 
 // A previously imported, shared release outside the built-in list.

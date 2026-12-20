@@ -201,7 +201,7 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
 
   return <section className="account-panel" aria-labelledby="steam-settings">
     <h3 id="steam-settings" className="flex items-center gap-2"><Gamepad2 size={18} aria-hidden="true" /> Steam</h3>
-    <p className="text-sm text-gray-300">Review recognized anime franchises and visual novels. Other games are skipped, including during auto-sync. Existing logs stay in your library. Imports and syncs never post activity.</p>
+    <p className="text-sm text-gray-300">Review recognized anime franchises and visual novels. Other games are skipped, including during auto-sync. Games follow library visibility unless hidden. Imports and syncs never post activity.</p>
     {!status ? <p role="status" className="text-sm text-gray-400">Checking Steam availability…</p> : !status.available
       ? <p role="status" className="text-sm text-gray-400">Steam linking is awaiting server setup.</p>
       : status.error ? <p role="alert" className="text-sm text-rose-200">{status.error}</p>

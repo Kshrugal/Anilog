@@ -29,7 +29,7 @@ export function GamePrivacy({ db, appId, uid }: { db: Firestore; appId: string; 
         onChange={event => change(event.target.checked)} />
       Post manual game updates to followers by default
     </label>
-    <p className="text-xs text-gray-400">This can include games off your profile. You can change it before each save. Hidden games, bulk edits and Steam imports or syncs stay quiet.</p>
+    <p className="text-xs text-gray-400">Profile visibility follows your library settings. You can change it before each save. Hidden games, bulk edits and Steam imports or syncs stay quiet.</p>
     <p role="status" className="text-xs text-gray-300">{{ ready: '', saving: 'Saving…', loading: 'Loading…', unavailable: 'Couldn’t load your preference.', failed: 'Couldn’t save. Please try again.' }[state]}</p>
   </section>;
 }

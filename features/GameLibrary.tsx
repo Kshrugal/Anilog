@@ -22,7 +22,7 @@ export function GameLibrary({ gameState, term, onSelect }: {
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="space-y-1">
         <h2 className="text-xl font-bold text-white">My games</h2>
-        <p className="text-sm text-gray-300">Choose which games to share. Notes stay private.</p>
+        <p className="text-sm text-gray-300">Games follow library visibility. Hide a game from Stats and profile in its log.</p>
       </div>
       <select aria-label="Filter my games by status" className="anilog-control" value={status} onChange={event => { setStatus(event.target.value); setLimit(24); }}>
         <option value="all">All statuses</option>

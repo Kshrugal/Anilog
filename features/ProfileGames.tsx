@@ -1,66 +1,43 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Firestore } from 'firebase/firestore';
-import { Gamepad2 } from 'lucide-react';
-import { setGameVisibility } from '../services/game-library';
-import { gameTime } from '../services/profile';
+import { publishExistingGames } from '../services/game-library';
 import type { GameEntry } from './useGameLogs';
 
-export function ProfileGames({db,appId,uid,games,publicLibrary}:{
-  db:Firestore;appId:string;uid:string;games:GameEntry[];publicLibrary:boolean;
+// Preview shares the real library, so require a deliberate action there.
+const preview = import.meta.env.VITE_DEPLOY_ENV === 'preview' || import.meta.env.DEV;
+
+export function ProfileGames({db,appId,uid,games}:{
+  db:Firestore;appId:string;uid:string;games:GameEntry[];
 }) {
-  const eligible=useMemo(()=>games.filter(game=>!game.hiddenFromStats && !game.linkedVnId)
-    .sort((a,b)=>a.title.localeCompare(b.title)),[games]);
-  const [draft,setDraft]=useState(new Map<string,{share:boolean;updatedAt:number}>());
-  const [busy,setBusy]=useState(false);
-  const [message,setMessage]=useState('');
-  const [search,setSearch]=useState('');
-  const shared=eligible.filter(game=>game.shareOnProfile).length;
-  const visible=eligible.filter(game=>game.title.toLowerCase().includes(search.trim().toLowerCase()));
-  function edit(rows:GameEntry[],share:boolean) {
-    const next=new Map(draft);
-    for (const game of rows) {
-      if (share===Boolean(game.shareOnProfile)) next.delete(game.id);
-      else next.set(game.id,{share,updatedAt:game.updatedAt});
-    }
-    setMessage('');
-    setDraft(next);
-  }
-  async function save() {
-    setBusy(true);
-    setMessage('');
+  const ids=useMemo(()=>games.filter(game=>!game.hiddenFromStats && !game.linkedVnId && !game.shareOnProfile)
+    .map(game=>game.id),[games]);
+  const running=useRef(false);
+  const attempted=useRef(new Set<string>());
+  const [state,setState]=useState<'idle'|'saving'|'failed'>('idle');
+  const sync=useCallback(async()=>{
+    if (running.current || !ids.length) return;
+    attempted.current=new Set(ids);
+    running.current=true;
+    setState('saving');
     try {
-      await setGameVisibility(db,appId,uid,Array.from(draft,([id,value])=>({id,...value})));
-      setMessage('Game sharing updated. No activity was posted.');
+      await publishExistingGames(db,appId,uid,ids);
+      setState('idle');
     } catch {
-      setMessage('Some changes could not be saved. Check the current selection and try again.');
+      setState('failed');
     } finally {
-      setDraft(new Map());
-      setBusy(false);
+      running.current=false;
     }
-  }
-  if (!eligible.length) return null;
-  return <details className="discover-filters anilog-surface">
-    <summary><Gamepad2 size={16}/>Games on profile · {shared} of {eligible.length}</summary>
-    <p>Checked games count toward your profile, Stats and Compare. {publicLibrary?'Anyone can view these games.':'Your library privacy settings still apply.'} Notes, moments and Steam account details stay private.</p>
-    <fieldset disabled={busy} className="space-y-3 pb-4 text-sm">
-      <div className="flex flex-wrap items-center gap-2">
-        <input type="search" className="anilog-control min-w-0 flex-1" aria-label="Find games to share" placeholder="Find a game" value={search} onChange={e=>setSearch(e.target.value)}/>
-        <button type="button" className="anilog-control" onClick={()=>edit(visible,true)}>Select {search.trim()?'matches':'all'}</button>
-        <button type="button" className="anilog-control" onClick={()=>edit(visible,false)}>Clear {search.trim()?'matches':'all'}</button>
-      </div>
-      <ul className="max-h-64 overflow-y-auto divide-y divide-white/10">
-        {visible.map(game=><li key={game.id}><label className="flex items-center gap-3">
-          <input type="checkbox" checked={draft.get(game.id)?.share ?? Boolean(game.shareOnProfile)} onChange={e=>edit([game],e.target.checked)}/>
-          <span className="flex-1 break-words">{game.title}</span>
-          <span className="text-gray-400">{gameTime(game.playtimeMinutes)}</span>
-        </label></li>)}
-        {!visible.length && <li>No matching games.</li>}
-      </ul>
-      <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className="anilog-control" disabled={!draft.size} onClick={()=>void save()}>{busy?'Saving…':draft.size?'Save changes ('+draft.size+')':'Save changes'}</button>
-        {draft.size>0 && <button type="button" className="anilog-control" onClick={()=>setDraft(new Map())}>Cancel</button>}
-      </div>
-    </fieldset>
-    {message && <p role="status">{message}</p>}
-  </details>;
+  },[db,appId,uid,ids]);
+  useEffect(()=>{
+    if (!ids.length) attempted.current.clear();
+    else if (!preview && state==='idle' && ids.some(id=>!attempted.current.has(id))) void sync();
+  },[state,sync,ids]);
+  if (!ids.length) return null;
+  if (state==='saving') return <p role="status" className="mb-4 text-sm text-gray-300">Updating game visibility…</p>;
+  if (!preview && state!=='failed') return null;
+  return <div role="status" className="anilog-surface mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl p-4 text-sm">
+    <p className="min-w-0 flex-1 basis-64">{state==='failed'?'Some games could not be updated. ':''}
+      {preview?'Preview shares your live account. ':''}Apply your library visibility to {ids.length} older {ids.length===1?'game':'games'}, including previously unshared games. Hidden titles stay hidden.</p>
+    <button type="button" className="anilog-control" onClick={()=>void sync()}>{state==='failed'?'Retry':'Update existing games'}</button>
+  </div>;
 }

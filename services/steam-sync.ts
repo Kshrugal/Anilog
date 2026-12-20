@@ -3,7 +3,7 @@ import { recordHistory } from './steam-history';
 import { getAuth } from 'firebase/auth';
 import { arrayRemove, arrayUnion, setDoc, collection, doc, getDocFromServer, getDocsFromServer, query, runTransaction, where, type Firestore } from 'firebase/firestore';
 import { gameTitle } from './game-catalogue';
-import { sharedGames, type GameLog } from './game-library';
+import { sharedGames, sharedGameFields, type GameLog } from './game-library';
 import { mergeSteamPlaytime, totalSteamPlaytime } from './steam-playtime';
 import { readVnJournal, vnJournalFields, vnTotals, vnTrackedMinutes } from './vn-journal';
 
@@ -310,11 +310,13 @@ export async function syncSteamGames(db: Firestore, appId: string, uid: string, 
           const updatedAt = Math.max(Date.now(), (currentLog?.updatedAt || 0) + 1);
           const playtimeMinutes = totalSteamPlaytime(source);
           const log: Partial<GameLog> = currentLog ? {} : {
-            mediaType: 'game', title: gameTitle(id, row.title).title, status: row.minutes ? 'paused' : 'planned',
+            mediaType: 'game', shareOnProfile: true, title: gameTitle(id, row.title).title, status: row.minutes ? 'paused' : 'planned',
             score: 0, platform: 'Steam', notes: '',
           };
           transaction.set(snapshot.ref, { ...log, steamPlaytime: source, playtimeMinutes, updatedAt }, { merge: true });
-          if (currentLog?.shareOnProfile && playtimeMinutes !== currentLog.playtimeMinutes) {
+          if (!currentLog) {
+            transaction.set(doc(sharedGames(db, appId, uid), id), sharedGameFields({ ...log, playtimeMinutes } as GameLog,updatedAt));
+          } else if (currentLog.shareOnProfile && !currentLog.hiddenFromStats && playtimeMinutes !== currentLog.playtimeMinutes) {
             // Coupled with the private write. Never publish the Steam identity, source, or notes.
             transaction.update(doc(sharedGames(db, appId, uid), id), { playtimeMinutes, updatedAt });
           }

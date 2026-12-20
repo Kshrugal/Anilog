@@ -318,7 +318,7 @@ export function AnalyticsDashboard({ onCompareGroup, initialEntry, entries, user
       {editableGroups && hidden.length > 0 && <details className="stats-disclosure text-sm">
         <summary>Hidden from Stats and profile · {hidden.length}</summary>
         <div className="px-4 pb-4 space-y-2">
-          <p className="text-xs text-gray-300">Restored titles follow your library visibility. For games, turn sharing back on separately in the game log.</p>
+          <p className="text-xs text-gray-300">Restored titles follow your library visibility.</p>
           {hidden.length > 6 && <input className="anilog-control w-full" type="search" aria-label="Find hidden titles" placeholder="Find hidden titles" value={hiddenSearch} onChange={e => setHiddenSearch(e.target.value)} />}
           <div className="max-h-72 overflow-y-auto divide-y divide-white/10">{hidden.filter(e => hidden.length <= 6 || e.title.toLowerCase().includes(hiddenSearch.toLowerCase())).map(e =>
             <div key={entryId(e)} className="flex items-center justify-between gap-3 py-2"><span className="min-w-0 break-words">{e.title} <small className="text-gray-400">{mediaLabels[analyticsMedia(e)]}</small></span>
