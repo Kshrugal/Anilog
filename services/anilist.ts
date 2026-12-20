@@ -73,6 +73,7 @@ export function mapAniListMedia(media: any) {
     mediaType,
     attributes: {
       canonicalTitle: title,
+      idMal: media.idMal,
       artworkColor: media.coverImage?.color || undefined,
       titles: media.title,
       synonyms: media.synonyms || [],
@@ -371,4 +372,14 @@ export function upcomingFor(ids: number[]) {
     }`, { ids });
     return data.Page?.media || [];
   });
+}
+
+// Reverse lookup for Kitsu titles with an exact MAL or AniList mapping.
+export async function mappedAnimePoster(id:number, byMal:boolean) {
+  const field=byMal?'idMal':'id';
+  const data=await queryAniList(`query ($id:Int!) {
+    Media(${field}:$id, type:ANIME, isAdult:false) { id idMal coverImage { extraLarge large } }
+  }`,{id});
+  const media=data.Media;
+  return media?.[field]===id ? media.coverImage?.extraLarge || media.coverImage?.large : '';
 }

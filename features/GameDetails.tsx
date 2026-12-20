@@ -1,6 +1,3 @@
-import { TileArtwork } from './TileArtwork';
-import { gameTitle } from '../services/game-catalogue';
-import { wideGameArt, saveGameArt } from '../services/game-artwork';
 import { MomentEditor } from './Moments';
 import { readMoments, type Moment } from '../services/moments';
 import { useContext, useEffect, useState, type CSSProperties, type FormEvent } from 'react';
@@ -28,9 +25,6 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
 }) {
   const { theme, reduceEffects } = useContext(ThemeContext);
   const reduceMotion = useReducedMotion() || reduceEffects;
-  const [wide, setWide] = useState(()=>Boolean(uid && wideGameArt(uid,game.id)));
-  const cover = gameTitle(game.id,game.title).imageUrl || game.imageUrl;
-  const poster = wide && game.bannerUrl || cover;
   const custom = game.id.startsWith('game:custom:');
   const [form, setForm] = useState({ title: game.title, status: 'planned', hours: '', score: 0, platform: '', notes: '', completedAt: '' });
   const [shareOnProfile, setShareOnProfile] = useState(false);
@@ -119,7 +113,6 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
       } : null, {
         imageUrl: game.imageUrl, username, postActivity: defaultReady && !hidden && postActivity,
       });
-      if (game.bannerUrl) saveGameArt(uid,game.id,!remove && wide);
       onSaved(remove);
     } catch (failure) {
       setError(failure instanceof Error && failure.message.startsWith('This game changed') ? failure.message :
@@ -152,7 +145,7 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
         initial={reduceMotion ? false : { scale: 0.99, y: 8 }} animate={{ scale: 1, y: 0 }} transition={{ duration: 0.18 }}>
         <button type="button" disabled={busy} onClick={requestClose} className="anilog-toolbar-icon media-detail-close" aria-label="Close details"><X size={20} /></button>
         <div className="media-detail-sidebar hidden w-56 shrink-0 flex-col gap-4 p-5 md:flex">
-          <MediaPoster kind="game" src={poster} alt={game.title} className="aspect-[2/3] w-full rounded-lg border border-white/10 object-cover" />
+          <MediaPoster kind="game" src={game.imageUrl} alt={game.title} className="aspect-[2/3] w-full rounded-lg border border-white/10 object-cover" />
           {game.steamAppId && <a href={`https://store.steampowered.com/app/${game.steamAppId}/`} target="_blank" rel="noreferrer" className="anilog-control w-fit">
             <ExternalLink size={15} aria-hidden="true" /> Steam
           </a>}
@@ -167,7 +160,7 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
           <div className="media-detail-content min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain">
             <header className="media-detail-heading" data-media="game">
               {(game.bannerUrl || game.imageUrl) && <div className="media-detail-art" aria-hidden="true"><img src={game.bannerUrl || game.imageUrl} alt="" referrerPolicy="no-referrer" decoding="async" data-wide={Boolean(game.bannerUrl)} /></div>}
-              <MediaPoster kind="game" src={poster} alt="" loading="eager" className="h-24 w-16 shrink-0 rounded-lg border border-white/10 object-cover md:hidden" />
+              <MediaPoster kind="game" src={game.imageUrl} alt="" loading="eager" className="h-24 w-16 shrink-0 rounded-lg border border-white/10 object-cover md:hidden" />
               <div className="min-w-0 space-y-1">
                 <p className="media-detail-kind"><MediumIcon kind="game" />Game{game.franchise && ` · ${game.franchise}`}</p>
                 <h2 className="break-words text-2xl font-bold sm:text-3xl">{title}</h2>
@@ -185,8 +178,6 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
               : saved?.linkedVnId ? <p className="anilog-surface rounded-xl p-4 text-sm">This release is tracked in your VN journal. Manage the link in Settings → Import &amp; export → Steam.</p>
               : uid && <fieldset disabled={busy} className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
                 <legend className="mb-3 text-base font-semibold">Your game log</legend>
-                {game.bannerUrl && <TileArtwork device poster={cover} wide={game.bannerUrl} value={poster}
-                  choose={url=>{ setWide(url===game.bannerUrl); setDirty(true); }}/>}
                 {custom && <label className="grid gap-1.5 text-sm sm:col-span-2">Game title
                   <input className="anilog-control w-full" required maxLength={160} value={form.title} onChange={event => update('title', event.target.value)} />
                 </label>}

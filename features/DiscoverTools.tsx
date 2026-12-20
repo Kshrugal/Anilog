@@ -59,7 +59,7 @@ export function PlanButton({ item }) {
 
 export function BrowseTile({ item, onSelect, meta = undefined, reason = '' }) {
   const media = item.attributes ? { ...item.attributes, ...item, kitsuId:item.id } : item;
-  return <div className="min-w-0">
+  return <div className="min-w-0 discover-tile">
     <AnimeCard anime={media} onCardClick={()=>onSelect(item)} catalogueMeta={meta} />
     <PlanButton item={item}/>
     {reason && <p className="mt-1 text-xs text-gray-300 break-words">{reason}</p>}
@@ -72,7 +72,7 @@ export function BrowseRail({ title, items, onSelect, reasons = new Map() }) {
   return <section className="space-y-3">
     {title && <h3 className="text-xl font-bold">{title}</h3>}
     {!matches.length && <p className="text-sm text-gray-400">No matches in this chart.</p>}
-    <div className="flex gap-4 overflow-x-auto snap-x pb-2">
+    <div className="discover-rail flex gap-4 overflow-x-auto snap-x pb-2">
       {matches.map(item=><div key={item.id} className="w-36 sm:w-40 shrink-0 snap-start">
         <BrowseTile item={item} onSelect={onSelect} reason={reasons.get(item.id)}/>
       </div>)}

@@ -237,7 +237,7 @@ export function AnalyticsDashboard({ onCompareGroup, initialEntry, entries, user
       </div>
     </details>
     {tab === 'overview' && <>
-      <dl className="stats-metrics">
+      <dl className="stats-metrics stats-panel">
         {metrics.map(({ label, value, Icon }) => <div key={label} className="stats-metric">
           <dt><Icon size={16} aria-hidden="true" />{label}</dt>
           <dd>{typeof value === 'number' ? value.toLocaleString() : value}

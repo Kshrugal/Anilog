@@ -126,7 +126,7 @@ let steamRows = [{ appId: 1902690, title: 'Fate/Samurai Remnant', minutes: 180 }
 const snap = ref => ({ ref, id: ref.split('/').at(-1), data: () => docs.get(ref), exists: () => docs.has(ref) });
 const store = (ref, payload) => { writes.push(ref); docs.set(ref, { ...docs.get(ref), ...payload }); };
 const browserStore = new Map();
-const service = runInNewContext((await load('steam-history')) + '\n' + (await load('steam-playtime')) + '\n' + (await load('vn-journal')) + '\n' + (await load('steam-sync')) + '\n({ readHistory, setHistory, recordHistory, restoreSteamConnection, keepSteamGame, syncSteamGames, steamImportGames, linkSteamNovel, savedNovelChoices, suggestNovels, mergeSteamPlaytime, totalSteamPlaytime });', {
+const service = runInNewContext((await load('steam-history')) + '\n' + (await load('steam-playtime')) + '\n' + (await load('vn-journal')) + '\n' + (await load('steam-sync')) + '\n({ reviewOldImports, outdatedImport, untouchedImport, removeOldImports, readHistory, setHistory, recordHistory, restoreSteamConnection, keepSteamGame, syncSteamGames, steamImportGames, linkSteamNovel, savedNovelChoices, suggestNovels, mergeSteamPlaytime, totalSteamPlaytime });', {
   animeGame, localStorage: {getItem:k=>browserStore.get(k),setItem:(k,v)=>browserStore.set(k,v),removeItem:k=>browserStore.delete(k)},
   window:{dispatchEvent(){}}, Event,
   Date, crypto, TextEncoder, AbortSignal, fetch: async () => json({ games: steamRows }),
@@ -363,3 +363,23 @@ for(const [key,id] of Object.entries(releases)) {
   assert.equal(steamSelection([{appId:Number(key),title:'Localized'}])[0]?.novelId,id);
 }
 console.log('Steam anime filtering, manual links and full VNDB release index passed.');
+
+const proof=docs.get('journal/steam-connection-preview');
+const obsolete={id:'game:steam:412020',title:'Metro Exodus',mediaType:'game',platform:'Steam',status:'paused',playtimeMinutes:99,updatedAt:111,steamPlaytime:{steamId:proof.steamId,minutes:99,manualMinutes:0,mode:'steam'}};
+assert.ok(service.outdatedImport(obsolete,proof,releases));
+assert.ok(service.untouchedImport(obsolete));
+for (const edit of [{notes:'mine'},{score:7},{shareOnProfile:true},{moments:[{}]},{steamPlaytime:{...obsolete.steamPlaytime,mode:'manual'}}]) assert.ok(!service.untouchedImport({...obsolete,...edit}));
+for (const edit of [{id:'game:steam:1372280'},{id:'game:steam:698780'},{linkedVnId:'v11'},{steamPlaytime:null},{steamPlaytime:{steamId:'other'}}]) assert.ok(!service.outdatedImport({...obsolete,...edit},proof,releases));
+const reviewed={...obsolete,shareOnProfile:true};
+docs.set('journal/'+reviewed.id,reviewed);
+docs.set('sharedGames/'+reviewed.id,{title:reviewed.title});
+const reviewRows=await service.reviewOldImports(db,appId,'owner',proof,releases);
+assert.ok(reviewRows.some(row=>row.id===reviewed.id));
+assert.ok(!reviewRows.some(row=>row.id==='game:steam:1902690'));
+const clean=(entry,account=proof)=>service.removeOldImports(db,appId,'owner',account,[entry],releases);
+await assert.rejects(clean(reviewed,{...proof,link:'old'}));
+assert.equal(await clean({...reviewed,updatedAt:110}),0);
+assert.ok(docs.has('journal/'+reviewed.id));
+assert.equal(await clean(reviewed),1);
+assert.ok(!docs.has('journal/'+reviewed.id)&&!docs.has('sharedGames/'+reviewed.id));
+console.log('Steam cleanup ownership, protected VNs, stale edits and shared removal passed.');

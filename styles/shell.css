@@ -196,7 +196,7 @@ select.anilog-control option { color:#f4f4f5; background:#191d26; }
   .stats-nav button { flex:none; gap:5px; padding:0 9px; font-size:12px; }
   .stats-nav button svg { width:14px; flex:none; }
 }
-.stats-metrics { display:flex; flex-wrap:wrap; gap:16px 0; padding:18px 0; border-block:1px solid var(--stats-border); background:linear-gradient(100deg,#ffffff06,transparent); }
+.stats-metrics { display:flex; flex-wrap:wrap; gap:16px 0; padding:18px 0; }
 .stats-completions { display:flex; flex-wrap:wrap; align-items:center; flex-basis:100%; padding:12px 14px 0; border-top:1px solid #ffffff12; gap:6px 18px; color:#ced3de; font-size:12px; }
 .stats-completions dt { color:#a6adbc; }
 .stats-completions dd { display:inline-flex; align-items:center; gap:5px; }
@@ -512,4 +512,8 @@ select.anilog-control option { color:#f4f4f5; background:#191d26; }
   .stats-disclosure > summary { min-height:44px; padding-inline:12px; }
   .stats-disclosure > summary > svg { flex:none; }
   .account-preference .anilog-segments > button { min-height:40px; }
+}
+
+@media(max-width:540px) {
+  .stats-completions dd { flex:1 1 40%; }
 }

@@ -62,27 +62,7 @@
 .profile-identity .bg-cyan-300 { background-color:var(--profile-accent); }
 .profile-identity .text-cyan-200\/70 { color:color-mix(in srgb,var(--profile-accent) 70%,transparent); }
 
-.public-profile-header {
-  border:1px solid #ffffff19; border-radius:22px; overflow:hidden;
-  background:linear-gradient(125deg,color-mix(in srgb,var(--profile-accent,#67e8f9) 9%,transparent),transparent 65%),#10121abb;
-  box-shadow:var(--glass-reflection),0 12px 30px #0002;
-}
-.public-profile-cover { border-radius:0; }
-.public-profile-cover::after { background:linear-gradient(180deg,#07091122 40%,#0e111ba6 91%,#10121a); }
-.public-profile-avatar { border-radius:22%; border-color:#13141c; box-shadow:0 0 0 1px #ffffff21,0 6px 20px #0006; }
-.public-profile-metrics { color:#b5bdcc; }
-.public-profile-header nav { padding:6px; border-top:1px solid #ffffff10; background:#06091236; }
-.public-profile-header nav button,.profile-media-tabs button { min-height:42px; padding:8px clamp(8px,1.6vw,18px); border:0; border-radius:14px; color:#bac2cf; }
-.public-profile-header nav button[aria-current],.profile-media-tabs button[aria-pressed=true] {
-  background:color-mix(in srgb,var(--profile-accent,#67e8f9) 13%,#ffffff08); color:white; box-shadow:var(--glass-reflection);
-}
-.profile-media-tabs button span { color:#aab5c6; }
-.profile-owner-tools { width:fit-content; max-width:100%; margin-left:auto; padding:4px; gap:4px; border-radius:18px; background:#ffffff08; border:1px solid #ffffff16; box-shadow:var(--glass-reflection); }
-.profile-owner-tools button,.profile-owner-tools .profile-tool-icon { min-height:42px; min-width:42px; width:auto; padding:6px 10px; border-radius:14px; color:#ced4df; }
-.profile-owner-tools .profile-customize { background:color-mix(in srgb,var(--profile-accent,#67e8f9) 12%,transparent); }
-.profile-owner-tools.is-visiting { width:100%; padding:4px 10px; }
-@media(max-width:380px) {
-  .profile-owner-tools { gap:0; }
-  .profile-owner-tools .profile-customize { padding:6px; }
-  .public-profile-header nav button { font-size:12px; padding-inline:7px; }
+@container public-profile (max-width:440px) {
+  .public-profile-header nav { gap:0; padding-inline:0; }
+  .public-profile-header nav button { flex:1 0 auto; padding:14px 5px; font-size:12px; }
 }

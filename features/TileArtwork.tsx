@@ -1,32 +1,46 @@
 import { useState } from 'react';
-import { safeArtwork } from '../services/profile-identity';
+import { coverKey, isPoster, otherCovers, type CoverTitle } from '../services/tile-covers';
 
-const steamAsset = /^https:\/\/(?:shared\.fastly|cdn\.cloudflare)\.steamstatic\.com\/(?:store_item_assets\/)?steam\/apps\/\d+\//;
-const artKey = (src: string) => src.replace(/\/cover\/(medium|large|small)\/[bmx]+(\d+)/, '/cover/$2')
-  .replace(/https:\/\/[st]\.vndb\.org\/cv(\.t)?\//, '/cv/').replace(/\/(tiny|small|medium|large|original)\.(png|jpg|webp)/,'/cover');
-export function TileArtwork({ poster, wide, value, choose, device = false }: {
-  poster?: string; wide?: string; value?: string; choose: (url: string) => void; device?: boolean;
+export function TileArtwork({ poster, value, choose, ...title }:CoverTitle & {
+  poster?:string; value?:string; choose:(url:string)=>void;
 }) {
-  const [open, setOpen] = useState(false);
-  const [failed, setFailed] = useState<string[]>([]);
-  const options = new Map<string, { src: string; label: string }>();
-  for (const [src,label] of [[poster,'Cover'],[wide,'Wide art'],[value,'Saved']] as const) {
-    if (!src || failed.includes(src) || !(device ? steamAsset.test(src) : safeArtwork(src) && !src.includes('firebasestorage.googleapis.com'))) continue;
-    if (!options.has(artKey(src))) options.set(artKey(src), {src,label});
+  const [open,setOpen]=useState(false);
+  const [extra,setExtra]=useState<string[] | null>(null);
+  const [error,setError]=useState(false);
+  const [failed,setFailed]=useState<string[]>([]);
+  const [pending,setPending]=useState(false);
+  async function load() {
+    if (extra || pending) return;
+    setPending(true); setError(false);
+    try { setExtra(await otherCovers(title)); }
+    catch { setError(true); }
+    finally { setPending(false); }
   }
-  const unavailable = value && failed.includes(value);
-  if (!options.size || (options.size < 2 && !unavailable)) return null;
-  return <details className="mb-3 rounded-xl border border-white/10 bg-white/[.035] px-3 sm:col-span-2"
-    onToggle={event=>setOpen(event.currentTarget.open)}>
-    <summary className="cursor-pointer py-3 text-sm font-semibold">Tile artwork{device && ' · This device'}</summary>
-    {unavailable && <p role="status" className="mb-2 text-xs text-amber-200">Current artwork unavailable. Choose another image.</p>}
-    {open && <div className="flex flex-wrap gap-3 pb-3">
-      {[...options.values()].map(({src,label})=><button key={src} type="button" aria-pressed={artKey(src)===artKey(value || '')}
-        className="w-20 rounded-lg border border-white/15 p-1 text-xs text-gray-300 aria-pressed:border-white aria-pressed:bg-white/15 aria-pressed:text-white"
-        onClick={()=>choose(src)}>
-        <img alt="" src={src} referrerPolicy="no-referrer" decoding="async" className="mb-1 aspect-[2/3] w-full rounded-md object-cover"
-          onError={()=>setFailed(previous=>[...previous,src])}/>{label}
-      </button>)}
+  const choices=new Map<string,string>();
+  for (const url of [poster,...(extra || []),value]) {
+    if (url && isPoster(url) && !failed.includes(url) && !choices.has(coverKey(url))) choices.set(coverKey(url),url);
+  }
+  return <details className="mb-3 rounded-xl border border-white/10 bg-white/[.035] px-3"
+    onToggle={event=>{const show=event.currentTarget.open;setOpen(show);if(show) void load();}}>
+    <summary className="cursor-pointer py-3 text-sm font-semibold">Tile artwork</summary>
+    {open && <div className="space-y-2 pb-3 text-xs text-gray-300">
+      {pending && <p role="status">Checking alternate covers…</p>}
+      {error && <p role="alert">Couldn’t load more covers. <button type="button" className="underline" onClick={load}>Retry</button></p>}
+      {extra && choices.size<2 && <p>No other portrait covers found for this title.</p>}
+      <div className="grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(84px,1fr))]">
+        {[...choices].map(([key,src],i)=>{
+          const selected=key===coverKey(value || '');
+          return <button key={key} type="button" aria-pressed={selected} aria-label={'Use cover '+(i+1)}
+            className="rounded-lg border border-white/15 p-1 aria-pressed:border-white aria-pressed:bg-white/15 aria-pressed:text-white"
+            onClick={()=>choose(src)}>
+            <img alt="" src={src} referrerPolicy="no-referrer" decoding="async" loading="lazy"
+              className="mb-1 aspect-[2/3] w-full rounded-md object-cover"
+              onLoad={e=>{if(e.currentTarget.naturalWidth>=e.currentTarget.naturalHeight)setFailed(old=>[...old,src]);}}
+              onError={()=>setFailed(old=>[...old,src])}/>
+            {selected?'Selected':src===poster?'Default':'Cover '+(i+1)}
+          </button>;
+        })}
+      </div>
     </div>}
   </details>;
 }

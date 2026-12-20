@@ -143,3 +143,14 @@
   .discover-tools .discover-filters summary::after { display:none; }
   .discover-query select.anilog-control { padding-left:9px; font-size:12px; }
 }
+
+.discover-rail { scrollbar-width:none; }
+.discover-rail::-webkit-scrollbar { display:none; }
+.discover-tile > .group > h3 { height:2.5rem; line-height:1.25rem; }
+.discover-tile > .group { padding-bottom:1.25rem; }
+.discover-tile > .group > p { position:absolute; bottom:0; left:0; right:0; line-height:1rem; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.discover-tile > .group > p ~ p { display:none; }
+@media(max-width:540px) {
+  .anilog-segments.discover-media { display:flex; width:100%; }
+  .anilog-segments.discover-media button { flex:auto; padding-inline:4px; font-size:12px; }
+}

@@ -896,7 +896,7 @@ export function SearchPage({ library, gameState, openUserProfile, db, userId, us
                 const meta = media.mediaType === 'vn' ? vnCatalogueMeta(media) : {
                     communityScore: rating > 0 ? `${(rating / 10).toFixed(1)}/10` : '',
                 };
-                return <div key={media.id} className="min-w-0">
+                return <div key={media.id} className="min-w-0 discover-tile">
                     <AnimeCard anime={media} onCardClick={() => openResult(media)} catalogueMeta={{ ...meta, mediaLabel: filter === 'all' || media.mediaType === 'game' ? mediaNames[media.mediaType] : undefined }} />
                     <PlanButton item={media}/>
                     {filter === 'all' && <p className="mt-1">{media.mediaType === 'game'
@@ -1883,7 +1883,8 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                             </div>}
                             {isOwner && logLoaded && !logError && <TileArtwork key={kitsuId}
                               poster={details.posterImage?.original || details.posterImage?.large || cataloguePoster}
-                              wide={cover} value={poster} choose={setChosenArt}/>}
+                              media={isVn ? 'vn' : isManga ? 'manga' : 'anime'} sourceId={String(kitsuId)}
+                              kitsu={isKitsu} malId={details.idMal} value={poster} choose={setChosenArt}/>}
                             {detailsError && <p role="status" className="mb-3 text-xs text-amber-300">{detailsError}</p>}
                             {isVn && isOwner && logLoaded && <VnJournal key={kitsuId} journal={vnJournal} progress={Number(existingData?.watchedEpisodes) || 0} busy={loading} onSave={(value, session) => handleSave(value, true, session)} onChange={value => { setVnJournal(value); setJournalDirty(true); }} />}
                             {isVn && isOwner && logLoaded && <fieldset disabled={loading} className="mb-4 mt-3 flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3 disabled:opacity-60">
@@ -2131,10 +2132,11 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
 function DiscoveryPage({ db, userId, readOnly, onSelect }) {
     const [type, setType] = useState('anime');
     return <section aria-label="Browse catalogue" className="min-w-0 space-y-5">
-        <div role="group" aria-label="Browse media type" className="anilog-segments">
+        <div role="group" aria-label="Browse media type" className="anilog-segments discover-media">
             {searchTypes.slice(1, -1).map(([value, label]) => <button key={value} type="button" aria-pressed={type === value} onClick={() => setType(value)}>{label}</button>)}
+            <button type="button" aria-pressed={type==='season'} onClick={()=>setType('season')}>Seasonal</button>
         </div>
-        {type === 'anime' ? <AnimeDiscoveryPage db={db} userId={userId} readOnly={readOnly} onSelect={onSelect} />
+        {type === 'season' ? <SeasonalCharts onSelect={onSelect}/> : type === 'anime' ? <AnimeDiscoveryPage db={db} userId={userId} readOnly={readOnly} onSelect={onSelect} />
             : type === 'manga' ? <MangaDiscovery onSelect={onSelect} /> : <VnCatalogue onSelect={onSelect} />}
     </section>;
 }
@@ -2156,34 +2158,19 @@ function MangaDiscovery({ onSelect }) {
 }
 
 function SeasonalCharts({ onSelect }) {
-    const [open, setOpen] = useState(false);
     const [titles, setTitles] = useState(null);
     const [failed, setFailed] = useState(false);
-    const pending = useRef(false);
-
-    async function loadSeason() {
-        if (pending.current) return;
-        pending.current = true;
+    const [attempt, retry] = useState(0);
+    useEffect(() => {
+        let active = true;
         setFailed(false);
-        try { setTitles(await getAniListSeasonal()); }
-        catch { setFailed(true); }
-        finally { pending.current = false; }
-    }
-
-    return <section>
-        <button type="button" aria-expanded={open} onClick={() => {
-            setOpen(!open);
-            if (!open && titles === null && !failed) void loadSeason();
-        }} className="anilog-control">
-            <CalendarIcon size={16} aria-hidden="true" />Seasonal charts
-        </button>
-        {open && <div className="mt-4">
-            {failed ? <p role="alert" className="text-sm text-rose-200">Seasonal anime could not be loaded. <button type="button" onClick={loadSeason} className="min-h-10 px-2 underline">Retry</button></p>
-                : titles === null ? <p role="status" className="text-sm text-gray-400">Loading seasonal anime…</p>
-                    : titles.length ? <BrowseRail title="Current season top charts" items={titles} onSelect={onSelect} />
-                        : <p role="status" className="text-sm text-gray-400">No seasonal anime found.</p>}
-        </div>}
-    </section>;
+        getAniListSeasonal().then(items => { if (active) setTitles(items); })
+            .catch(() => { if (active) setFailed(true); });
+        return () => { active = false; };
+    }, [attempt]);
+    if (failed) return <p role="alert" className="text-sm text-rose-200">Seasonal anime could not be loaded. <button type="button" onClick={()=>retry(n=>n+1)} className="min-h-10 px-2 underline">Retry</button></p>;
+    if (!titles) return <p role="status" className="text-sm text-gray-400">Loading seasonal anime…</p>;
+    return <BrowseRail title="Current season top charts" items={titles} onSelect={onSelect}/>;
 }
 
 function AnimeDiscoveryPage({ db, userId, readOnly, onSelect }) {
@@ -2254,7 +2241,6 @@ function AnimeDiscoveryPage({ db, userId, readOnly, onSelect }) {
                 </section>
             )}
 
-            <SeasonalCharts onSelect={onSelect} />
 
             <MatchRail heading="Trending Now" items={chartTitles} onSelect={onSelect}/>
             <BrowseRail title="" items={trending} onSelect={onSelect} />
