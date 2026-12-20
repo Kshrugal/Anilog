@@ -6,7 +6,7 @@ type Controls = ReturnType<typeof useSocialPreferences>;
 export function FeedControls({prefs,filter,setFilter,openSaved}:{openSaved:(id:string)=>void;prefs:Controls;filter:string;setFilter:(key:string)=>void}) {
   return <section className="anilog-surface social-tools">
     <div className="social-chips" role="group" aria-label="Filter community">
-      {['All','Ratings','Posts','Watching','Saved'].map(id=><button key={id} aria-pressed={id===filter} onClick={()=>setFilter(id)}>{id==='Watching'?'Tracked series':id}</button>)}
+      {['All','Ratings','Reviews','Posts','Watching','Saved'].map(id=><button key={id} aria-pressed={id===filter} onClick={()=>setFilter(id)}>{id==='Watching'?'Tracked series':id}</button>)}
     </div>
     {filter==='Saved' && <div className="social-chips">{prefs.value.saved.map(x=><button key={x.id} onClick={()=>openSaved(x.id)}>{x.label} ↗</button>)}</div>}
     <details>

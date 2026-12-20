@@ -282,3 +282,45 @@ test('public VN projection keeps the effective hours and excludes private Steam 
   assert.equal(result.vnPlaytimeHours, 79 / 60);
   assert.ok(!('vnJournal' in result) && !('notes' in result));
 });
+
+test('ranked characters keep catalogue IDs and readable public captions after saving',async()=>{
+  const {captionText,parseCaption,moveFavorite}=await import(url(await service('character-caption')));
+  const caption={name:'Example',medium:'Manga',role:'Supporting',work:'Title',reason:'A memorable arc.'};
+  const row={...favorite,kind:'characters',title:captionText(caption)};
+  const value=identity.normalizeIdentity({showcases:{characters:[row]}});
+  assert.deepEqual(parseCaption(value.showcases.characters[0].title),caption);
+  assert.equal(identity.showcaseUrl(row),'https://anilist.co/character/20');
+  assert.equal(parseCaption('Unchanged').name,'Unchanged');
+  const old=['a','b','c','d'];
+  assert.deepEqual(moveFavorite(old,0,3),['b','c','d','a']);
+  assert.deepEqual(moveFavorite(old,2,0),['c','a','b','d']);
+  assert.deepEqual(moveFavorite(old,-1,0),old);
+  assert.deepEqual(old,['a','b','c','d']);
+});
+test('manga title search and cast use manga catalogue IDs, not anime titles',async()=>{
+  const calls=[];
+  const fetch=async(_,opts)=>{
+    const body=JSON.parse(opts.body);calls.push(body);
+    return {ok:true,json:async()=>({data:{Page:{media:[{id:42,title:{english:'Example'},coverImage:{large:favorite.imageUrl}}]},Media:{characters:{nodes:[]}}}})};
+  };
+  const {getAnimeCast,searchProfileArtwork}=await bind('../services/profile-artwork.ts',{...identity,fetch},'getAnimeCast,searchProfileArtwork');
+  const signal=new AbortController().signal;
+  const [item]=await searchProfileArtwork('Example','anime','anilist',signal,true);
+  await getAnimeCast(item.id,1,signal,true);
+  assert.ok(calls.every(c=>/type:\s*MANGA/.test(c.query)));
+  assert.equal(calls[1].variables.id,42);
+});
+test('review projection excludes all private material and preserves spoiler flags for each medium',async()=>{
+  const {reviewFields,readMoments}=await import(url((await service('moments')).replace("from './profile'", "from '"+url(profileSource)+"'")));
+  const moment={id:'one',kind:'Quote',location:'Private',text:'Private text',favorite:true,spoiler:true};
+  assert.deepEqual(readMoments([moment,moment,null]),[moment]);
+  for(const [id,medium] of [['anilist:10','anime'],['manga:10','manga'],['v10','vn'],['game:steam:10','game']]){
+    const item={id,title:'Work',imageUrl:'',notes:'Private',moments:[moment],steamPlaytime:{steamId:'Private'}};
+    const payload=reviewFields(item,' Selected text ',8.5,true);
+    assert.deepEqual(payload,{animeKitsuId:id,animeTitle:'Work',animeImageUrl:'',mediaType:medium,type:'micro_review',noteContent:'Selected text',spoiler:true,context:'reviewed 8.5/10',reviewScore:8.5});
+    assert.ok(!('moments' in identity.publicLibraryEntry(item)));
+    assert.equal(reviewFields({...item,hiddenFromStats:true},'Text',7,false),null);
+    assert.equal(reviewFields(item,'',7,false),null);
+    assert.equal(reviewFields(item,'Text',7.2,false),null);
+  }
+});

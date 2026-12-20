@@ -81,7 +81,6 @@ import {
   Users as SocialIcon,
   Dices as DiceIcon,
   Heart as HeartIcon,
-  FileText as DocumentTextIcon,
   Bell as BellIcon,
   CalendarDays as ScheduleIcon,
   Menu as MenuIcon,
@@ -1088,37 +1087,6 @@ export function DeciderModal({ list, onClose, onSelect }) {
 }
 
 // "Captain's Log" Journal View
-export function JournalView({ list }) {
-    const notesList = list.filter(a => a.notes && a.notes.trim().length > 0);
-
-    return (
-        <div className="space-y-6">
-            <h3 className="text-xl font-black text-white flex items-center gap-2"><DocumentTextIcon /> Captain's Log</h3>
-            {notesList.length === 0 ? (
-                <div className="text-center py-10 border border-white/5 rounded-2xl bg-white/5">
-                    <p className="text-gray-500 font-medium">No log entries found.</p>
-                    <p className="text-xs text-gray-600 mt-1">Add notes to a title or game to see them here.</p>
-                </div>
-            ) : (
-                <div className="columns-1 sm:columns-2 gap-4 space-y-4">
-                    {notesList.map((item, index) => (
-                        <div key={item.kitsuId || item.id || index} className="break-inside-avoid bg-white/5 border border-white/10 rounded-2xl p-5 hover:bg-white/10 transition-colors">
-                            <div className="flex items-center gap-3 mb-3 border-b border-white/5 pb-3">
-                                <MediaPoster src={item.imageUrl} kind={item.mediaType === 'game' ? 'game' : undefined} className="w-8 h-10 object-cover rounded" alt="" />
-                                <div>
-                                    <p className="text-sm font-bold text-white line-clamp-1">{item.title}</p>
-                                    <p className="text-[10px] text-gray-500 uppercase">{new Date(item.updatedAt || Date.now()).toLocaleDateString()}</p>
-                                </div>
-                            </div>
-                            <p className="text-sm text-gray-300 italic whitespace-pre-wrap">"{item.notes}"</p>
-                        </div>
-                    ))}
-                </div>
-            )}
-        </div>
-    )
-}
-
 const loadPages = () => import('./features/Pages');
 const AuthPage = lazy(() => loadPages().then(module => ({ default: module.AuthPage })));
 const HomePage = lazy(() => loadPages().then(module => ({ default: module.HomePage })));
@@ -1670,7 +1638,7 @@ export default function App() {
         ? cataloguePage
         : <ProfilePage key={userId} db={db} userId={userId} username={username} setUsername={setUsername} showToast={showToast} steamStatus={steamStatus} openUserProfile={openUserProfile} />;
       case "user_profile": return viewTargetUser && viewTargetUser.uid === targetProfileUid
-        ? <UserProfilePage key={targetProfileUid} db={db} currentUserId={userId} currentUsername={username} targetUser={viewTargetUser} showToast={showToast} setPage={setPage} onLogout={handleLogout} readOnly={guestMode} customize={location.state?.customize === true} gameLogs={ownGames.entries} ownFillerPreview={targetProfileUid === userId ? ownFillerPreview : null} />
+        ? <UserProfilePage key={targetProfileUid} myCharacters={ownIdentity.identity.modules.includes("characters") ? ownIdentity.identity.showcases.characters : []} db={db} currentUserId={userId} currentUsername={username} targetUser={viewTargetUser} showToast={showToast} setPage={setPage} onLogout={handleLogout} readOnly={guestMode} customize={location.state?.customize === true} gameLogs={ownGames.entries} ownFillerPreview={targetProfileUid === userId ? ownFillerPreview : null} />
         : <div className="py-24 text-center text-gray-500">Loading profile…</div>;
       default: return <HomePage db={db} userId={userId} username={username} showToast={showToast} gameLogs={ownGames.entries} />;
     }

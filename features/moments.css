@@ -1,0 +1,41 @@
+.moment-box,.private-journal,.character-edit,.character-cards { min-width:0; color:#e4e4e7; font-size:14px; overflow-wrap:anywhere; --journal-accent:var(--profile-accent,var(--editor-accent,color-mix(in srgb,var(--scene-accent,#67e8f9) 55%,white))) }
+.moment-box { background:linear-gradient(135deg,#ffffff08,#ffffff03); border:1px solid #ffffff17; border-radius:14px }
+:is(.moment-box,.private-journal,.character-cards,.character-edit) summary { cursor:pointer; color:var(--journal-accent); font-size:12px; font-weight:650; padding:9px 0 }
+.moment-box > summary { padding:13px }
+.moment-box p,.private-journal small,.character-cards small,.character-cards p { display:block; color:#bfc5cf; font-size:12px; line-height:1.6 }
+.moment-controls,.journal-heading { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; min-width:0 }
+.moment-controls :is(input:not([type=checkbox]),select) { min-width:0; flex:1 1 132px; max-width:100% }
+.moment-controls label { display:inline-flex; align-items:center; gap:5px; min-height:36px; font-size:13px }
+.moment-controls label input { accent-color:var(--journal-accent) }
+.moment-controls small { margin-left:auto }
+.moment-box textarea.anilog-control { min-height:100px; padding:10px; resize:vertical; white-space:pre-wrap }
+.moment-box select { max-width:100%; text-overflow:ellipsis }
+.journal-cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr)); gap:16px; align-items:start }
+.journal-cards article { min-width:0; padding:16px; border-radius:18px; font-size:14px }
+.journal-heading { flex-wrap:nowrap; font-weight:550; text-align:left; width:100%; padding-bottom:12px; margin-bottom:10px; border-bottom:1px solid #ffffff16 }
+.journal-heading small { color:var(--journal-accent); font-weight:600 }
+.journal-heading img { flex:none; width:40px; height:54px; object-fit:cover; border-radius:7px }
+.journal-cards blockquote { margin:6px 0 10px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; max-height:280px; overflow:auto }
+.character-cards { border-top:1px solid #ffffff19; padding-top:22px; container-type:inline-size }
+.character-cards h2 { color:var(--journal-accent); font-size:18px; font-weight:700 }
+.character-cards .moment-controls { max-width:520px }
+.character-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,134px),1fr)); gap:18px 12px; align-items:start }
+.character-grid article { min-width:0 }
+.character-grid a { display:block }
+.character-grid a div { position:relative; aspect-ratio:2/3; overflow:hidden; background:#ffffff09; border:1px solid #ffffff18; border-radius:15px }
+.character-grid img { width:100%; height:100%; object-fit:cover }
+.character-grid b { position:absolute; top:8px; left:8px; border-radius:20px; padding:4px 9px; font-size:12px; background:#090910d9; border:1px solid #ffffff35; color:white }
+.character-grid strong { display:block; margin:9px 0 4px; font-size:14px }
+.character-grid small { color:var(--journal-accent) }
+.character-grid details p { white-space:pre-wrap }
+.character-edit { padding:0 3px 6px }
+.pie-favorite-row[draggable=true],.pie-module-row[draggable=true] { cursor:grab }
+.pie-favorite-row[draggable=true]:active,.pie-module-row[draggable=true]:active { cursor:grabbing }
+@container (width < 420px) { .character-grid { grid-template-columns:repeat(2,minmax(0,1fr)) } }
+@media(hover:hover) and (prefers-reduced-motion:no-preference) {
+ :root:not([data-anilog-reduce-motion]) .character-grid img { transition:transform .22s ease }
+ :root:not([data-anilog-reduce-motion]) .character-grid a:hover img { transform:scale(1.045) }
+}
+.review-copy { margin:10px 0; padding:12px 14px; border-radius:4px 12px 12px 4px; border-left:2px solid var(--scene-accent,#67e8f9); background:#ffffff06; color:#d9dde5; font-size:14px; line-height:1.65; white-space:pre-wrap; overflow-wrap:anywhere }
+.character-grid img[hidden], .character-grid img + span { display:none }
+.character-grid img[hidden] + span { display:grid; height:100%; place-items:center; font-size:40px; font-weight:700; color:var(--journal-accent); background:linear-gradient(145deg,#ffffff09,transparent) }

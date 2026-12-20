@@ -69,7 +69,7 @@ function harness({ failSave = false, missingId = false, mediaPromise, animeOverr
     useCallback: callback => callback,
     mediaFollowingId: anime => anime.id || '', MediaFollowing: 'MediaFollowing', MediaPoster: 'MediaPoster',
     titleLinkPath, useDialogFocus: () => ({ current: null }),
-    readVnJournal, validVnProgress, vnJournalFields, profileMediaType, progressActivityContext, VnJournal: 'VnJournal',
+    MomentEditor:'MomentEditor', readMoments:value=>value || [], readVnJournal, validVnProgress, vnJournalFields, profileMediaType, progressActivityContext, VnJournal: 'VnJournal',
     vnSynopsis: text => text, VN_PLATFORMS: {}, VN_LANGUAGES: {},
     auth: { currentUser: account ? { uid: 'test-owner', isAnonymous: account === 'anonymous' } : null },
     useRef: initial => { const index = cursor++; if (!(index in states)) states[index] = { current: initial }; return states[index]; },
@@ -439,3 +439,13 @@ relatedEditor.nodes().find(node => node.children.includes('Discard')).props.onCl
 assert.equal(opened, sequel);
 assert.equal(relatedEditor.writes.length, 0);
 console.log('Rating shortcuts, unsaved edits, episode entry and related title navigation passed.');
+
+const withDraft=harness();
+withDraft.pendingRead.resolve({exists:()=>true,data:()=>saved});
+await withDraft.flush();
+const privateEntry={id:'draft',kind:'Review draft',text:'Secret',location:'Route',favorite:false,spoiler:true};
+withDraft.nodes().find(n=>n.type==='MomentEditor').props.onChange([privateEntry]);
+withDraft.render();
+await withDraft.saveButton().props.onClick();
+assert.equal(withDraft.writes[0].data.moments[0].text,'Secret');
+assert.ok(!JSON.stringify(withDraft.activity).includes('Secret'));

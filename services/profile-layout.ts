@@ -15,6 +15,6 @@ export function moveProfileModule(identity: ProfileIdentity, key: string, direct
   const groups = profileLayoutRows(identity).filter(value => identity.modules.includes(value)).map(value => identity.mediaLayout === 'combined' && media(value) ? identity.modules.filter(media) : [value]);
   const index = groups.findIndex(group => group.includes(key));
   if (index < 0 || index + direction < 0 || index + direction >= groups.length) return identity.modules;
-  [groups[index], groups[index + direction]] = [groups[index + direction], groups[index]];
+  groups.splice(index + direction, 0, ...groups.splice(index, 1));
   return groups.flat();
 }

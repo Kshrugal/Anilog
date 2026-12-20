@@ -21,10 +21,10 @@ function characterArtwork(item): Artwork | null {
   return { id: `anilist:${item.id}`, title: title.slice(0, 200), imageUrl, source: 'anilist', kind: 'characters' };
 }
 
-export async function getAnimeCast(animeId: string, page: number, signal: AbortSignal) {
+export async function getAnimeCast(animeId: string, page: number, signal: AbortSignal, manga=false) {
   if (!/^anilist:[1-9]\d*$/.test(animeId)) throw new Error('Choose an anime from AniList.');
   const data = await requestAniListArtwork(`query ($id: Int!, $page: Int!) {
-    Media(id: $id, type: ANIME, isAdult: false) {
+    Media(id: $id, type: ${manga?'MANGA':'ANIME'}, isAdult: false) {
       characters(page: $page, perPage: 25, sort: [ROLE, FAVOURITES_DESC]) {
         pageInfo { hasNextPage }
         nodes { id name { full } image { large } }
@@ -44,7 +44,7 @@ export function libraryArtwork(entry: any): Artwork | null {
   if (!safeArtwork(imageUrl) || !/^(anilist|vndb|kitsu):[v]?\d+$/.test(id)) return null;
   return { id, title: String(entry.title || '').slice(0, 200), imageUrl, source, kind: profileIsVn(entry) ? 'vn' : 'anime' };
 }
-export async function searchProfileArtwork(query: string, kind: 'anime' | 'vn' | 'characters', source: 'anilist' | 'vndb', signal: AbortSignal): Promise<Artwork[]> {
+export async function searchProfileArtwork(query: string, kind: 'anime' | 'vn' | 'characters', source: 'anilist' | 'vndb', signal: AbortSignal, manga=false): Promise<Artwork[]> {
   const text = query.trim().slice(0, 100);
   if (!text) return [];
   if (kind === 'vn' || (kind === 'characters' && source === 'vndb')) {
@@ -56,7 +56,7 @@ export async function searchProfileArtwork(query: string, kind: 'anime' | 'vn' |
     return (data.results || []).filter(item => item.image && item.image.sexual < 1 && item.image.violence < 1 && safeArtwork(item.image.url)).map(item => ({ id: `vndb:${item.id}`, title: String(item.name || item.title).slice(0, 200), imageUrl: item.image.url, source: 'vndb', kind }));
   }
   const character = kind === 'characters';
-  const fields = character ? 'characters(search:$search){ id name{full} image{large} }' : 'media(search:$search,type:ANIME,isAdult:false,sort:SEARCH_MATCH){ id title{english romaji} coverImage{large} }';
+  const fields = character ? 'characters(search:$search){ id name{full} image{large} }' : `media(search:$search,type:${manga?'MANGA':'ANIME'},isAdult:false,sort:SEARCH_MATCH){ id title{english romaji} coverImage{large} }`;
   const data = await requestAniListArtwork(`query($search:String){Page(perPage:16){${fields}}}`, { search: text }, signal);
   if (character) return (data?.Page?.characters || []).map(characterArtwork).filter((item): item is Artwork => item !== null);
   return (data?.Page?.media || []).filter(item => safeArtwork(item.coverImage?.large)).map(item => ({

@@ -1,3 +1,5 @@
+import { MomentEditor } from './Moments';
+import { readMoments, type Moment } from '../services/moments';
 import { useContext, useEffect, useState, type CSSProperties, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, useReducedMotion } from 'framer-motion';
@@ -38,6 +40,7 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [removing, setRemoving] = useState(false);
+  const [moments,setMoments] = useState<Moment[]>([]);
   const [dirty, setDirty] = useState(false);
   const [discard, setDiscard] = useState(false);
   const requestClose = () => {
@@ -74,6 +77,7 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
     loadGameLog(db, appId, uid, game.id).then(log => {
       if (!active) return;
       setSaved(log);
+      setMoments(readMoments(log?.moments));
       setSteamMode(log?.steamPlaytime?.mode || 'steam');
       setFranchiseName(log?.franchiseName || '');
       setHidden(Boolean(log?.hiddenFromStats));
@@ -98,12 +102,13 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
     setBusy(true);
     setError('');
     try {
+      if (!remove && moments.some(m=>!m.text.trim())) throw Error('Enter text for each journal entry or remove empty entries.');
       const data = remove ? null : gameLog(custom ? form.title : game.title, form.status, form.hours, form.score, form.platform, form.notes);
       if (data && form.completedAt && !validCompletionDate(form.completedAt)) throw new Error('Enter a valid completion date.');
       const source = data && saved?.steamPlaytime ? { ...saved.steamPlaytime, mode: steamMode, manualMinutes: data.playtimeMinutes } : null;
       if (source) data.playtimeMinutes = totalSteamPlaytime(source);
       await saveGameLog(db, appId, uid, game.id, saved, data ? {
-        ...data, franchiseName: franchiseName.trim(), hiddenFromStats: hidden, shareOnProfile: !hidden && shareOnProfile, ...(source ? { steamPlaytime: source } : {}), ...(form.completedAt ? { completedAt: form.completedAt } : {}),
+        ...data, ...(moments.length ? {moments} : {}), franchiseName: franchiseName.trim(), hiddenFromStats: hidden, shareOnProfile: !hidden && shareOnProfile, ...(source ? { steamPlaytime: source } : {}), ...(form.completedAt ? { completedAt: form.completedAt } : {}),
       } : null, {
         imageUrl: game.imageUrl, username, postActivity: defaultReady && !hidden && postActivity,
       });
@@ -216,6 +221,7 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
                   <input maxLength={120} className="anilog-control w-full" placeholder={game.franchise || 'Automatic'} value={franchiseName} onChange={event => setFranchiseName(event.target.value)} />
                   <span className="text-xs text-gray-400">Enter an existing or new group for Stats. Shared games show this name on your profile. Clear to reset.</span>
                 </label>
+                <div className="sm:col-span-2"><MomentEditor items={moments} medium="game" onChange={value=>{setMoments(value);setDirty(true);}}/></div>
                 <label className="grid gap-1.5 text-sm sm:col-span-2">Private notes
                   <textarea rows={3} maxLength={2000} className="anilog-control w-full resize-y" value={form.notes} onChange={event => update('notes', event.target.value)} />
                 </label>

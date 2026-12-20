@@ -1,3 +1,4 @@
+import type { Moment } from './moments';
 import type { SteamPlaytime } from './steam-playtime';
 import { gameTime } from './profile';
 import { FOLLOWER_ACTIVITY_AUDIENCE, recentActivityId } from './community-activity';
@@ -17,6 +18,7 @@ export type GameLog = {
   score: number;
   platform: string;
   notes: string;
+  moments?: Moment[];
   updatedAt: number;
   completedAt?: string;
   shareOnProfile?: boolean;

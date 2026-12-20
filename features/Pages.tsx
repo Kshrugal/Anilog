@@ -1,3 +1,5 @@
+import { JournalView, MomentEditor } from './Moments';
+import { readMoments, reviewFields, type Moment } from '../services/moments';
 import { FeedControls, PostTools, ReplyBody, spoilerPrefix } from './SocialTools';
 import { useSocialPreferences, muted, topicFor } from './useSocialPreferences';
 import React, {
@@ -71,7 +73,7 @@ import {
   APP_NAME, KITSU_API_URL,
   StarField, ThemeContext, appId, auth,
   AnimeCard, AnimeCardSkeleton, AnimeCarouselSkeleton,
-  DeciderModal, JournalView, exportUserData,
+  DeciderModal, exportUserData,
   fetchMediaDetails, logActivity, normalizeTitle,
 } from "../App";
 import { getAniListAiringSchedule, getAniListDiscovery, getAniListPersonalized, getAniListSeasonal, getAniListUserLists, getPopularAniListTitles, searchAniListTitles, type AniListImportScope } from "../services/anilist";
@@ -556,7 +558,7 @@ export function HomePage({ db, userId, username, showToast, gameLogs = [] as Gam
         {tagFilter !== 'all' && <button type="button" className="home-filter-chip" title="Clear tag filter" onClick={() => setTagFilter('all')}>#{tagFilter}<CloseIcon size={12} /></button>}
       </div>
 
-      {viewMode === 'journal' && !selectionMode && !loading && !error ? <JournalView list={filteredList} /> : (
+      {viewMode === 'journal' && !selectionMode && !loading && !error ? <JournalView list={filteredList} onOpen={setSelectedAnimeData} publish={(...args)=>publishReview(db,userId,username,...args)}/> : (
       <LayoutGroup>
         <AnimatePresence mode="popLayout">
             <LibraryGrid
@@ -932,6 +934,15 @@ function SharedTitlePopup({ id, db, userId, username, onConfetti, onSignIn, read
 }
 
 const recentInteractionLimit = 50;
+async function publishReview(db,userId,username,item,text,score,spoiler) {
+    const review = reviewFields(item,text,score,spoiler);
+    if (!userId || !db || !review) throw Error('Invalid review');
+    const activity = collection(db, `artifacts/${appId}/public/data/activity`);
+    await setDoc(doc(activity,recentActivityId(doc(activity).id)), {
+      ...review, userId, username, sharedBy:userId, audience:FOLLOWER_ACTIVITY_AUDIENCE, timestamp:serverTimestamp()
+    });
+}
+
 const reviewScores = Array.from({ length: 20 }, (_, index) => 10 - index / 2);
 
 function compareInteractionTime(a: QueryDocumentSnapshot, b: QueryDocumentSnapshot) {
@@ -1148,6 +1159,7 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
     const [view, setView] = useState("feed");
     const [composerType, setComposerType] = useState("post");
     const [postText, setPostText] = useState("");
+    const [reviewQuery,setReviewQuery] = useState('');
     const [reviewTitle, setReviewTitle] = useState("");
     const [reviewLibrary, setReviewLibrary] = useState([]);
     const [spoiler, setSpoiler] = useState(false);
@@ -1192,7 +1204,7 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
         if (!db || !userId || readOnly || view !== 'feed' || composerType !== 'review') return;
         let active = true;
         getDocs(collection(db, `artifacts/${appId}/public/data/users/${userId}/animeList`))
-            .then(snapshot => { if (active) setReviewLibrary(snapshot.docs.map(entry => ({ id: entry.id, ...entry.data() })).sort((a: any, b: any) => String(a.title || '').localeCompare(String(b.title || '')))); })
+            .then(snapshot => { if (active) setReviewLibrary(snapshot.docs.map(entry => ({ id: entry.id, ...entry.data() })).filter((item:any)=>!item.hiddenFromStats).sort((a: any, b: any) => String(a.title || '').localeCompare(String(b.title || '')))); })
             .catch(() => { if (active) showToast('Could not load your review library.', 'error'); });
         return () => { active = false; };
     }, [db, readOnly, userId, composerType, view, showToast]);
@@ -1211,7 +1223,7 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
     }, [searchQuery, db, userId, view]);
 
     const publishPost = async () => {
-        if (!db || !userId || !postText.trim() || posting) return;
+        if (!db || !userId || !postText.trim() || posting || postText.length>(composerType==='review'?1000:500)) return;
         const linkedMedia = composerType === 'review' ? reviewLibrary.find(item => String(item.kitsuId || item.id) === reviewTitle) : null;
         const linkedMediaId = linkedMedia ? mediaFollowingId(linkedMedia) : '';
         if (composerType === 'review' && !linkedMediaId) { showToast('Choose a title from your library.', 'error'); return; }
@@ -1227,7 +1239,7 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
                 mediaType: profileMediaType({ kitsuId: linkedMediaId }), spoiler,
                 noteContent: postText.trim(), timestamp: serverTimestamp(),
             });
-            setPostText(''); setReviewTitle(''); setReviewScore(0); setSpoiler(false);
+            setPostText(''); setReviewQuery(''); setReviewTitle(''); setReviewScore(0); setSpoiler(false);
             showToast(composerType === 'review' ? 'Review published!' : 'Post published!', 'success');
         } catch (error) { console.error(error); showToast('Could not publish.', 'error'); }
         setPosting(false);
@@ -1241,6 +1253,7 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
     const visibleFeed = useMemo(()=>activityId ? (focusedItem ? [focusedItem] : []) : feed.filter(item=>{
       if (item.userId!==userId && muted(item,prefs.value)) return false;
       if (filter==='Ratings') return item.userId!==userId && (item.type==='rate'||item.reviewScore>0||item.sessionRating);
+      if (filter==='Reviews') return item.type==='micro_review';
       if (filter==='Posts') return ['text_post','micro_review','note'].includes(item.type);
       if (filter==='Saved') return prefs.value.saved.some(x=>x.id===item.id);
       if (filter==='Watching') {const topic=topicFor(item); return prefs.value.watching.some(x=>x.id===topic?.id);}
@@ -1273,9 +1286,11 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
                     {!readOnly && !activityId && <div className="anilog-surface rounded-2xl p-5">
                         <p className="mb-3 text-xs text-gray-400">Followers can see new tracking updates, posts, and reviews. Personal notes are private.</p>
                         <div className="mb-4 flex gap-2">{[{ id: 'post', label: 'Post' }, { id: 'review', label: 'Micro-review' }].map(option => <button key={option.id} onClick={() => setComposerType(option.id)} className={`rounded-xl px-4 py-2 text-xs font-black ${composerType === option.id ? 'bg-white text-black' : 'bg-white/5 text-gray-500'}`}>{option.label}</button>)}</div>
-                        {composerType === 'review' && <div className="mb-3 grid gap-3 sm:grid-cols-[1fr_auto]"><select aria-label="Review title" value={reviewTitle} onChange={event => setReviewTitle(event.target.value)} className="anilog-control"><option value="">Choose from your library…</option>{reviewLibrary.map(item => <option key={item.id} value={String(item.kitsuId || item.id)}>{item.mediaType === 'vn' ? 'VN · ' : item.mediaType === 'manga' ? 'Manga · ' : ''}{item.title}</option>)}</select><select aria-label="Review score" value={reviewScore} onChange={event => setReviewScore(Number(event.target.value))} className="anilog-control"><option value="0">No score</option>{reviewScores.map(value => <option key={value} value={value}>{value}/10</option>)}</select></div>}
+                        {composerType === 'review' && <div className="mb-3 grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+                          <input className="anilog-control w-full sm:col-span-2" type="search" aria-label="Filter review titles" placeholder="Search your library…" value={reviewQuery} onChange={e=>{setReviewQuery(e.target.value);setReviewTitle('');}}/>
+                          <select aria-label="Review title" value={reviewTitle} onChange={event => setReviewTitle(event.target.value)} className="anilog-control min-w-0 w-full"><option value="">Choose from your library…</option>{reviewLibrary.filter(item=>String(item.title).toLocaleLowerCase().includes(reviewQuery.trim().toLocaleLowerCase())).map(item => <option key={item.id} value={String(item.kitsuId || item.id)}>{item.mediaType === 'vn' ? 'VN · ' : item.mediaType === 'manga' ? 'Manga · ' : ''}{item.title}</option>)}</select><select aria-label="Review score" value={reviewScore} onChange={event => setReviewScore(Number(event.target.value))} className="anilog-control"><option value="0">No score</option>{reviewScores.map(value => <option key={value} value={value}>{value}/10</option>)}</select></div>}
                         <textarea value={postText} onChange={event => setPostText(event.target.value)} maxLength={composerType === 'review' ? 1000 : 500} placeholder={composerType === 'review' ? 'Your spoiler-free quick take…' : 'Share what you are watching or thinking…'} className="h-24 w-full resize-none rounded-xl border border-white/10 bg-black/30 p-4 text-sm text-white placeholder-gray-600" />
-                        <div className="mt-3 flex items-center gap-3"><label className="flex items-center gap-2 text-[10px] font-bold text-gray-500"><input type="checkbox" checked={spoiler} onChange={event => setSpoiler(event.target.checked)} className="accent-red-500" /> Contains spoilers</label><span className="ml-auto text-[10px] text-gray-600">{postText.length}/{composerType === 'review' ? 1000 : 500}</span><button onClick={publishPost} disabled={!postText.trim() || posting || (composerType === 'review' && !reviewTitle)} className={`rounded-xl px-5 py-2 text-xs font-black text-white disabled:opacity-40 ${theme.button}`}>{posting ? 'Publishing…' : 'Publish'}</button></div>
+                        <div className="mt-3 flex items-center gap-3"><label className="flex items-center gap-2 text-[10px] font-bold text-gray-500"><input type="checkbox" checked={spoiler} onChange={event => setSpoiler(event.target.checked)} className="accent-red-500" /> Contains spoilers</label><span className="ml-auto text-[10px] text-gray-600">{postText.length}/{composerType === 'review' ? 1000 : 500}</span><button onClick={publishPost} disabled={!postText.trim() || posting || postText.length>(composerType==='review'?1000:500) || (composerType === 'review' && !reviewTitle)} className={`rounded-xl px-5 py-2 text-xs font-black text-white disabled:opacity-40 ${theme.button}`}>{posting ? 'Publishing…' : 'Publish'}</button></div>
                     </div>}
                     {!activityId && <FeedControls prefs={prefs} filter={filter} setFilter={setFilter} openSaved={id=>setSearchParams({activity:id})}/>}
                     {!activityId && feed.length>0 && !visibleFeed.length && <p role="status" className="text-sm text-gray-400">No matches in loaded activity. Try another filter or load older posts.</p>}
@@ -1298,11 +1313,9 @@ export function SocialPage({ db, userId, username, showToast, openUserProfile, r
                                         ) : <span className={`font-bold ${theme.accentText}`}>{item.animeTitle}</span>}
                                     </p>
                                     {item.noteContent && !item.spoiler && (
-                                        <div className="mt-2 bg-black/40 border-l-2 border-white/20 p-2 rounded text-xs text-gray-400 italic">
-                                            "{item.noteContent}"
-                                        </div>
+                                        <div className="review-copy">{item.noteContent}</div>
                                     )}
-                                    {item.noteContent && item.spoiler && <details className="mt-2 rounded-lg border border-red-500/15 bg-red-500/[0.04] p-2 text-xs text-gray-400"><summary className="cursor-pointer font-bold text-red-300">Spoiler — click to reveal</summary><p className="mt-2 italic">“{item.noteContent}”</p></details>}
+                                    {item.noteContent && item.spoiler && <details className="mt-2 rounded-lg border border-red-500/15 bg-red-500/[0.04] p-2 text-xs text-gray-400"><summary className="cursor-pointer font-bold text-red-300">Spoiler — click to reveal</summary><p className="review-copy">{item.noteContent}</p></details>}
                                     <div className="flex flex-wrap items-center justify-between gap-2">
                                       <ActivityTime timestamp={item.timestamp} />
                                       {!readOnly && <PostTools item={item} prefs={prefs} own={item.userId===userId}/>}
@@ -1434,6 +1447,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
     const [episodes, setEpisodes] = useState(0);
     const [score, setScore] = useState(0);
     const [notes, setNotes] = useState("");
+    const [moments,setMoments] = useState<Moment[]>([]);
     const [favorite, setFavorite] = useState(false);
     const [priority, setPriority] = useState("normal");
     const [repeatCount, setRepeatCount] = useState(0);
@@ -1471,7 +1485,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
     const originalStatus = ({ reading: 'watching', planning: 'planned', on_hold: 'paused' })[original.status] || original.status || 'watching';
     const edited = logLoaded && !readOnly && userId === ownerId && (
         status !== originalStatus || episodes !== Number(original.watchedEpisodes || 0) || score !== Number(original.score || 0) ||
-        notes !== (original.notes || '') || favorite !== Boolean(original.favorite) || priority !== (original.priority || 'normal') ||
+        JSON.stringify(moments)!==JSON.stringify(readMoments(original.moments)) || notes !== (original.notes || '') || favorite !== Boolean(original.favorite) || priority !== (original.priority || 'normal') ||
         repeatCount !== Number(original.repeatCount || 0) || startedAt !== (original.startedAt || '') || completedAt !== (original.completedAt || '') ||
         skippedFiller !== (original.skippedAnimeFiller || '') || skipFillerOnRewatches !== (original.skipFillerOnRewatches === true) ||
         shareNoteActivity !== (original.shareNoteActivity === true) || Boolean(tagDraft.trim()) ||
@@ -1616,6 +1630,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                     setEpisodes(Number(data.watchedEpisodes || 0));
                     setScore(Number(data.score || 0));
                     setNotes(data.notes || "");
+                    setMoments(isOwner?readMoments(data.moments):[]);
                     setFavorite(Boolean(data.favorite));
                     setPriority(data.priority || "normal");
                     setRepeatCount(Number(data.repeatCount || 0));
@@ -1628,6 +1643,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                     if(data.genres) setFetchedGenres(data.genres); 
                 } else if (isOwner) {
                     setExistingData(null);
+                    setNotes("");setMoments([]);setShareNoteActivity(false);
                     setStatus("watching");
                     setEpisodes(0);
                     setScore(0);
@@ -1646,6 +1662,10 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
 
     const handleSave = async (journalToSave = vnJournal, keepOpen = false, session?: { progress?: number }) => {
         if (!isOwner || readOnly || !db || !kitsuId || !logLoaded || savingRef.current) return false;
+        if ((!session || !existingData) && moments.some(m=>!m.text.trim())) {
+            setLogError('Write something in each private journal entry or remove the empty entry.');
+            return false;
+        }
         if (session?.progress !== undefined && !validVnProgress(session.progress)) return false;
         const today = new Date().toISOString().slice(0, 10);
         const starting = status === 'watching' && !['watching', 'reading'].includes(existingData?.status);
@@ -1681,6 +1701,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 watchedEpisodes: Math.max(0, Math.min(isVn ? 100 : Number(totalEps) > 0 ? Number(totalEps) : Infinity, Math.floor(Number(progress) || 0))),
                 score: Number(score),
                 notes,
+                ...(JSON.stringify(moments)!==JSON.stringify(readMoments(existingData?.moments)) ? {moments} : {}),
                 favorite,
                 priority,
                 repeatCount: Number(repeatCount),
@@ -1753,7 +1774,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
             }
 
             if (keepOpen) {
-                const savedData = session && existingData ? { ...existingData, ...sessionFields } : data;
+                const savedData = session && existingData ? { ...existingData, ...sessionFields } : { ...existingData, ...data };
                 setExistingData(savedData);
                 setVnJournal(readVnJournal(savedData));
                 if (sessionProgress !== undefined) setEpisodes(sessionProgress);
@@ -1788,6 +1809,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
     const noteFields = <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3"><label htmlFor="detail-log-notes" className="text-xs font-bold uppercase text-gray-500">Notes</label><label className="flex cursor-pointer items-center gap-2 text-xs text-gray-400"><input type="checkbox" checked={shareNoteActivity} onChange={event => setShareNoteActivity(event.target.checked)} className="shrink-0 accent-blue-500" /> Log note in my private activity</label></div>
         <textarea id="detail-log-notes" value={notes} onChange={event => setNotes(event.target.value)} placeholder="What are your thoughts?" className="h-20 w-full resize-none rounded-xl border border-white/10 bg-black/40 p-3 text-sm text-white placeholder-gray-600 focus:border-white/30 focus:outline-none" />
+        {isOwner && <MomentEditor medium={mediaType} items={moments} onChange={setMoments}/>}
     </div>;
 
     return createPortal(
@@ -2767,7 +2789,7 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
     finally { namePending.current = false; setNameSaving(false); }
   };
 
-  const accountGames = useGameLogs(db, appId, ['overview', 'statistics'].includes(activeTab) ? userId : null);
+  const accountGames = useGameLogs(db, appId, ['overview', 'statistics', 'journal'].includes(activeTab) ? userId : null);
   const accountEntriesWithHidden = useMemo(() => [...myList, ...accountGames.entries], [myList, accountGames.entries]);
   const accountEntries = useMemo(() => accountEntriesWithHidden.filter(entry => !entry.hiddenFromStats), [accountEntriesWithHidden]);
   const { catalogue, state: runtimeState } = useFranchiseCatalogue(activeTab === 'overview' ? accountEntries : []);
@@ -2843,7 +2865,7 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
       )}
 
       {activeTab === 'journal' && !accountLoading && !accountDataError && (
-           <JournalView list={myList} />
+           <JournalView list={accountEntriesWithHidden} onOpen={setProfileSelection} publish={(...args)=>publishReview(db,userId,username,...args)}/>
       )}
 
       <div className="space-y-4" hidden={activeTab !== 'settings'}>
@@ -2908,7 +2930,7 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
   );
 }
 
-export function UserProfilePage({ db, currentUserId, currentUsername, targetUser, showToast, setPage, onLogout = undefined, readOnly = false, customize = false, gameLogs = [] as GameEntry[], ownFillerPreview = null as ReadonlyMap<string, SharedFillerSelection> | null }) {
+export function UserProfilePage({ myCharacters = [], db, currentUserId, currentUsername, targetUser, showToast, setPage, onLogout = undefined, readOnly = false, customize = false, gameLogs = [] as GameEntry[], ownFillerPreview = null as ReadonlyMap<string, SharedFillerSelection> | null }) {
     const targetUid = targetUser?.uid;
     const targetUsername = targetUser?.username;
     const [visitorPreview, setVisitorPreview] = useState(false);
@@ -3138,7 +3160,7 @@ export function UserProfilePage({ db, currentUserId, currentUsername, targetUser
       {identity.modules.map(module => <React.Fragment key={module}>
       {module === 'bio' && identity.modules[0] !== 'bio' && identity.bio && <section className="profile-reordered-bio"><h2 className="text-lg font-semibold mb-3">About</h2><ProfileBio text={identity.bio} /></section>}
       {module === 'progress' && (loading ? <p role="status" className="py-12 text-gray-400">Loading profile...</p> : !loadError && !libraryPrivate && <PublicProfileOverview entries={combinedLibrary} stats={stats} onSelect={openEntry} onLibrary={openLibrary} onStats={() => setTab('stats')} />)}
-      {(['anime', 'vn', 'characters']).includes(module) && <IdentityShowcase kind={module as 'anime' | 'vn' | 'characters'} identity={identity} />}
+      {(['anime', 'vn', 'characters']).includes(module) && <IdentityShowcase compare={visitor && !visitorPreview ? myCharacters : undefined} kind={module as 'anime' | 'vn' | 'characters'} identity={identity} />}
       {!visitor && module === 'activity' && <div className="grid lg:grid-cols-2 gap-8 border-t border-white/10 pt-7">
         <section className="min-w-0"><h2 className="text-lg font-semibold mb-4">Recent activity</h2>
           {activityLoading ? <p className="text-sm text-gray-400">Loading activity…</p> : activityError ? <p role="alert" className="text-sm text-gray-400">{activityError}</p> : groupProgressActivity(profileActivity).slice(0, 5).map(item => {

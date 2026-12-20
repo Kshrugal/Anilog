@@ -53,8 +53,12 @@ try {
   await denied(updateDoc(doc(stranger.firestore(), `${gameJournal}/${gameId}`), { playtimeMinutes: 0 }));
   await allowed(deleteDoc(doc(owner.firestore(), `${gameJournal}/${gameId}`)));
   const projectionPath = `${userPath}/sharedGames/${gameId}`;
+  const privateMoments = [{ id:'mine',kind:'Quote',text:'Secret text',location:'Route 3',spoiler:true,favorite:true }];
+  await allowed(updateDoc(doc(owner.firestore(), `${userPath}/animeList/anilist:20`), {moments:privateMoments}));
+  await denied(getDoc(doc(stranger.firestore(), `${userPath}/animeList/anilist:20`)));
   const sharedGame = { ...game, updatedAt: 1, score: 8.5, completedAt: '2026-12-01' };
   await denied(setDoc(doc(stranger.firestore(), projectionPath), sharedGame));
+  await denied(setDoc(doc(owner.firestore(), projectionPath), { ...sharedGame, moments:privateMoments }));
   await denied(setDoc(doc(owner.firestore(), projectionPath), { ...sharedGame, notes: 'PRIVATE' }));
   await denied(setDoc(doc(owner.firestore(), projectionPath), { ...sharedGame, completedAt: '2026-99-01' }));
   await allowed(setDoc(doc(owner.firestore(), projectionPath), sharedGame));
@@ -175,6 +179,7 @@ try {
     vn: Array.from({ length: 8 }, (_, i) => ({ ...favorite, id: `vndb:v${i + 1}`, source: 'vndb', kind: 'vn' })),
     characters: Array.from({ length: 8 }, (_, i) => ({ ...favorite, id: `anilist:${i + 1}`, kind: 'characters' })),
   };
+  full.characters[0].title='Example\n[Manga · Supporting] Example series\nWhy I like them';
   const batch = writeBatch(owner.firestore());
   batch.update(doc(owner.firestore(), identityPath), { revision: 3 });
   for (const [kind, items] of Object.entries(full)) batch.set(doc(owner.firestore(), `${identityPath}/showcases/${kind}`), { revision: 3, items });
