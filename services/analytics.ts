@@ -1,10 +1,10 @@
-import { mediaKey, resolveMemberships, titleFallback, type Catalogue } from './franchises';
+import { catalogueAliases, mediaKey, resolveMemberships, titleFallback, type Catalogue } from './franchises';
 import { animeFillerGuide, countFillerEpisodes, parseFillerEpisodes } from './anime-filler';
 export type LibraryEntry = Record<string, any>;
 export const finite = (value: unknown) => Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0;
 export const entryId = (entry: LibraryEntry) => String(entry.kitsuId || entry.id || '');
 export const visualNovel = (entry: LibraryEntry) => (entry.mediaType || entry.attributes?.mediaType) === 'vn'
-  || (entry.showType || entry.attributes?.showType) === 'Visual Novel' || entry.provider === 'vndb' || /^v\d+$/i.test(entryId(entry));
+  || (entry.showType || entry.attributes?.showType) === 'Visual Novel' || entry.provider === 'vndb' || /^(?:vndb:)?v\d+$/i.test(entryId(entry));
 export const mangaEntry = (entry: LibraryEntry) => ['manga', 'novel'].includes(entry.mediaType || entry.attributes?.mediaType) || entry.type === 'MANGA' || entry.attributes?.type === 'MANGA' || entryId(entry).startsWith('manga:');
 export const gameEntry = (entry: LibraryEntry) => entry.mediaType === 'game' || entryId(entry).startsWith('game:');
 export const analyticsMedia = (entry: LibraryEntry) => gameEntry(entry) ? 'game' : mangaEntry(entry) ? 'manga' : visualNovel(entry) ? 'vn' : 'anime';
@@ -43,9 +43,9 @@ export function suggestedGroup(title = '') {
   return titleFallback(title);
 }
 
-export function runtimeFor(entry: LibraryEntry, catalogue: Catalogue = {}) {
+export function runtimeFor(entry: LibraryEntry, catalogue: Catalogue = {}, aliases = catalogueAliases(catalogue)) {
   const key = mediaKey(entry);
-  const metadata = catalogue[key] || Object.values(catalogue).find(node => node.aliases?.includes(key));
+  const metadata = catalogue[aliases.get(key) || key] || catalogue[key];
   const film = String(metadata?.format || entry.showType || entry.attributes?.showType || '').toUpperCase() === 'MOVIE';
   const providerDuration = finite(metadata?.durationMinutes);
   const savedDuration = finite(entry.durationMinutes || entry.attributes?.episodeLength);
@@ -60,7 +60,7 @@ export function runtimeFor(entry: LibraryEntry, catalogue: Catalogue = {}) {
   return { duration, total, film, source, sourceUrl, fullMinutes: duration && total ? duration * total : null, status: metadata?.status || entry.attributes?.status || '', airedEpisodes: metadata?.airedEpisodes, fillerGuide };
 }
 
-export function timeFor(entry: LibraryEntry, repeats = false, catalogue: Catalogue = {}) {
+export function timeFor(entry: LibraryEntry, repeats = false, catalogue: Catalogue = {}, aliases?: Map<string,string>) {
   if (gameEntry(entry)) {
     const minutes = Number.isSafeInteger(entry.playtimeMinutes) && entry.playtimeMinutes > 0 ? entry.playtimeMinutes : 0;
     return { duration: 0, total: 0, film: false, sourceUrl: '', fullMinutes: null, status: '',
@@ -68,9 +68,9 @@ export function timeFor(entry: LibraryEntry, repeats = false, catalogue: Catalog
       estimated: false, unknown: !minutes && statusOf(entry) !== 'planned', missingDuration: false,
       source: minutes ? 'Logged playtime' : '', basis: minutes ? 'Logged playtime' : 'No playtime logged' };
   }
-  const runtime = runtimeFor(entry, catalogue);
+  const runtime = runtimeFor(entry, catalogue, aliases);
   if (mangaEntry(entry) || visualNovel(entry)) {
-    const minutes = finite(mangaEntry(entry) ? entry.readingTimeHours : entry.vnPlaytimeHours) * 60;
+    const minutes = Math.round(finite(mangaEntry(entry) ? entry.readingTimeHours : entry.vnPlaytimeHours) * 60);
     const unknown = !minutes && statusOf(entry) !== 'planned';
     return { ...runtime, minutes, episodes: 0, skippedFillerEpisodes: 0, estimated: false, unknown, missingDuration: false, source: minutes ? (mangaEntry(entry) ? 'Logged time' : 'Logged playtime') : '',
       basis: minutes ? 'Logged hours' : mangaEntry(entry) ? 'Reading time not tracked' : 'No playtime logged' };
@@ -96,31 +96,61 @@ export function exactTime(minutes: number) {
   return h ? `${h}h${m ? ` ${m}m` : ''}` : `${m}m`;
 }
 
-function countCompletedAnime(entries: LibraryEntry[], catalogue: Catalogue = {}) {
-  const aliases = new Map<string, string>();
-  for (const node of Object.values(catalogue)) {
-    if (node.type === 'MANGA') continue;
-    for (const alias of node.aliases || []) aliases.set(alias, node.key);
-  }
-  const unique = new Set<string>();
-  let unidentified = 0;
-  for (const entry of entries) {
+// Only catalogue IDs establish equality. A title match can prompt review but never removes a row.
+export function statsLibrary(source: LibraryEntry[], catalogue: Catalogue = {}, aliases = catalogueAliases(catalogue)) {
+  const groups = new Map<string, LibraryEntry[]>();
+  let completedAnimeListings = 0;
+  for (const entry of source) {
+    if (entry.hiddenFromStats || entry.linkedVnId) continue;
+    const media = analyticsMedia(entry);
+    if (media === 'anime' && statusOf(entry) === 'completed') completedAnimeListings++;
     const id = entryId(entry);
-    const aniListId = String(entry.anilistId || entry.attributes?.anilistId || '');
-    if (!id && !/^\d+$/.test(aniListId)) {
-      unidentified++;
-      continue;
-    }
-    const key = mediaKey(entry);
-    const saved = /^kitsu:/.test(key) && /^[1-9]\d*$/.test(aniListId) ? `anilist:${aniListId}` : key;
-    unique.add(aliases.get(key) || saved);
+    const raw = mediaKey(entry);
+    const key = media === 'anime' && /^(kitsu|mal):[1-9]\d*$/.test(raw) ? aliases.get(raw) || raw : raw;
+    const trusted = /^(?:(?:anilist|mal|kitsu):[1-9]\d*|v[1-9]\d*|game:steam:[1-9]\d*)$/.test(key);
+    const identity = media + ':' + (trusted ? key : 'row:' + (id || groups.size));
+    const group = groups.get(identity);
+    if (group) group.push(entry);
+    else groups.set(identity, [entry]);
   }
-  return unique.size + unidentified;
+  const updated = (e: LibraryEntry) => {
+    const value = e.updatedAt;
+    if (typeof value?.toMillis === 'function') return value.toMillis();
+    if (typeof value?.seconds === 'number') return value.seconds * 1000 + (value.nanoseconds || 0) / 1e6;
+    return typeof value === 'number' ? value : Date.parse(value) || 0;
+  };
+  const rated = (e: LibraryEntry) => Number(e.score > 0 && e.score <= 10);
+  const entries: LibraryEntry[] = [];
+  const duplicates: LibraryEntry[][] = [];
+  for (const group of groups.values()) {
+    if (group.length > 1) {
+      group.sort((a,b) => updated(b)-updated(a) || rated(b)-rated(a) || entryId(a).localeCompare(entryId(b)));
+      duplicates.push(group);
+    }
+    entries.push(group[0]);
+  }
+  return { entries, duplicates, completedAnimeListings };
+}
+
+export function reviewMatches(entries: LibraryEntry[]) {
+  const names = new Map<string, LibraryEntry[]>();
+  for (const row of entries) {
+    if (analyticsMedia(row) !== 'anime') continue;
+    const name = String(row.title || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+    if (!name) continue;
+    const rows = names.get(name) || [];
+    rows.push(row);
+    names.set(name,rows);
+  }
+  return [...names.values()].filter(rows => rows.length > 1 &&
+    rows.some(row => /^kitsu:/.test(mediaKey(row))) && rows.some(row => /^anilist:/.test(mediaKey(row))));
 }
 
 export function analyze(entries: LibraryEntry[], overrides: Record<string, string> = {}, repeats = false, options: { catalogue?: Catalogue; grouping?: 'franchise' | 'universe' } = {}) {
-  entries = entries.filter(entry => !entry.hiddenFromStats);
-  const memberships = resolveMemberships(entries, options.catalogue);
+  const aliases = catalogueAliases(options.catalogue || {});
+  const library = statsLibrary(entries, options.catalogue, aliases);
+  entries = library.entries;
+  const memberships = resolveMemberships(entries, options.catalogue, aliases);
   const universe = options.grouping !== 'franchise';
   // An explicit assignment can join an existing group, but ambiguous names
   // must never silently merge unrelated catalogue identities.
@@ -146,7 +176,7 @@ export function analyze(entries: LibraryEntry[], overrides: Record<string, strin
   let undatedCompleted = 0;
   for (const entry of entries) {
     const media = analyticsMedia(entry);
-    const time = timeFor(entry, repeats, options.catalogue);
+    const time = timeFor(entry, repeats, options.catalogue, aliases);
     times[entryId(entry)] = time;
     minutes += time.minutes;
     episodes += time.episodes;
@@ -188,5 +218,5 @@ export function analyze(entries: LibraryEntry[], overrides: Record<string, strin
   scores.sort((a, b) => a - b);
   const mean = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : 0;
   const median = scores.length ? (scores[Math.floor((scores.length - 1) / 2)] + scores[Math.ceil((scores.length - 1) / 2)]) / 2 : 0;
-  return { minutes, gameMinutes, completedGames, missingGameTime, episodes, chaptersRead, estimatedTitles, missingVnTime, missingAnimeTime, runtimeKnown, runtimeTotal, times, statuses, buckets, years, genres, undatedCompleted, mean, median, rated: scores.length, completedAnime: countCompletedAnime(completedAnimeListings, options.catalogue), completedAnimeListings: completedAnimeListings.length, completedVns: entries.filter(e => visualNovel(e) && statusOf(e) === 'completed').length, completedManga: entries.filter(e => mangaEntry(e) && statusOf(e) === 'completed').length, legacyCompletedGroups: new Set(completedAnimeListings.map(e => legacyGroup(e.title))).size, groups: [...groups.values()], memberships };
+  return { ...library, minutes, gameMinutes, completedGames, missingGameTime, episodes, chaptersRead, estimatedTitles, missingVnTime, missingAnimeTime, runtimeKnown, runtimeTotal, times, statuses, buckets, years, genres, undatedCompleted, mean, median, rated: scores.length, completedAnime: completedAnimeListings.length, completedVns: entries.filter(e => visualNovel(e) && statusOf(e) === 'completed').length, completedManga: entries.filter(e => mangaEntry(e) && statusOf(e) === 'completed').length, legacyCompletedGroups: new Set(completedAnimeListings.map(e => legacyGroup(e.title))).size, groups: [...groups.values()], memberships };
 }

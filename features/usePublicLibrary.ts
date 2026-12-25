@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { collection, doc, getDocsFromServer, onSnapshot, writeBatch } from 'firebase/firestore';
 import { publicLibraryEntry, type SharedFillerSelection } from '../services/profile-identity';
 
-export function usePublicLibrary(db: any, appId: string, uid: string) {
+export function usePublicLibrary(db: any, appId: string, uid: string, publishReadingTime = true) {
   const [error, setError] = useState('');
   const [catalogue, setCatalogue] = useState<{ uid: string; owner:any[]; entries: any[] } | null>(null);
   const [filler, setFiller] = useState<{ uid: string; byId: ReadonlyMap<string, SharedFillerSelection> } | null>(null);
@@ -54,6 +54,7 @@ export function usePublicLibrary(db: any, appId: string, uid: string) {
         const fullProjection = project(true);
         const byId = new Map<string, SharedFillerSelection>();
         for (const [id, entry] of fullProjection) {
+          if (entry.readingTimeHours) byId.set(id, { readingTimeHours: entry.readingTimeHours });
           if (entry.skippedAnimeFiller) byId.set(id, {
             skippedAnimeFiller: entry.skippedAnimeFiller,
             skipFillerOnRewatches: entry.skipFillerOnRewatches,
@@ -62,23 +63,31 @@ export function usePublicLibrary(db: any, appId: string, uid: string) {
         setFiller(previous => {
           if (previous?.uid === uid && previous.byId.size === byId.size && [...byId].every(([id, entry]) => {
             const saved = previous.byId.get(id);
-            return saved?.skippedAnimeFiller === entry.skippedAnimeFiller && saved?.skipFillerOnRewatches === entry.skipFillerOnRewatches;
+            return saved?.readingTimeHours === entry.readingTimeHours && saved?.skippedAnimeFiller === entry.skippedAnimeFiller && saved?.skipFillerOnRewatches === entry.skipFillerOnRewatches;
           })) return previous;
           return { uid, byId };
         });
+        // Preview shares production rules. Keep private manga totals available to the owner
+        // without adding an unsupported field to any public batch.
+        const publish = (desired: typeof fullProjection) => {
+          if (!publishReadingTime) for (const [id, entry] of desired) {
+            if (published?.get(id)?.readingTimeHours === undefined) delete entry.readingTimeHours;
+          }
+          return sync(desired);
+        };
         try {
-          await sync(publishFiller ? fullProjection : project(false));
+          await publish(publishFiller ? fullProjection : project(false));
         } catch (error) {
           // Preview can run while the shared project still uses the previous rules.
           if (!publishFiller || (error as { code?: string }).code !== 'permission-denied'
             || !byId.size) throw error;
-          await sync(project(false));
+          await publish(project(false));
           publishFiller = false;
         }
         if (active) setError('');
       }).catch(() => { published = null; if (active) setError('Public library sync failed. Your private library is safe; reload to retry.'); });
     }, () => { if (active) {setCatalogue(null);setError('Library connection unavailable.');} });
     return () => { active = false; unsubscribe(); };
-  }, [db, appId, uid]);
+  }, [db, appId, uid, publishReadingTime]);
   return { error, owner: db && uid && catalogue?.uid === uid ? catalogue.owner : null, catalogue: db && uid && catalogue?.uid === uid ? catalogue.entries : null, filler: db && uid && filler?.uid === uid ? filler.byId : null };
 }

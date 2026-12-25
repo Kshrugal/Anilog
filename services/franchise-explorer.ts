@@ -1,5 +1,5 @@
 import { analyticsMedia, entryId, statusOf, validCompletionDate, type analyze, type LibraryEntry } from './analytics';
-import { mediaKey, relationKind, sourceUrl, type Catalogue } from './franchises';
+import { catalogueAliases, mediaKey, relationKind, sourceUrl, type Catalogue } from './franchises';
 
 export type Stats = ReturnType<typeof analyze>;
 export type Group = Stats['groups'][number];
@@ -28,7 +28,9 @@ const links: Record<string, [string, string]> = {
 type Branch = { key: string; title: string; label: string; entry?: LibraryEntry; url: string };
 
 export function exploreGroup(group: Group, catalogue: Catalogue, library: LibraryEntry[]) {
-  const nodes = new Map(Object.values(catalogue).flatMap(node => [node.key, ...(node.aliases || [])].map(key => [key, node] as const)));
+  const aliases = catalogueAliases(catalogue);
+  const nodes = new Map(Object.values(catalogue).map(node => [node.key, node]));
+  for (const [key,target] of aliases) nodes.set(key,nodes.get(target));
   const identity = (e: LibraryEntry) => nodes.get(mediaKey(e))?.key || mediaKey(e);
   const known = new Set(library.map(identity));
   const members = new Map(group.entries.map(e => [identity(e), e]));

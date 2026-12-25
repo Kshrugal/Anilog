@@ -216,3 +216,17 @@ test('visitor preview and friend profile count the same shared game minutes with
   assert.match(renderProfile({...state,tab:'stats',gamesLoading:true}),/Loading statistics/);
   assert.match(renderProfile({...state,tab:'stats',gamesError:true}),/Retry games/);
 });
+
+test('visitor profile, owner preview and header count the same verified anime once and include manga time',()=>{
+  const anime=profile.profileEntry({id:'anilist:60122',title:'Test',status:'completed',updatedAt:7,totalEpisodes:12,durationMinutes:24});
+  const older=profile.profileEntry({...anime,id:'123',kitsuId:'123',anilistId:60122,updatedAt:1});
+  const manga=profile.profileEntry({id:'manga:123',title:'Test',status:'completed',mediaType:'manga',readingTimeHours:1.25});
+  const libraryEntries=[anime,older,manga];
+  assert.match(renderProfile({libraryEntries,tab:'stats'}),/data-counted-minutes="363"/);
+  assert.match(renderProfile({libraryEntries,tab:'overview'}),/6h 3m/);
+  const preview=renderProfile({libraryEntries:[anime,older,{...manga,readingTimeHours:undefined}],tab:'stats',visitorPreview:true,
+    loadedTarget:{targetUid:'me',currentUserId:'me',readOnly:false,visitorPreview:true}},
+    {targetUser:{uid:'me',username:'Me'},ownFillerPreview:new Map([[manga.id,{readingTimeHours:1.25}]])});
+  assert.match(preview,/data-counted-minutes="363"/);
+  assert.match(preview,/Visitors will see it once sharing is enabled/);
+});

@@ -139,6 +139,12 @@ try {
     { skippedAnimeFiller: '26, '.repeat(1000) + '27' }, { skippedAnimeFiller: '26', skipFillerOnRewatches: 'yes' },
     { skippedAnimeFiller: '26', mediaType: 'manga' }, { skippedAnimeFiller: '26', showType: 'MoViE' },
   ]) await denied(updateDoc(narutoPublic(owner), patch));
+  const mangaLog = doc(owner.firestore(), userPath + '/publicLibrary/manga:1');
+  await allowed(setDoc(mangaLog, {kitsuId:'manga:1',title:'Book',mediaType:'manga',status:'watching',readingTimeHours:1.75}));
+  assert.equal((await allowed(getDoc(doc(guest.firestore(), userPath+'/publicLibrary/manga:1')))).get('readingTimeHours'),1.75);
+  for (const value of [-1, 100001, '2']) await denied(updateDoc(mangaLog,{readingTimeHours:value}));
+  await denied(updateDoc(narutoPublic(owner),{readingTimeHours:2}));
+  await allowed(deleteDoc(mangaLog));
   const filler = { skippedAnimeFiller: '26, 97, 101–106', skipFillerOnRewatches: true };
   await allowed(updateDoc(narutoPublic(owner), filler));
   assert.equal((await allowed(getDoc(narutoPublic(guest)))).get('skippedAnimeFiller'), filler.skippedAnimeFiller);

@@ -113,7 +113,7 @@ import { resumeQueue, libraryStatusCounts, homeStatusLabel, normalizeSavedViews 
 import { PublicProfileHeader, PublicProfileOverview, ProfileOwnerTools } from './PublicProfile';
 import { ProfileCompare } from './ProfileCompare';
 import { updateFranchise } from '../services/franchise-settings';
-import { analyze, runtimeFor, timeFor, exactTime } from '../services/analytics';
+import { analyze, statsLibrary, runtimeFor, timeFor, exactTime } from '../services/analytics';
 import { formatFillerEpisodes, parseFillerEpisodes } from '../services/anime-filler';
 import { AnimeFillerEditor } from './AnimeFillerEditor';
 import { useFranchiseCatalogue } from './useFranchiseCatalogue';
@@ -1460,6 +1460,9 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
     const [closing, setClosing] = useState(false);
     const savingRef = useRef(false);
     const [status, setStatus] = useState("watching");
+    const [readingHours, setReadingHours] = useState('');
+    const [readingMinutes, setReadingMinutes] = useState('');
+    const mangaMinutes = Number(readingHours) * 60 + Number(readingMinutes);
     const [episodes, setEpisodes] = useState(0);
     const [score, setScore] = useState(0);
     const [notes, setNotes] = useState("");
@@ -1501,6 +1504,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
     const original = existingData || {};
     const originalStatus = ({ reading: 'watching', planning: 'planned', on_hold: 'paused' })[original.status] || original.status || 'watching';
     const edited = logLoaded && !readOnly && userId === ownerId && (
+        mangaMinutes !== Math.round(Number(original.readingTimeHours || 0) * 60) ||
         Boolean(chosenArt && chosenArt !== original.imageUrl) || status !== originalStatus || episodes !== Number(original.watchedEpisodes || 0) || score !== Number(original.score || 0) ||
         JSON.stringify(moments)!==JSON.stringify(readMoments(original.moments)) || notes !== (original.notes || '') || favorite !== Boolean(original.favorite) || priority !== (original.priority || 'normal') ||
         repeatCount !== Number(original.repeatCount || 0) || startedAt !== (original.startedAt || '') || completedAt !== (original.completedAt || '') ||
@@ -1642,6 +1646,9 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 const snap = ownPreviewLog ? null : await getDocFromServer(docRef);
                 if (!active) return;
                 const data = ownPreviewLog || (snap?.exists() ? snap.data() : null);
+                const minutes = isManga ? Math.round(Number(data?.readingTimeHours || 0) * 60) : 0;
+                setReadingHours(String(Math.floor(minutes/60) || ''));
+                setReadingMinutes(String(minutes % 60 || ''));
                 if (isOwner && isVn) setVnJournal(readVnJournal(data));
                 if (data) {
                     setExistingData(data);
@@ -1677,7 +1684,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
         };
         fetchUserData();
         return () => { active = false; };
-    }, [db, ownerId, kitsuId, isOwner, isVn, loadAttempt, ownPreviewLog]);
+    }, [db, ownerId, kitsuId, isOwner, isVn, isManga, loadAttempt, ownPreviewLog]);
 
     const handleSave = async (journalToSave = vnJournal, keepOpen = false, session?: { progress?: number }) => {
         if (!isOwner || readOnly || !db || !kitsuId || !logLoaded || savingRef.current) return false;
@@ -1687,6 +1694,11 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
             return false;
         }
         if (session?.progress !== undefined && !validVnProgress(session.progress)) return false;
+        if (isManga && (![readingHours, readingMinutes].every(value => /^\d*$/.test(value)) ||
+            Number(readingMinutes) >= 60 || mangaMinutes > 6000000)) {
+            setLogError('Use whole hours and 0–59 minutes, up to 100,000 hours.');
+            return false;
+        }
         const today = trackingDay();
         const previousProgress = Math.max(0, Math.floor(Number(existingData?.watchedEpisodes) || 0));
         const limit = progressLimit({ mediaType, totalEpisodes: totalEps });
@@ -1725,6 +1737,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 title,
                 imageUrl: poster,
                 totalEpisodes: totalEps,
+                ...(isManga && (mangaMinutes || existingData?.readingTimeHours) ? { readingTimeHours: mangaMinutes / 60 } : {}),
                 status: nextStatus,
                 watchedEpisodes: finishing && limit ? limit : bounded,
                 score: Number(score),
@@ -2033,6 +2046,13 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                             <button type="button" onClick={() => setEpisodes(value => Math.min(chapterLimit, value + 1))} disabled={episodes >= chapterLimit} className="anilog-control">+1 chapter</button>
                                         </div>
                                         <p className="text-xs text-gray-400">{totalEps ? `${totalEps} total chapters` : 'Total chapters unknown'}</p>
+                                        <fieldset className="space-y-2">
+                                            <legend className="text-xs font-semibold text-gray-200">Total reading time <span className="text-gray-400 font-normal">· optional</span></legend>
+                                            <div className="flex flex-wrap items-center gap-3 text-xs text-gray-300">
+                                                <label className="flex items-center gap-2"><input className="anilog-control w-24" inputMode="numeric" maxLength={6} placeholder="0" aria-label="Reading hours" value={readingHours} onChange={e=>setReadingHours(e.target.value)} />hr</label>
+                                                <label className="flex items-center gap-2"><input className="anilog-control w-16" inputMode="numeric" maxLength={2} placeholder="0" aria-label="Reading minutes" value={readingMinutes} onChange={e=>setReadingMinutes(e.target.value)} />min</label>
+                                            </div>
+                                        </fieldset>
                                     </div> : !isVn && (
                                         <div className="space-y-3">
                                             <label htmlFor="episode-number" className="block text-xs font-semibold text-gray-200">Episodes watched</label>
@@ -2795,7 +2815,7 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
   const stats = useMemo(() => {
       const summary = analyze(activeTab === 'overview' ? accountEntries : [], {}, false, { catalogue });
       const completed = summary.statuses.completed;
-      const total = accountEntries.length;
+      const total = summary.entries.length;
       return { 
           total, statuses: summary.statuses,
           daysWatched: (summary.minutes / 1440).toFixed(1),
@@ -2838,7 +2858,7 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
       {activeTab !== 'settings' && accountLoading && <p role="status" className="text-sm text-gray-400">Loading account data…</p>}
       {accountGames.loading && <p role="status">Loading games…</p>}
       {accountGames.unavailable && <p role="status">Game data is unavailable. Totals exclude games.</p>}
-      {activeTab === 'statistics' && !accountLoading && !accountGames.loading && !accountDataError && <AnalyticsDashboard onChangeGroup={(items, change) => updateFranchise(db, appId, userId, items, change)} key={userId} entries={accountEntries} userId={userId} onSelect={setProfileSelection} />}
+      {activeTab === 'statistics' && !accountLoading && !accountGames.loading && !accountDataError && <AnalyticsDashboard onChangeGroup={(items, change) => updateFranchise(db, appId, userId, items, change)} key={userId} entries={accountEntriesWithHidden} userId={userId} onSelect={setProfileSelection} />}
       {profileSelection && isGameId(profileMediaId(profileSelection)) ? <GameDetails game={gameTitle(profileMediaId(profileSelection), profileSelection.title)} {...{ db, appId, uid: userId, username }} onClose={() => setProfileSelection(null)} onSaved={() => setProfileSelection(null)} /> : profileSelection && <TitleStack key={profileSelection.kitsuId || profileSelection.id} anime={profileSelection} onClose={() => setProfileSelection(null)} db={db} userId={userId} ownerId={userId} username={username} />}
       {activeTab === 'overview' && !accountLoading && !accountGames.loading && !accountDataError && <section className="border-b border-white/10 pb-6"><div className="flex items-center justify-between gap-4 mb-4"><h3 className="text-lg font-semibold">Library activity</h3><button onClick={() => openTab('statistics')} className="text-sm text-cyan-200 hover:text-white">View statistics</button></div><div className="grid grid-cols-2 sm:grid-cols-5 gap-3">{Object.entries(stats.statuses).map(([status, count]) => <div key={status} className="border-l-2 border-cyan-300/40 pl-3"><p className="text-2xl font-semibold">{count}</p><p className="text-xs text-gray-400 capitalize">{status === 'watching' ? 'In progress' : status}</p></div>)}</div><div className="mt-5 flex flex-wrap gap-3">{profileLibrary(accountEntries, 'all', 'watching').items.map(entry => <button key={entry.kitsuId || entry.id} onClick={() => setProfileSelection(entry)} className="flex items-center gap-3 text-left min-w-0 max-w-full">{entry.imageUrl && <img src={entry.imageUrl} alt="" className="w-10 h-14 object-cover rounded" />}<span className="text-sm break-words">{entry.title}</span></button>)}</div></section>}
       
@@ -2968,6 +2988,7 @@ export function UserProfilePage({ myCharacters = [], db, currentUserId, currentU
     const previewFiller = visitorPreview && !readOnly && currentUserId && targetUid === currentUserId ? ownFillerPreview : null;
     const list = useMemo(() => previewFiller ? libraryEntries.map(entry => {
         const saved = previewFiller.get(entry.id);
+        if (entry.mediaType === 'manga') return saved?.readingTimeHours === entry.readingTimeHours ? entry : { ...entry, readingTimeHours: saved?.readingTimeHours };
         if (entry.skippedAnimeFiller === saved?.skippedAnimeFiller && (entry.skipFillerOnRewatches === true) === (saved?.skipFillerOnRewatches === true)) return entry;
         return { ...entry, skippedAnimeFiller: saved?.skippedAnimeFiller, skipFillerOnRewatches: saved?.skipFillerOnRewatches };
     }) : libraryEntries, [libraryEntries, previewFiller]);
@@ -2978,12 +2999,17 @@ export function UserProfilePage({ myCharacters = [], db, currentUserId, currentU
     const gamesPending = readSharedGames && visibleGames.loading;
     const gameEntries = visitor ? (readSharedGames ? visibleGames.entries : []) : gameLogs;
     const profileEntries = useMemo(() => [...list, ...gameEntries], [list, gameEntries]);
-    const combinedLibrary = useMemo(() => profileEntries.filter(entry => !entry.hiddenFromStats), [profileEntries]);
+    const canCompare = !readOnly && Boolean(currentUserId) && targetUid !== currentUserId && !libraryPrivate && !loadError;
+    const compareOpen = tab === 'compare' && canCompare;
+    const legacy = compareOpen && myList ? myList.filter(isLegacyCompareAnime) : [];
+    const { catalogue, state: runtimeState, retry: retryCatalogue } = useFranchiseCatalogue(libraryPrivate || loadError ? [] : [...list, ...legacy]);
+    const combinedLibrary = useMemo(() => statsLibrary(profileEntries, catalogue).entries, [profileEntries, catalogue]);
     const profileActivity = useMemo(() => {
       const hidden = new Set(profileEntries.filter(entry => entry.hiddenFromStats).map(profileMediaId));
       return activityData.filter(item => !hidden.has(item.animeKitsuId));
     }, [activityData, profileEntries]);
-    const showSavedFillerNotice = previewFiller && list.some((entry, index) => entry !== libraryEntries[index]);
+    const showSavedFillerNotice = previewFiller && list.some((entry, index) => entry.mediaType !== 'manga' && entry !== libraryEntries[index]);
+    const showReadingNotice = previewFiller && list.some((entry, index) => entry.mediaType === 'manga' && entry !== libraryEntries[index]);
 
     useEffect(() => {
         let isMounted = true;
@@ -3100,11 +3126,7 @@ export function UserProfilePage({ myCharacters = [], db, currentUserId, currentU
         }
     };
 
-    const canCompare = !readOnly && Boolean(currentUserId) && targetUid !== currentUserId && !libraryPrivate && !loadError;
-    const compareOpen = tab === 'compare' && canCompare;
-    const legacy = compareOpen && myList ? myList.filter(isLegacyCompareAnime) : [];
     const matchingLegacy = compareOpen && (legacy.length > 0 || list.some(isLegacyCompareAnime));
-    const { catalogue, state: runtimeState, retry: retryCatalogue } = useFranchiseCatalogue(libraryPrivate || loadError ? [] : [...list, ...legacy]);
     const stats = useMemo(() => {
         const summary = analyze(combinedLibrary, {}, false, { catalogue });
         const completed = summary.statuses.completed;
@@ -3122,7 +3144,7 @@ export function UserProfilePage({ myCharacters = [], db, currentUserId, currentU
     const comparison = useMemo(() => {
       if (!compareOpen || !myList) return null;
       const shared = compareGroup ? combinedLibrary.filter(entry => compareGroup.ids.has(profileMediaId(entry))) : combinedLibrary;
-      return compareProfileLibraries([...myList, ...gameLogs].filter(entry => !entry.hiddenFromStats), shared, catalogue);
+      return compareProfileLibraries(statsLibrary([...myList, ...gameLogs], catalogue).entries, shared, catalogue);
     }, [compareOpen, compareGroup, myList, gameLogs, combinedLibrary, catalogue]);
     const groupStats = useMemo(()=>{
       if (!comparison || !compareGroup) return null;
@@ -3135,7 +3157,7 @@ export function UserProfilePage({ myCharacters = [], db, currentUserId, currentU
       for (const e of sameGroup?.entries || []) matched.add(profileMediaId(e));
       return [owned.filter(e=>matched.has(profileMediaId(e))),shared].map(entries=>{
         const data = analyze(entries,{},false,options);
-        return {completed:data.statuses.completed,total:entries.length,time:exactTime(data.minutes),missing:Object.values(data.times).some(t=>t.unknown)};
+        return {completed:data.statuses.completed,total:data.entries.length,time:exactTime(data.minutes),missing:Object.values(data.times).some(t=>t.unknown)};
       });
     },[comparison,compareGroup,combinedLibrary,myList,gameLogs,catalogue]);
     const selectedOwnLog = selectedAnimeData ? comparison?.titles.find(pair => profileMediaId(pair.theirs) === profileMediaId(selectedAnimeData))?.mine : undefined;
@@ -3154,6 +3176,7 @@ export function UserProfilePage({ myCharacters = [], db, currentUserId, currentU
   <div className="profile-identity min-w-0 max-w-6xl mx-auto space-y-7 pb-8" style={{ '--profile-accent': ACCENTS[identity.accent] } as React.CSSProperties}>
     {identityState.error && <p role="alert" className="text-amber-300">{identityState.error}</p>}
     {targetUid === currentUserId && !readOnly && <ProfileOwnerTools preview={visitorPreview} busy={loading || identityState.loading || !!identityState.error} onPreview={() => setVisitorPreview(value => !value)} onCustomize={() => setEditingIdentity(true)} onAccount={() => setPage('profile')} onLogout={onLogout} />}
+    {showReadingNotice && !loading && !libraryPrivate && <p className="text-sm text-gray-300">This preview includes your saved manga time. Visitors will see it once sharing is enabled.</p>}
     {showSavedFillerNotice && !loading && !libraryPrivate && <p className="text-sm text-gray-300">Filler totals in this preview come from your saved log.</p>}
     {editingIdentity && !visitor && !loading && !identityState.loading && !identityState.error && <ProfileIdentityEditor db={db} appId={appId} uid={currentUserId} name={targetUsername} initial={identity} revision={identityState.revision} entries={list} libraryPublic={targetLibraryPublic} onClose={() => setEditingIdentity(false)} onSaved={result => { setEditingIdentity(false); showToast(result.cleanupPending ? 'Profile saved. Image cleanup will retry next time.' : 'Profile saved.'); }} />}
     <PublicProfileHeader identity={identity} name={targetUsername} entries={combinedLibrary} stats={stats} privateLibrary={libraryPrivate} loading={loading || gamesPending} tab={tab} onTab={next => { setCompareGroup(null); setTab(next); }} onBack={() => setPage('social')} onRefresh={() => setRefresh(value => value + 1)} canFollow={targetUid !== currentUserId && currentUserId && !readOnly} following={isFriend} followBusy={friendBusy} onFollow={handleFriendAction} canCompare={canCompare && !loading} />

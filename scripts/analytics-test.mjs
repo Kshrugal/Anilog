@@ -378,3 +378,49 @@ test('Wrapped awards dated milestones once, carries progress forward and honors 
   assert.equal(result.now.rated,0);
   assert.equal(result.now.best,undefined);
 });
+
+test('verified copies count once across time, scores, groups, timeline and Wrapped', () => {
+  const old = {id:'71', title:'Skyline',status:'completed',completedAt:'2024-03-01',score:4,updatedAt:1,totalEpisodes:12,durationMinutes:24};
+  const current = {...old,id:'anilist:60122',title:'Skyline',score:8.5,updatedAt:2,completedAt:'2026-03-01'};
+  const catalogue = {'anilist:60122':{key:current.id,type:'ANIME',title:current.title,aliases:['kitsu:71']}};
+  for (const rows of [[old,current],[current,old]]) {
+    const data=analyze(rows,{},false,{catalogue});
+    assert.deepEqual(data.entries,[current]);
+    assert.deepEqual([data.completedAnime,data.episodes,data.minutes,data.mean,data.rated],[1,12,288,8.5,1]);
+    assert.equal(data.groups[0].minutes,288);
+    assert.deepEqual(Object.keys(data.years),['2026']);
+    assert.equal(wrappedLogic.datedLibrary(data.entries,[],'2026-12-31').events.length,1);
+    assert.equal(data.statuses.completed,1);
+  }
+  const mixed=analyze([old,{...current,mediaType:'manga',id:'manga:60122',readingTimeHours:1.25}],{},false,{catalogue});
+  assert.equal(mixed.minutes,363);
+  assert.equal(mixed.completedManga,1);
+  assert.equal(mixed.duplicates.length,0);
+  assert.equal(analyze([old,{...current,hiddenFromStats:true}],{},false,{catalogue}).mean,4);
+  assert.equal(analyze([old,current],{},false,{catalogue:{...catalogue,'anilist:7':{key:'anilist:7',title:'Other',aliases:['kitsu:71']}}}).rated,2);
+  assert.equal(analyze([{...old,anilistId:60122},current]).minutes,288);
+  assert.equal(analyze([{...old,anilistId:60122}, {...current,repeatCount:1,skippedAnimeFiller:'1–2',skipFillerOnRewatches:true}],{},true).minutes,480);
+});
+
+test('ambiguous copies stay separate and review controls stay private',()=>{
+  const rows=[{id:'11',title:'Lost Train',score:6},{id:'anilist:22',title:'Lost Train',score:9}];
+  const stats=analyze(rows);
+  assert.equal(stats.groups.length,2);
+  assert.equal(stats.rated,2);
+  assert.match(render('overview','all',rows), /Similar names/);
+  assert.doesNotMatch(render('overview','all',rows,{editableGroups:false}),/Review catalogue matches|Hide copy/);
+  const verified=[{...rows[0],anilistId:22},rows[1]];
+  assert.match(render('overview','all',verified), /Same release/);
+  assert.match(render('ratings','all',verified), /1 rated/);
+});
+
+test('Steam-backed VN plus a linked game and manga time contribute only their effective minutes',()=>{
+  const rows=[{id:'v11',title:'Fate/stay night',vnPlaytimeHours:79/60,mediaType:'vn'},
+    {id:'game:steam:101',linkedVnId:'v11',mediaType:'game',playtimeMinutes:79},
+    {id:'manga:501',mediaType:'manga',title:'Fate/stay night',readingTimeHours:45/60,watchedEpisodes:30}];
+  const data=analyze(rows);
+  assert.equal(data.minutes,124);
+  assert.equal(data.chaptersRead,30);
+  assert.equal(data.groups.length,1);
+  assert.deepEqual(data.groups[0].minutesByMedia,{vn:79,manga:45});
+});

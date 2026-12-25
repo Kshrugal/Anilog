@@ -486,3 +486,25 @@ assert.equal(await journalEditor.onSave(journalEditor.journal,{progress:100}),tr
 assert.equal(finalSession.writes[0].data.status,'completed');
 assert.equal(finalSession.writes[1].data.context,'completed');
 console.log('Stale anime saves, final episodes and VN session completion passed.');
+
+for (const minutes of ['45','60','-1','1.5','','15']) {
+  const edit=harness({animeOverride:{kitsuId:'manga:111',title:'Book',mediaType:'manga',chapterCount:10}});
+  edit.pendingRead.resolve({exists:()=>true,data:()=>({status:'watching',score:0,watchedEpisodes:2,readingTimeHours:1.25,mediaType:'manga'})});
+  await edit.flush();
+  const field=name=>edit.nodes().find(node=>node.props['aria-label']===name).props;
+  assert.equal(field('Reading hours').value,'1');
+  assert.equal(field('Reading minutes').value,'15');
+  field('Reading minutes').onChange({target:{value:minutes}});
+  if (!minutes) field('Reading hours').onChange({target:{value:''}});
+  edit.render();
+  await edit.saveButton().props.onClick();
+  if (['60','-1','1.5'].includes(minutes)) assert.equal(edit.writes.length,0);
+  else {
+    assert.equal(edit.writes.length,1,'time-only edit stays silent');
+    const log=edit.writes[0].data;
+    assert.equal(log.watchedEpisodes,2);
+    assert.equal(timeFor(log).minutes,minutes ? 60+Number(minutes) : 0);
+    assert.equal(timeFor(publicLibraryEntry(log)).minutes,timeFor(log).minutes);
+  }
+}
+console.log('Manga time entry, validation, clearing, privacy and public totals passed.');
