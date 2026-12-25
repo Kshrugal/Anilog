@@ -31,7 +31,7 @@ const snapshot = (value, id = 'entry') => ({ id, ref: id, exists: () => value !=
 const querySnapshot = entries => ({ docs: entries.map(([id, value]) => snapshot(value, id)), size: entries.length });
 
 test('progress caps, completes once, keeps dates, and handles unknown episode totals', () => {
-  const now = Date.parse('2026-11-16T12:00:00Z');
+  const now = new Date(2026, 10, 16, 12).getTime();
   const next = nextProgress({ watchedEpisodes: 11, totalEpisodes: 12 }, now);
   assert.equal(next.progress, 12);
   assert.equal(next.changes.status, 'completed');
@@ -120,7 +120,7 @@ test('undo reverses completion, preserves legacy dates, and rejects newer edits'
   const result = await fixture.save('v11');
   assert.equal(result.completed, true);
   assert.equal(fixture.entry().status, 'completed');
-  assert.equal(fixture.activities()[0].context, 'read 100% of');
+  assert.equal(fixture.activities()[0].context, 'completed');
   assert.equal(await result.undo(), true);
   assert.equal(fixture.entry().watchedEpisodes, '98');
   assert.equal(fixture.entry().completedAt, '2020-01-01');
@@ -343,4 +343,52 @@ test('quick progress adds a start only on first progress and undo removes it',as
   assert.equal(fixture.entry().startedAt,undefined);
   assert.equal(nextProgress({watchedEpisodes:3,totalEpisodes:4}).changes.startedAt,undefined);
   assert.equal(nextProgress({watchedEpisodes:0,startedAt:'2020-02-01'}).changes.startedAt,undefined);
+});
+
+test('last episode, chapter and VN increment publish just one completion, reversible with Undo', async () => {
+  for (const [id, watchedEpisodes, totalEpisodes] of [['anilist:45',11,12],['manga:45',11,12],['v45',95,0]]) {
+    const fixture = quickProgressFixture({ status:'watching', watchedEpisodes, totalEpisodes });
+    const saved = await fixture.save(id);
+    assert.equal(fixture.entry().status, 'completed');
+    assert.deepEqual(fixture.activities().map(e=>[e.type,e.context,e.audience]), [['status_change','completed','followers']]);
+    assert.equal(await saved.undo(), true);
+    assert.equal(fixture.entry().watchedEpisodes, watchedEpisodes);
+    assert.equal(fixture.activities().length, 0);
+  }
+});
+
+test('reimports preserve artwork, missing dates and notes while updating progress', () => {
+  const previous = { imageUrl:'custom.jpg', completedAt:'2025-12-31', notes:'private', updatedAt:55 };
+  const incoming = { imageUrl:'default.jpg', completedAt:null, notes:'source', watchedEpisodes:7, updatedAt:45 };
+  assert.deepEqual({...previous,...importPayload(incoming,previous)}, {...previous,watchedEpisodes:7,updatedAt:56});
+  assert.equal(importPayload(incoming).imageUrl,'default.jpg');
+});
+
+test('bulk completion respects local dates and known totals, Undo is atomic and rejects later edits', async () => {
+  const bulk = await readFile(new URL('../services/bulk-library.ts', import.meta.url),'utf8');
+  const code = ts.transpile(bulk.replace(/^import .*$/gm,'').replace(/^export /gm,''), {target:ts.ScriptTarget.ES2022});
+  const rows = new Map([['1',{watchedEpisodes:2,totalEpisodes:12}],['manga:1',{watchedEpisodes:5}],['v1',{watchedEpisodes:20}]]);
+  const erase = Symbol();
+  const tx = {
+    get: ref => snapshot(rows.get(ref.id)),
+    update: (ref,patch) => rows.set(ref.id,Object.fromEntries(Object.entries({...rows.get(ref.id),...patch}).filter(([,v])=>v!==erase))),
+  };
+  const module = await import('data:text/javascript;base64,'+Buffer.from(compiled).toString('base64'));
+  const {bulkPatch,updateSelection} = new Function('trackingDay','progressLimit','runTransaction','doc','deleteField','isGameId',code+';return {bulkPatch,updateSelection}')(
+    module.trackingDay,module.progressLimit,(_,cb)=>cb(tx),(_db,_path,id)=>({id}),()=>erase,profile.isGameId);
+  for (const hour of [0,23]) {
+    const date = new Date(2026,11,31,hour,30);
+    assert.equal(bulkPatch('completed',false,{},date).completedAt,'2026-12-31');
+    assert.equal(nextProgress({totalEpisodes:1},+date).changes.completedAt,'2026-12-31');
+  }
+  const complete = () => updateSelection({},'app','owner',[...rows].map(([id,r])=>({id,updatedAt:r.updatedAt})),'completed');
+  const undo = await complete();
+  const progress = () => [...rows.values()].map(r=>r.watchedEpisodes);
+  assert.deepEqual(progress(),[12,5,100]);
+  assert.equal(await undo(),true);
+  assert.deepEqual(progress(),[2,5,20]);
+  const stale = await complete();
+  rows.get('1').updatedAt++;
+  assert.equal(await stale(),false);
+  assert.deepEqual(progress(),[12,5,100]);
 });

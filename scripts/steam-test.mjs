@@ -126,7 +126,7 @@ let steamRows = [{ appId: 1902690, title: 'Fate/Samurai Remnant', minutes: 180 }
 const snap = ref => ({ ref, id: ref.split('/').at(-1), data: () => docs.get(ref), exists: () => docs.has(ref) });
 const store = (ref, payload) => { writes.push(ref); docs.set(ref, { ...docs.get(ref), ...payload }); };
 const browserStore = new Map();
-const service = runInNewContext((await load('steam-history')) + '\n' + (await load('steam-playtime')) + '\n' + (await load('vn-journal')) + '\n' + (await load('steam-sync')) + '\n({ reviewOldImports, outdatedImport, untouchedImport, removeOldImports, readHistory, setHistory, recordHistory, restoreSteamConnection, keepSteamGame, syncSteamGames, steamImportGames, linkSteamNovel, savedNovelChoices, suggestNovels, mergeSteamPlaytime, totalSteamPlaytime });', {
+const service = runInNewContext((await load('tracking')) + '\n' + (await load('steam-history')) + '\n' + (await load('steam-playtime')) + '\n' + (await load('vn-journal')) + '\n' + (await load('steam-sync')) + '\n({ reviewOldImports, outdatedImport, untouchedImport, removeOldImports, readHistory, setHistory, recordHistory, restoreSteamConnection, keepSteamGame, syncSteamGames, steamImportGames, linkSteamNovel, savedNovelChoices, suggestNovels, mergeSteamPlaytime, totalSteamPlaytime });', {
   sharedGameFields:runInNewContext((await load('game-library'))+'\nsharedGameFields'),
   animeGame, localStorage: {getItem:k=>browserStore.get(k),setItem:(k,v)=>browserStore.set(k,v),removeItem:k=>browserStore.delete(k)},
   window:{dispatchEvent(){}}, Event,

@@ -77,10 +77,10 @@ import {
   StarField, ThemeContext, appId, auth,
   AnimeCard, AnimeCardSkeleton, AnimeCarouselSkeleton,
   DeciderModal, exportUserData,
-  fetchMediaDetails, logActivity, normalizeTitle,
+  fetchMediaDetails, normalizeTitle,
 } from "../App";
 import { getAniListAiringSchedule, getAniListDiscovery, getAniListPersonalized, getAniListSeasonal, getAniListUserLists, getPopularAniListTitles, searchAniListTitles, type AniListImportScope } from "../services/anilist";
-import { planImport, importPayload, progressActivityContext, resetBackup } from "../services/tracking";
+import { planImport, importPayload, trackingDay, progressLimit, resetBackup } from "../services/tracking";
 import { progressActivityData, saveQuickProgress } from '../services/quick-progress';
 import { MediaFollowing } from './MediaFollowing';
 import { activityTitle, mediaFollowingId } from '../services/media-following';
@@ -359,8 +359,20 @@ export function HomePage({ library, libraryError, gamesReady, db, userId, userna
     if (globalThis.navigator?.onLine===false) { showToast('Offline. Reconnect before updating titles.', 'error'); return; }
     setBulkBusy(true);
     try {
-      await updateSelection(db, appId, userId, selected, action);
-      showToast(`Updated ${selected.length} ${selected.length === 1 ? 'title' : 'titles'}.`);
+      const undo = await updateSelection(db, appId, userId, selected, action);
+      showToast(`Updated ${selected.length} ${selected.length === 1 ? 'title' : 'titles'}.`, 'success', undo ? {
+        label: 'Undo', userId,
+        run: async () => {
+          try {
+            const restored = await undo();
+            showToast(restored ? 'Changes undone.' : 'A title changed since then. Nothing was undone.', restored ? 'success' : 'error');
+            return true;
+          } catch {
+            showToast('Could not restore your selection. Try Undo again.', 'error');
+            return false;
+          }
+        },
+      } : undefined);
       setSelectedIds([]); setSelectionMode(false);
     } catch (error) {
       console.error(error);
@@ -1675,13 +1687,21 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
             return false;
         }
         if (session?.progress !== undefined && !validVnProgress(session.progress)) return false;
-        const today = new Date().toISOString().slice(0, 10);
-        const starting = status === 'watching' && !['watching', 'reading'].includes(existingData?.status);
-        const finishing = status === 'completed' && existingData?.status !== 'completed';
-        const resolvedStartedAt = startedAt || (starting && !completedAt && !Number(existingData?.watchedEpisodes) ? today : '');
-        const resolvedCompletedAt = completedAt || (finishing ? today : '');
+        const today = trackingDay();
+        const previousProgress = Math.max(0, Math.floor(Number(existingData?.watchedEpisodes) || 0));
+        const limit = progressLimit({ mediaType, totalEpisodes: totalEps });
+        const sessionOnly = Boolean(session && existingData);
+        const progress = session ? session.progress ?? previousProgress : episodes;
+        const bounded = Math.max(0, Math.min(limit || Infinity, Math.floor(Number(progress) || 0)));
+        const requested = sessionOnly ? existingData.status : status;
+        const reachedEnd = limit > 0 && bounded === limit && bounded > previousProgress;
+        const nextStatus = reachedEnd && ['watching', 'reading'].includes(requested) ? 'completed' : requested;
+        const finishing = nextStatus === 'completed' && existingData?.status !== 'completed';
+        const starting = nextStatus === 'watching' && !['watching', 'reading'].includes(existingData?.status);
+        const resolvedStartedAt = sessionOnly ? existingData.startedAt : startedAt || (starting && !completedAt && !previousProgress ? today : '');
+        const resolvedCompletedAt = (sessionOnly ? existingData.completedAt : completedAt) || (finishing ? today : '');
         const datesChanged = resolvedStartedAt !== (existingData?.startedAt || '') || resolvedCompletedAt !== (existingData?.completedAt || '');
-        if ((!session || !existingData) && datesChanged && resolvedStartedAt && resolvedCompletedAt && resolvedCompletedAt < resolvedStartedAt) {
+        if ((!sessionOnly || finishing) && datesChanged && resolvedStartedAt && resolvedCompletedAt && resolvedCompletedAt < resolvedStartedAt) {
             setLogError("The finish date cannot be earlier than the start date.");
             return false;
         }
@@ -1699,14 +1719,14 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
             const docRef = doc(db, `artifacts/${appId}/public/data/users/${userId}/animeList`, String(kitsuId));
             const journalFields = isVn ? vnJournalFields(journalToSave) : {};
             const sessionProgress = session?.progress;
-            const progress = session ? sessionProgress ?? (Number(existingData?.watchedEpisodes) || 0) : episodes;
+            const revision = value => value?.toMillis?.() ?? value;
             const data = {
                 kitsuId: String(kitsuId),
                 title,
                 imageUrl: poster,
                 totalEpisodes: totalEps,
-                status,
-                watchedEpisodes: Math.max(0, Math.min(isVn ? 100 : Number(totalEps) > 0 ? Number(totalEps) : Infinity, Math.floor(Number(progress) || 0))),
+                status: nextStatus,
+                watchedEpisodes: finishing && limit ? limit : bounded,
                 score: Number(score),
                 notes,
                 ...(JSON.stringify(moments)!==JSON.stringify(readMoments(existingData?.moments)) ? {moments} : {}),
@@ -1726,66 +1746,58 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 anilistId: anime.anilistId || anime.attributes?.anilistId || null,
                 durationMinutes: Number(details.episodeLength || anime.durationMinutes || 0),
                 nextAiringEpisode: details.nextAiringEpisode || anime.nextAiringEpisode || null,
-                updatedAt: Date.now(),
+                updatedAt: Math.max(Date.now(), (Number(revision(existingData?.updatedAt)) || 0) + 1),
             };
             // Existing sessions save only journal changes and explicitly entered progress.
             const sessionFields = {
                 ...journalFields,
-                ...(sessionProgress === undefined ? {} : { watchedEpisodes: sessionProgress }),
+                ...(sessionProgress === undefined ? {} : { watchedEpisodes: bounded }),
+                ...(finishing ? { status: nextStatus, completedAt: resolvedCompletedAt } : {}),
                 updatedAt: data.updatedAt,
             };
-            const previousProgress = Math.max(0, Math.floor(Number(existingData?.watchedEpisodes) || 0));
-            const advancingTogether = sessionProgress > previousProgress || (isManga && data.watchedEpisodes > previousProgress);
-            const activities = advancingTogether ? collection(db, `artifacts/${appId}/public/data/activity`) : null;
-            const activityRef = activities ? doc(activities, recentActivityId(doc(activities).id)) : null;
-            
-            if (reading) {
-                const saved = await runTransaction(db, async tx => {
-                    const latest = await tx.get(docRef);
-                    const current = latest.exists() ? latest.data() : null;
-                    const updated = value => value?.toMillis?.() ?? value;
-                    if (Boolean(current) !== Boolean(existingData) || (current?.vnJournal?.revision || 0) !== journalToSave.revision ||
-                        !Object.is(current?.watchedEpisodes, existingData?.watchedEpisodes) ||
-                        updated(current?.updatedAt) !== updated(existingData?.updatedAt)) return false;
-                    tx.set(docRef, session && existingData ? sessionFields : data, { merge: true });
-                    if (activityRef && mediaType !== 'game') tx.set(activityRef, progressActivityData(userId, username, title, kitsuId, poster, mediaType, data.watchedEpisodes, previousProgress));
-                    return true;
-                });
-                if (!saved) {
-                    setLogError("This reading log changed in another tab or device. Reopen it to load the latest version.");
-                    return false;
-                }
-            } else await setDoc(docRef, data, { merge: true });
-
-            if (!existingData && !activityRef) {
-                const activityContext = `added to ${reading && status === 'watching' ? 'reading' : status}`;
-                await logActivity({ userId, username, type: 'add', animeTitle: title, animeKitsuId: kitsuId, animeImageUrl: poster, context: activityContext });
-            } else if (existingData && !session) {
-                if (existingData.status !== status) {
-                     const activityContext = `moved to ${reading && status === 'watching' ? 'reading' : status}`;
-                     await logActivity({ userId, username, type: 'status_change', animeTitle: title, animeKitsuId: kitsuId, animeImageUrl: poster, context: activityContext });
-                }
-                if (Number(existingData.score) !== score && score > 0) {
-                     await logActivity({ userId, username, type: 'rate', animeTitle: title, animeKitsuId: kitsuId, animeImageUrl: poster, context: `rated ${score}/10` });
-                }
-                if (existingData.notes !== notes && notes && shareNoteActivity) {
-                     await logActivity({ userId, username, type: 'note', animeTitle: title, animeKitsuId: kitsuId, animeImageUrl: poster, context: `added a note to`, noteContent: notes });
-                }
-                if (!activityRef && mediaType !== 'game' && data.watchedEpisodes > previousProgress) {
-                     const context = progressActivityContext(mediaType, data.watchedEpisodes, previousProgress);
-                     await logActivity({ userId, username, type: 'progress', animeTitle: title, animeKitsuId: kitsuId, animeImageUrl: poster, context });
-                }
+            // Allocate IDs once. Firestore may retry the transaction.
+            const activity = collection(db, `artifacts/${appId}/public/data/activity`);
+            const events: Record<string, unknown>[] = [];
+            const post = (type: string, context: string) => events.push({
+                userId, username: username || 'AniLog member', type, context, animeTitle: title || 'Title',
+                animeKitsuId: String(kitsuId), animeImageUrl: poster || '', timestamp: serverTimestamp(),
+                ...(type === 'note' ? { noteContent: notes } : { sharedBy: userId, audience: FOLLOWER_ACTIVITY_AUDIENCE }),
+            });
+            const label = reading && nextStatus === 'watching' ? 'reading' : nextStatus;
+            const advancing = data.watchedEpisodes > previousProgress;
+            if (finishing) post(existingData ? 'status_change' : 'add', 'completed');
+            else if (!existingData && !(advancing && (session || isManga))) post('add', 'added to ' + label);
+            else {
+                if (existingData && !session && existingData.status !== nextStatus) post('status_change', 'moved to ' + label);
+                if (advancing && mediaType !== 'game') events.push(progressActivityData(userId, username, title, kitsuId, poster, mediaType, data.watchedEpisodes, previousProgress));
             }
-
-            if ((!session || !existingData) && status === 'completed' && (!existingData || existingData.status !== 'completed')) {
-                if (onComplete) onComplete();
+            if (existingData && !session) {
+                if (Number(existingData.score) !== score && score > 0) post('rate', 'rated ' + score + '/10');
+                if (existingData.notes !== notes && notes && shareNoteActivity) post('note', 'added a note to');
             }
-
+            const posts = events.map(event => ({ ref: doc(activity, recentActivityId(doc(activity).id)), event }));
+            const saved = await runTransaction(db, async tx => {
+                const latest = await tx.get(docRef);
+                const current = latest.exists() ? latest.data() : null;
+                if (Boolean(current) !== Boolean(existingData) ||
+                    (isVn && (current?.vnJournal?.revision || 0) !== journalToSave.revision) ||
+                    !Object.is(current?.watchedEpisodes, existingData?.watchedEpisodes) ||
+                    revision(current?.updatedAt) !== revision(existingData?.updatedAt)) return false;
+                tx.set(docRef, sessionOnly ? sessionFields : data, { merge: true });
+                for (const { ref, event } of posts) tx.set(ref, event);
+                return true;
+            });
+            if (!saved) {
+                setLogError("This log changed in another tab or device. Reopen it to load the latest version.");
+                return false;
+            }
+            if (finishing) onComplete?.();
             if (keepOpen) {
                 const savedData = session && existingData ? { ...existingData, ...sessionFields } : { ...existingData, ...data };
                 setExistingData(savedData);
                 setVnJournal(readVnJournal(savedData));
-                if (sessionProgress !== undefined) setEpisodes(sessionProgress);
+                if (sessionProgress !== undefined) setEpisodes(bounded);
+                if (finishing) { setStatus(nextStatus); setCompletedAt(resolvedCompletedAt); }
                 setJournalDirty(false);
                 setDiscardJournal(false);
             } else closeDetails();

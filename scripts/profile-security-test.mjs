@@ -75,6 +75,7 @@ try {
   const serviceSource = name => readFile(new URL('../services/' + name + '.ts', import.meta.url), 'utf8');
   const loadService = async name => import(moduleUrl((await serviceSource(name))
     .replace("'firebase/firestore'", JSON.stringify(import.meta.resolve('firebase/firestore')))
+    .replace("'./tracking'", JSON.stringify(moduleUrl(await serviceSource('tracking'))))
     .replace("'./profile'", JSON.stringify(moduleUrl(await serviceSource('profile'))))
     .replace('import.meta.env.VITE_DEPLOY_ENV', "'preview'")));
   const { updateSelection } = await loadService('bulk-library');

@@ -30,7 +30,7 @@ import { useGameLogs } from './features/useGameLogs';
 import { usePublicLibrary } from './features/usePublicLibrary';
 import { usePrivateAppearance } from './features/usePrivateAppearance';
 import { useProfileIdentity } from './features/useProfileIdentity';
-import { followedIds, FOLLOWER_ACTIVITY_AUDIENCE, recentActivityId, subscribeCommunityActivity } from './services/community-activity';
+import { followedIds, subscribeCommunityActivity } from './services/community-activity';
 import { activityTitle } from './services/media-following';
 import { ActivityMediaBadge } from './features/ActivityMediaBadge';
 import { ReleaseNotes } from './features/ReleaseNotes';
@@ -356,28 +356,6 @@ export const getGreeting = () => {
   if (hour < 12) return "Good Morning";
   if (hour < 18) return "Good Afternoon";
   return "Good Evening";
-};
-
-export const logActivity = async ({ userId, username, type, animeTitle, animeKitsuId, animeImageUrl, context, noteContent = null }) => {
-  if (!db) return;
-  try {
-    const activity = collection(db, `artifacts/${appId}/public/data/activity`);
-    const trackingUpdate = ['add', 'status_change', 'rate', 'progress'].includes(type);
-    const ref = trackingUpdate ? doc(activity, recentActivityId(doc(activity).id)) : doc(activity);
-    await setDoc(ref, {
-        userId,
-        username: username || 'AniLog member',
-        type,
-        animeTitle: animeTitle || '',
-        animeKitsuId: String(animeKitsuId ?? ''),
-        animeImageUrl: animeImageUrl || '',
-        context,
-        ...(trackingUpdate ? { sharedBy: userId, audience: FOLLOWER_ACTIVITY_AUDIENCE } : { noteContent }),
-        timestamp: serverTimestamp(),
-    });
-  } catch (error) {
-    console.error("Error logging activity:", error);
-  }
 };
 
 export const exportUserData = (list, username, activity = [], extras = {}) => {

@@ -1,9 +1,19 @@
+export function trackingDay(date = new Date()) {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return [date.getFullYear(), pad(date.getMonth() + 1), pad(date.getDate())].join('-');
+}
+
+export function progressLimit(entry: any) {
+  if (entry.mediaType === 'vn' || entry.showType === 'Visual Novel' || /^v[1-9]\d*$/.test(entry.kitsuId || entry.id)) return 100;
+  const total = Number(entry.totalEpisodes || entry.chapterCount || entry.episodeCount || entry.attributes?.chapterCount || entry.attributes?.episodeCount);
+  return Number.isSafeInteger(total) && total > 0 ? total : 0;
+}
+
 export function nextProgress(entry: any, now = Date.now()) {
   const isVn = entry.mediaType === 'vn' || entry.showType === 'Visual Novel';
   const watched = Number(entry.watchedEpisodes);
-  const total = Number(entry.totalEpisodes || entry.chapterCount || entry.episodeCount || entry.attributes?.chapterCount || entry.attributes?.episodeCount);
   const current = Number.isFinite(watched) ? Math.max(0, watched) : 0;
-  const limit = isVn ? 100 : Number.isFinite(total) ? Math.max(0, total) : 0;
+  const limit = progressLimit(entry);
   if (limit && current >= limit) return null;
   const progress = limit ? Math.min(limit, current + (isVn ? 5 : 1)) : current + 1;
   const completed = limit > 0 && progress >= limit;
@@ -13,8 +23,8 @@ export function nextProgress(entry: any, now = Date.now()) {
       watchedEpisodes: progress,
       updatedAt: now,
       ...(!current && !entry.startedAt && !entry.completedAt && !entry.repeatCount
-        ? { startedAt: new Date(now).toISOString().slice(0, 10) } : {}),
-      ...(completed ? { status: 'completed', completedAt: entry.completedAt || new Date(now).toISOString().slice(0, 10) } : {}),
+        ? { startedAt: trackingDay(new Date(now)) } : {}),
+      ...(completed ? { status: 'completed', completedAt: entry.completedAt || trackingDay(new Date(now)) } : {}),
     },
   };
 }
@@ -67,6 +77,13 @@ export function importPayload(entry: any, existing?: any) {
   if (existing) {
     // Overwrite imported tracking fields, never local journal notes or settings.
     delete payload.notes;
+    if (existing.imageUrl) delete payload.imageUrl;
+    for (const field of ['startedAt', 'completedAt']) {
+      if (existing[field] && !payload[field]) delete payload[field];
+    }
+    if (typeof existing.updatedAt === 'number' && typeof payload.updatedAt === 'number') {
+      payload.updatedAt = Math.max(existing.updatedAt + 1, payload.updatedAt);
+    }
   }
   return payload;
 }
