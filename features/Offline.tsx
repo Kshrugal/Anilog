@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type Auth } from 'firebase/auth';
 import { CloudOff, Download, Wifi } from 'lucide-react';
-import { forgetCopy, offlineRows, prepareShell, readCopy, storeCopy, type Copy } from '../services/offline';
+import { browsingCopy, forgetCopy, offlineRows, prepareShell, readCopy, storeCopy, type Copy } from '../services/offline';
 import { profileSearch } from '../services/profile';
 
 function Reader({copy}:{copy:Copy|null}) {
@@ -65,7 +65,12 @@ export function OfflineSettings({uid,library,games,ready}:{uid:string;library:an
   </section>;
 }
 
-export function ConnectionNotice({uid,library,games}:{uid:string;library:any[]|null;games:any[]}) {
+export function ConnectionNotice({uid,library,games}:{uid:string;library:any[]|null;games:any[]|null}) {
+  const recentGames=useRef<{uid:string;rows:Copy['rows']}|null>(null);
+  useEffect(()=>{
+    if (recentGames.current?.uid !== uid) recentGames.current=null;
+    if (uid && games) recentGames.current={uid,rows:offlineRows(games)};
+  },[uid,games]);
   const [state,set]=useState(navigator.onLine?'':'offline');
   const ref=useRef<HTMLDialogElement>(null);
   const [copy,show]=useState<Copy|null>(null);
@@ -82,7 +87,7 @@ export function ConnectionNotice({uid,library,games}:{uid:string;library:any[]|n
       {state==='online'?<><Wifi size={17}/>Back online · Reconnecting to AniLog…</>:<>
         <CloudOff size={17}/>Offline · Wait to save or sync changes.
         {uid && <button className="anilog-control" onClick={()=>{
-          show(library ? {saved:0,rows:offlineRows([...library,...games])}:readCopy(uid));ref.current?.showModal();
+          show(browsingCopy(library,recentGames.current?.uid===uid?recentGames.current.rows:null,readCopy(uid)));ref.current?.showModal();
         }}>Browse offline</button>}
       </>}
     </div>}

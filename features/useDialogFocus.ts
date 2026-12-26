@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react';
 
+const stack: HTMLElement[] = [];
+let originalOverflow = '';
 const focusable = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary, [tabindex="0"]';
 
 export function useDialogFocus<T extends HTMLElement = HTMLDivElement>(onClose: () => void, blocked = false, enabled = true) {
@@ -11,10 +13,33 @@ export function useDialogFocus<T extends HTMLElement = HTMLDivElement>(onClose: 
     const element = dialog.current;
     if (!enabled || !element) return;
     const previousFocus = document.activeElement;
-    const previousOverflow = document.body.style.overflow;
+    if (!stack.length) originalOverflow = document.body.style.overflow;
+    stack.push(element);
     document.body.style.overflow = 'hidden';
-    element.focus({ preventScroll: true });
+    const overlay = element.closest<HTMLElement>('.media-detail-overlay,.pie-overlay') || element.parentElement;
+    const viewport = window.visualViewport;
+    let frame = 0;
+    const fit = () => {
+      if (!viewport || !overlay || viewport.scale !== 1) return;
+      overlay.style.setProperty('--dialog-height', viewport.height+'px');
+      overlay.style.setProperty('--dialog-top', viewport.offsetTop+'px');
+      overlay.toggleAttribute('data-dialog-viewport', true);
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const field = document.activeElement;
+        if (field instanceof HTMLElement && element.contains(field) && field.matches('input,textarea,select')) {
+          const rect = field.getBoundingClientRect();
+          if (rect.bottom > viewport.offsetTop + viewport.height || rect.top < viewport.offsetTop)
+            field.scrollIntoView({block:'nearest',inline:'nearest'});
+        }
+      });
+    };
+    fit();
+    viewport?.addEventListener('resize',fit);
+    viewport?.addEventListener('scroll',fit);
+    if (!element.contains(previousFocus)) element.focus({ preventScroll: true });
     const handleKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || stack.at(-1) !== element) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         if (!dismiss.current.blocked) dismiss.current.onClose();
@@ -32,8 +57,16 @@ export function useDialogFocus<T extends HTMLElement = HTMLDivElement>(onClose: 
     document.addEventListener('keydown', handleKey);
     return () => {
       document.removeEventListener('keydown', handleKey);
-      document.body.style.overflow = previousOverflow;
-      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus({ preventScroll: true });
+      cancelAnimationFrame(frame);
+      viewport?.removeEventListener('resize',fit);
+      viewport?.removeEventListener('scroll',fit);
+      overlay?.removeAttribute('data-dialog-viewport');
+      overlay?.style.removeProperty('--dialog-height');
+      overlay?.style.removeProperty('--dialog-top');
+      const top = stack.at(-1) === element;
+      stack.splice(stack.indexOf(element),1);
+      if (!stack.length) document.body.style.overflow = originalOverflow;
+      if (top && previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus({ preventScroll: true });
     };
   }, [enabled]);
   return dialog;

@@ -566,7 +566,7 @@ export function HomePage({ library, libraryError, gamesReady, db, userId, userna
                 variants={gridVariants}
                 className={viewMode === 'grid' ? "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4 sm:gap-6" : "flex flex-col gap-3"}
             >
-                {loading && Array.from({ length: 10 }).map((_, index) => <AnimeCardSkeleton key={index} />)}
+                {loading && Array.from({ length: 10 }).map((_, index) => <AnimeCardSkeleton key={index} list={viewMode==="list"} />)}
                 {error && <p className="text-red-400 col-span-full text-center py-8 bg-red-900/20 rounded-xl border border-red-900/50">{error}</p>}
                 
                 {!loading && !error && filteredList.length === 0 && (
@@ -2833,8 +2833,8 @@ function LibraryResetPanel({ db, userId, username, onReset, showToast }) {
   );
 }
 
-export function ProfilePage({ library, libraryError, db, userId, username, setUsername, showToast, openUserProfile, steamStatus = null as ReturnType<typeof useSteamConnection> }) {
-  const { theme, viewMode, density, showTrail, showAmbient, backdrop, reduceEffects, solidSurfaces } = useContext(ThemeContext);
+export function ProfilePage({ activeTab, setActiveTab, accountGames, library, libraryError, db, userId, username, setUsername, showToast, openUserProfile, steamStatus = null as ReturnType<typeof useSteamConnection> }) {
+  const { theme, viewMode, density, showTrail, showAmbient, backdrop, reduceEffects, solidSurfaces, setPage } = useContext(ThemeContext);
   const [newUsername, setNewUsername] = useState(username);
   const [activityCursor, setActivityCursor] = useState<QueryDocumentSnapshot | null>(null);
   const [activityData, setActivityData] = useState([]);
@@ -2848,22 +2848,24 @@ export function ProfilePage({ library, libraryError, db, userId, username, setUs
   const [privacyStatus, setPrivacyStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   
   const [profileSelection, setProfileSelection] = useState(null);
-  const [activeTab, setActiveTab] = useState('settings');
   const [settingsParams] = useSearchParams();
   const [settingsSection, setSettingsSection] = useState(() => settingsParams.has('steam') ? 'data' : 'appearance');
   const [dataRequested, setDataRequested] = useState(() => settingsParams.has('steam'));
   useEffect(() => {
-    if (settingsParams.get('section') !== 'steam') return;
+    if (!settingsParams.has('steam') && settingsParams.get('section') !== 'steam') return;
     setActiveTab('settings');
     setSettingsSection('data');
     setDataRequested(true);
     const frame = requestAnimationFrame(() => document.getElementById('steam-settings')?.scrollIntoView({ block: 'center' }));
     return () => cancelAnimationFrame(frame);
-  }, [settingsParams]);
+  }, [settingsParams, setActiveTab]);
   const [activityError, setActivityError] = useState(false);
   const [nameSaving, setNameSaving] = useState(false);
   const namePending = useRef(false);
-  const openTab = setActiveTab;
+  const openTab = (tab: string) => {
+    if (tab === 'statistics') setPage('stats');
+    else setActiveTab(tab);
+  };
 
   useEffect(() => {
       if(!db || !userId) return;
@@ -2915,7 +2917,6 @@ export function ProfilePage({ library, libraryError, db, userId, username, setUs
     finally { namePending.current = false; setNameSaving(false); }
   };
 
-  const accountGames = useGameLogs(db, appId, ['overview', 'statistics', 'journal'].includes(activeTab) ? userId : null);
   const accountEntriesWithHidden = useMemo(() => [...myList, ...accountGames.entries], [myList, accountGames.entries]);
   const accountEntries = useMemo(() => accountEntriesWithHidden.filter(entry => !entry.hiddenFromStats), [accountEntriesWithHidden]);
   const { catalogue, state: runtimeState } = useFranchiseCatalogue(activeTab === 'overview' ? accountEntries : []);
@@ -2965,9 +2966,8 @@ export function ProfilePage({ library, libraryError, db, userId, username, setUs
       {activeTab !== 'settings' && accountLoading && <p role="status" className="text-sm text-gray-400">Loading account data…</p>}
       {accountGames.loading && <p role="status">Loading games…</p>}
       {accountGames.unavailable && <p role="status">Game data is unavailable. Totals exclude games.</p>}
-      {activeTab === 'statistics' && !accountLoading && !accountGames.loading && !accountDataError && <AnalyticsDashboard onChangeGroup={(items, change) => updateFranchise(db, appId, userId, items, change)} key={userId} entries={accountEntriesWithHidden} userId={userId} onSelect={setProfileSelection} />}
       {profileSelection && isGameId(profileMediaId(profileSelection)) ? <GameDetails game={gameTitle(profileMediaId(profileSelection), profileSelection.title)} {...{ db, appId, uid: userId, username }} onClose={() => setProfileSelection(null)} onSaved={() => setProfileSelection(null)} /> : profileSelection && <TitleStack key={profileSelection.kitsuId || profileSelection.id} anime={profileSelection} onClose={() => setProfileSelection(null)} db={db} userId={userId} ownerId={userId} username={username} />}
-      {activeTab === 'overview' && !accountLoading && !accountGames.loading && !accountDataError && <section className="border-b border-white/10 pb-6"><div className="flex items-center justify-between gap-4 mb-4"><h3 className="text-lg font-semibold">Library activity</h3><button onClick={() => openTab('statistics')} className="text-sm text-cyan-200 hover:text-white">View statistics</button></div><div className="grid grid-cols-2 sm:grid-cols-5 gap-3">{Object.entries(stats.statuses).map(([status, count]) => <div key={status} className="border-l-2 border-cyan-300/40 pl-3"><p className="text-2xl font-semibold">{count}</p><p className="text-xs text-gray-400 capitalize">{status === 'watching' ? 'In progress' : status}</p></div>)}</div><div className="mt-5 flex flex-wrap gap-3">{profileLibrary(accountEntries, 'all', 'watching').items.map(entry => <button key={entry.kitsuId || entry.id} onClick={() => setProfileSelection(entry)} className="flex items-center gap-3 text-left min-w-0 max-w-full">{entry.imageUrl && <img src={entry.imageUrl} alt="" className="w-10 h-14 object-cover rounded" />}<span className="text-sm break-words">{entry.title}</span></button>)}</div></section>}
+      {activeTab === 'overview' && !accountLoading && !accountGames.loading && !accountDataError && <section className="border-b border-white/10 pb-6"><div className="flex items-center justify-between gap-4 mb-4"><h3 className="text-lg font-semibold">Library activity</h3><button onClick={() => openTab('statistics')} className="anilog-control">View statistics</button></div><div className="grid grid-cols-2 sm:grid-cols-5 gap-3">{Object.entries(stats.statuses).map(([status, count]) => <div key={status} className="border-l-2 border-cyan-300/40 pl-3"><p className="text-2xl font-semibold">{count}</p><p className="text-xs text-gray-400 capitalize">{status === 'watching' ? 'In progress' : status}</p></div>)}</div><div className="mt-5 flex flex-wrap gap-3">{profileLibrary(accountEntries, 'all', 'watching').items.map(entry => <button key={entry.kitsuId || entry.id} onClick={() => setProfileSelection(entry)} className="flex items-center gap-3 text-left min-w-0 max-w-full">{entry.imageUrl && <img src={entry.imageUrl} alt="" className="w-10 h-14 object-cover rounded" />}<span className="text-sm break-words">{entry.title}</span></button>)}</div></section>}
       
       {activeTab === 'overview' && !accountLoading && !accountGames.loading && !accountDataError && (
           <div className="anilog-stats space-y-4">
@@ -3072,6 +3072,7 @@ export function UserProfilePage({ retryLibrary = undefined, ownerLibrary = null 
     const [selectedAnimeData, setSelectedAnimeData] = useState(null);
     const [selectedOwnerId, setSelectedOwnerId] = useState(null);
     const [mediaFilter, setMediaFilter] = useState('all');
+    const [progressMedium, setProgressMedium] = useState('all');
     const [sort, setSort] = useState('updated');
     const [viewMode, setViewMode] = useState('grid');
     const [loadError, setLoadError] = useState('');
@@ -3098,7 +3099,7 @@ export function UserProfilePage({ retryLibrary = undefined, ownerLibrary = null 
       loadedTarget?.targetUid === targetUid && !loading && !libraryPrivate && !loadError;
     const visibleGames = useGameLogs(db, appId, readSharedGames ? targetUid : null, true);
     const gamesPending = readSharedGames && visibleGames.loading;
-    const gameEntries = visitor ? (readSharedGames ? visibleGames.entries : []) : gameLogs;
+    const gameEntries = useMemo(() => visitor ? (readSharedGames ? visibleGames.entries : []) : gameLogs, [visitor, readSharedGames, visibleGames.entries, gameLogs]);
     const profileEntries = useMemo(() => [...list, ...gameEntries], [list, gameEntries]);
     const canCompare = !readOnly && Boolean(currentUserId) && targetUid !== currentUserId && !libraryPrivate && !loadError;
     const compareOpen = tab === 'compare' && canCompare;
@@ -3130,40 +3131,70 @@ export function UserProfilePage({ retryLibrary = undefined, ownerLibrary = null 
         setIsFriend(false);
         setSelectedAnimeData(null);
         setSelectedOwnerId(null);
-        setCompareGroup(null);
-        setTab('overview');
-        setStatus('all');
-        setMediaFilter('all');
-        setSearchQuery('');
-        setSort('updated');
-        setViewMode('grid');
         if (!targetUid) return;
-        const fetchData = async () => {
-            try {
-                const friendUserSnap = await getDocFromServer(doc(db, `artifacts/${appId}/public/data/users/${targetUid}`));
-                if (!isMounted) return;
-                const audience = getLibraryVisibility(friendUserSnap.data());
-                setTargetLibraryPublic(audience === 'public');
-                const targetIsPrivate = visitor && (!friendUserSnap.exists() || audience === 'private'
-                    || (audience === 'friends' && (readOnly || visitorPreview || !currentUserId)));
-                setLibraryPrivate(targetIsPrivate);
-                if (visitor && !targetIsPrivate) {
-                    const friendSnap = await getDocsFromServer(collection(db, `artifacts/${appId}/public/data/users/${targetUid}/publicLibrary`));
-                    if (isMounted) {
-                        const friendData = friendSnap.docs.map(d => profileEntry({...d.data(), id: d.id}));
-                        setList(friendData);
-                    }
-                }
-            } catch (e) {
-                if (isMounted) {
-                    if (visitor && (e as { code?: string }).code === 'permission-denied') setLibraryPrivate(true);
-                    else setLoadError('Unable to load this library. Please try again.');
-                }
-            } finally {
-                if (isMounted) setLoading(false);
-            }
+        let stopLibrary: (() => void) | undefined;
+        let generation = 0;
+        let audience: string | undefined;
+        const clearLibrary = () => {
+            generation++;
+            stopLibrary?.();
+            stopLibrary = undefined;
+            setList([]);
+            setSelectedAnimeData(null);
+            setCompareGroup(null);
         };
-        fetchData();
+        const unavailable = (error: {code?:string}) => {
+            if (!isMounted) return;
+            clearLibrary();
+            setLoading(false);
+            if (error.code === 'permission-denied') setLibraryPrivate(true);
+            else setLoadError('Unable to load this library. Please try again.');
+        };
+        const base = `artifacts/${appId}/public/data/users/${targetUid}`;
+        // Only the public projection may enter a visitor view, including self-preview.
+        const stopProfile = visitor ? onSnapshot(doc(db,base), {includeMetadataChanges:true}, profile => {
+            if (!isMounted) return;
+            if (profile.metadata.fromCache || profile.metadata.hasPendingWrites) {
+                audience = undefined;
+                clearLibrary();
+                setLoading(true);
+                return;
+            }
+            const next = profile.exists() ? getLibraryVisibility(profile.data()) : 'private';
+            if (next === audience) return;
+            audience = next;
+            clearLibrary();
+            setLoadError('');
+            setTargetLibraryPublic(next === 'public');
+            const restricted = next === 'private' || (next === 'friends' && (readOnly || visitorPreview || !currentUserId));
+            setLibraryPrivate(restricted);
+            setLoading(!restricted);
+            if (restricted) return;
+            const token = generation;
+            let ready = false;
+            stopLibrary = onSnapshot(collection(db,base+'/publicLibrary'), {includeMetadataChanges:true}, snapshot => {
+                if (!isMounted || token !== generation) return;
+                if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) {
+                    ready = false;
+                    setList([]);
+                    setSelectedAnimeData(null);
+                    setLoading(true);
+                    return;
+                }
+                if (ready && !snapshot.docChanges().length) return;
+                ready = true;
+                setList(snapshot.docs.map(d => profileEntry({...d.data(), id:d.id})));
+                setLoading(false);
+            }, error => { if (token === generation) unavailable(error); });
+        }, unavailable) : undefined;
+        if (!visitor) {
+            getDocFromServer(doc(db,base)).then(profile => {
+                if (isMounted) {
+                    setTargetLibraryPublic(getLibraryVisibility(profile.data()) === 'public');
+                    setLoading(false);
+                }
+            }).catch(unavailable);
+        }
         if (!visitor) {
           const activityQ = query(collection(db, `artifacts/${appId}/public/data/activity`), where('userId', '==', targetUid), orderBy('timestamp', 'desc'), limit(20));
           getDocs(activityQ).then(snapshot => {
@@ -3180,8 +3211,19 @@ export function UserProfilePage({ retryLibrary = undefined, ownerLibrary = null 
                 if (isMounted) setIsFriend((snapshot.data()?.friends || []).some(friend => (friend.uid || friend) === targetUid));
             }).catch(error => console.error('Unable to load following', error));
         }
-        return () => { isMounted = false; };
+        return () => { isMounted = false; stopLibrary?.(); stopProfile?.(); };
     }, [db, targetUid, currentUserId, readOnly, refresh, visitorPreview, visitor]);
+
+    // A refresh should not reset the current filters or layout.
+    useEffect(() => {
+        setTab('overview');
+        setStatus('all');
+        setMediaFilter('all');
+        setProgressMedium('all');
+        setSearchQuery('');
+        setSort('updated');
+        setViewMode('grid');
+    }, [targetUid, currentUserId, readOnly, visitorPreview]);
 
     const openEntry = (entry) => {
         const id = profileMediaId(entry);
@@ -3251,7 +3293,7 @@ export function UserProfilePage({ retryLibrary = undefined, ownerLibrary = null 
     const batch=useLibraryBatch(JSON.stringify([targetUid,mediaFilter,status,searchQuery,sort,viewMode]));
     const profileGame = visitor && selectedAnimeData ? gameEntries.find(game => game.id === profileMediaId(selectedAnimeData)) : undefined;
     const statusLabel = (value) => value === 'watching' ? (mediaFilter === 'anime' ? 'Watching' : mediaFilter === 'all' ? 'In progress' : mediaFilter === 'game' ? 'Playing' : 'Reading') : value === 'all' ? 'All statuses' : value;
-    const openLibrary = (media = 'all', nextStatus = 'all') => { setMediaFilter(media); setStatus(nextStatus); setSearchQuery(''); setSort('updated'); setTab('library'); };
+    const openLibrary = (media = 'all', nextStatus = 'all') => { setMediaFilter(media); setStatus(nextStatus); setSearchQuery(''); setTab('library'); };
 
     if(!targetUser) return null;
     if (loadedTarget?.targetUid !== targetUid || loadedTarget?.currentUserId !== currentUserId || loadedTarget?.readOnly !== readOnly || Boolean(loadedTarget?.visitorPreview) !== visitorPreview) return <div role="status" className="mx-auto max-w-5xl pt-6 text-gray-500">Loading profile...</div>;
@@ -3271,7 +3313,7 @@ export function UserProfilePage({ retryLibrary = undefined, ownerLibrary = null 
     {tab === 'overview' && <div className="flex flex-col gap-9">
       {identity.modules.map(module => <React.Fragment key={module}>
       {module === 'bio' && identity.modules[0] !== 'bio' && identity.bio && <section className="profile-reordered-bio"><h2 className="text-lg font-semibold mb-3">About</h2><ProfileBio text={identity.bio} /></section>}
-      {module === 'progress' && (loading || gamesPending ? <p role="status" className="py-12 text-gray-400">Loading profile...</p> : !loadError && !libraryPrivate && <PublicProfileOverview entries={combinedLibrary} stats={stats} onSelect={openEntry} onLibrary={openLibrary} onStats={() => setTab('stats')} />)}
+      {module === 'progress' && (loading || gamesPending ? <p role="status" className="py-12 text-gray-400">Loading profile...</p> : !loadError && !libraryPrivate && <PublicProfileOverview media={progressMedium} setMedia={setProgressMedium} entries={combinedLibrary} stats={stats} onSelect={openEntry} onLibrary={openLibrary} onStats={() => setTab('stats')} />)}
       {(['anime', 'vn', 'characters']).includes(module) && <IdentityShowcase compare={visitor && !visitorPreview ? myCharacters : undefined} kind={module as 'anime' | 'vn' | 'characters'} identity={identity} />}
       {!visitor && module === 'activity' && <div className="grid lg:grid-cols-2 gap-8 border-t border-white/10 pt-7">
         <section className="min-w-0"><h2 className="text-lg font-semibold mb-4">Recent activity</h2>
@@ -3296,16 +3338,16 @@ export function UserProfilePage({ retryLibrary = undefined, ownerLibrary = null 
     </div>}
     {tab === "library" && !libraryPrivate && (
                 <div className="space-y-4">
-                    <div className="flex flex-wrap items-center gap-3">
+                    <div className="profile-library-tools">
                         <div role="group" aria-label="Media type" className="anilog-segments">{[{ id: 'all', label: 'All media' }, { id: 'anime', label: 'Anime' }, { id: 'manga', label: 'Manga' }, { id: 'vn', label: 'Visual novels' }, { id: 'game', label: 'Games' }].map(option => <button key={option.id} aria-pressed={mediaFilter === option.id} onClick={() => setMediaFilter(option.id)}>{option.label}</button>)}</div>
                         <div className="anilog-search-field flex-[1_1_12rem]"><SearchIcon size={16} aria-hidden="true" /><input aria-label="Search profile library" value={searchQuery} onChange={event => setSearchQuery(event.target.value)} placeholder="Search library..." className="anilog-control" /></div>
                         <select aria-label="Sort library" value={sort} onChange={event => setSort(event.target.value)} className="anilog-control"><option value="updated">Recently updated</option><option value="title">Title</option><option value="score">Highest score</option></select>
                         <div className="anilog-segments" role="group" aria-label="Profile library layout">{[{ id: 'grid', Icon: ViewGridIcon }, { id: 'list', Icon: ViewListIcon }].map(({ id, Icon }) => <button key={id} onClick={() => setViewMode(id)} aria-label={`${id} view`} title={`${id === 'grid' ? 'Grid' : 'List'} view`} aria-pressed={viewMode === id}><Icon size={18} /></button>)}</div>
                     </div>
-                    <div className="flex flex-wrap gap-2 border-b border-white/5 pb-4">{PROFILE_STATUSES.map(value => <button key={value} onClick={() => setStatus(value)} aria-pressed={status === value} className="anilog-segment capitalize">{statusLabel(value)} <span className="ml-1 opacity-70">{counts[value]}</span></button>)}</div>
+                    <div className="profile-statuses flex flex-wrap gap-2 border-b border-white/5 pb-4">{PROFILE_STATUSES.map(value => <button key={value} onClick={() => setStatus(value)} aria-pressed={status === value} className="anilog-segment capitalize">{statusLabel(value)} <span className="ml-1 opacity-70">{counts[value]}</span></button>)}</div>
                     <p className="text-xs text-gray-500" aria-live="polite">{filtered.length} {filtered.length === 1 ? 'title' : 'titles'}</p>
                     <div className={viewMode === 'grid' ? 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 sm:gap-6' : 'space-y-2'}>
-                        {loading && <p className="text-gray-500 col-span-full">Loading library...</p>}
+                        {loading && <><span role="status" className="sr-only">Loading library…</span>{Array.from({length:6},(_,i)=><AnimeCardSkeleton key={i} list={viewMode==='list'} />)}</>}
                         {!loading && filtered.slice(0,batch.limit).map(a => <div key={a.id} className="min-w-0">
                             <AnimeCard anime={a} onCardClick={() => openEntry(a)} viewMode={viewMode} catalogueMeta={a.mediaType === 'game' ? { mediaLabel: 'Game' } : undefined} />
                             {a.mediaType !== 'game' && (profileIsVn(a) ? !(Number(a.watchedEpisodes) > 0) : !(Number(a.totalEpisodes || a.episodeCount || a.attributes?.episodeCount || (profileMediaType(a) === 'manga' && a.watchedEpisodes)) > 0)) && <p className="mt-1 px-1 text-xs text-gray-400">{profileProgress(a)}</p>}

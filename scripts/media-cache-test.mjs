@@ -95,7 +95,7 @@ const cleanup = () => { cleanups.forEach(stop => stop?.()); cleanups = []; };
 const notifications = vm.createContext({
   React: { createElement: () => null }, motion: { aside: 'aside' }, ActivityTime:'time', BellIcon: 'bell', CloseIcon: 'close',
   useState: initial => [initial, () => {}], useEffect: effect => { cleanups.push(effect()); },
-  followedIds: friends => friends, useCommunityPortraits: () => ({}),
+  useDialogFocus:()=>({current:null}), followedIds: friends => friends, useCommunityPortraits: () => ({}),
   subscribeCommunityActivity: () => { subscriptions++; return () => { unsubscribed++; }; },
   doc: () => ({}), appId: 'test',
   onSnapshot: (_,next) => {

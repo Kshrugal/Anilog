@@ -208,8 +208,8 @@ test('offline copies are opt-in, account-scoped and limited to display fields',a
   const store=new Map();
   const storage={getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)};
   const code=await readFile(new URL('../services/offline.ts',import.meta.url),'utf8');
-  const {readCopy,storeCopy,forgetCopy}=new Function('localStorage','profileEntry','profileProgress',
-    compile(code.replace(/^import .*$/gm,'').replace(/^export /gm,''))+';return {readCopy,storeCopy,forgetCopy};')(storage,profile.profileEntry,profile.profileProgress);
+  const {readCopy,storeCopy,forgetCopy,browsingCopy}=new Function('localStorage','profileEntry','profileProgress',
+    compile(code.replace(/^import .*$/gm,'').replace(/^export /gm,''))+';return {readCopy,storeCopy,forgetCopy,browsingCopy};')(storage,profile.profileEntry,profile.profileProgress);
   assert.equal(readCopy('a'),null);
   storeCopy('a',[
     {id:'v3',title:'Story',watchedEpisodes:80,status:'reading',notes:'private',vnJournal:{},moments:['private'],personalTags:['private']},
@@ -219,6 +219,11 @@ test('offline copies are opt-in, account-scoped and limited to display fields',a
   ]);
   assert.equal(readCopy('b'),null);
   const rows=readCopy('a').rows;
+  assert.deepEqual(browsingCopy([],null,readCopy('a')).rows,[rows[0]]);
+  assert.deepEqual(browsingCopy([],[],readCopy('a')).rows,[]);
+  assert.deepEqual(browsingCopy(null,[],readCopy('a')).rows,[rows[1]]);
+  assert.deepEqual(browsingCopy([], [rows[0]], null).rows,[rows[0]]);
+  assert.equal(browsingCopy(null,null,readCopy('b')),null);
   assert.deepEqual(rows.map(r=>r.progress),['2h played','80% read']);
   assert.deepEqual(Object.keys(rows[1]).sort(),['medium','progress','score','status','title']);
   assert.doesNotMatch(JSON.stringify(rows),/private|Linked|Hidden/);

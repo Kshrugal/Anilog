@@ -55,8 +55,7 @@ export function PublicProfileHeader({ name, entries, stats, privateLibrary, load
   </header>;
 }
 
-export function PublicProfileOverview({ entries, stats, onSelect, onLibrary, onStats }) {
-  const [media, setMedia] = useState('all');
+export function PublicProfileOverview({ entries, stats, onSelect, onLibrary, onStats, media = 'all', setMedia = undefined }) {
   const active = profileLibrary(entries, media, 'watching').items;
   const totals = profileLibrary(entries,'all','all','','none').counts;
   const animeCount = entries.filter(e => profileMediaType(e) === 'anime').length;
@@ -65,8 +64,8 @@ export function PublicProfileOverview({ entries, stats, onSelect, onLibrary, onS
   const gamesCount = entries.length - animeCount - mangaCount - vnCount;
   return <div className="grid lg:grid-cols-[minmax(0,1fr)_16rem] gap-8 lg:gap-10">
     <section className="min-w-0">
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-4"><h2 className="text-xl font-semibold">In progress</h2><button onClick={() => onLibrary('all', 'watching')} className="flex items-center gap-1 text-xs text-cyan-300 py-2">View all<ArrowUpRight size={14} /></button></div>
-      <div className="mb-5 flex flex-wrap gap-1 border-b border-white/10">{[['all', 'All'], ['anime', 'Watching'], ['vn', 'Reading VNs'], ['manga', 'Reading manga'], ['game', 'Playing']].map(([value, label]) => <button key={value} aria-pressed={media === value} onClick={() => setMedia(value)} className={`px-3 py-2.5 text-xs font-medium border-b-2 ${media === value ? 'border-white text-white' : 'border-transparent text-gray-500 hover:text-white'}`}>{label} <span className="ml-1 text-gray-500">{profileLibrary(entries, value, 'watching','','none').items.length}</span></button>)}</div>
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4"><h2 className="text-xl font-semibold">In progress</h2><button onClick={() => onLibrary(media, 'watching')} className="flex items-center gap-1 text-xs text-cyan-300 py-2">View all<ArrowUpRight size={14} /></button></div>
+      <div className="profile-progress-media mb-5 flex flex-wrap gap-1 border-b border-white/10">{[['all', 'All'], ['anime', 'Watching'], ['vn', 'Reading VNs'], ['manga', 'Reading manga'], ['game', 'Playing']].map(([value, label]) => <button key={value} aria-pressed={media === value} onClick={() => setMedia?.(value)} className={`px-3 py-2.5 text-xs font-medium border-b-2 ${media === value ? 'border-white text-white' : 'border-transparent text-gray-500 hover:text-white'}`}>{label} <span className="ml-1 text-gray-500">{profileLibrary(entries, value, 'watching','','none').items.length}</span></button>)}</div>
       <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">{active.slice(0, 8).map(entry => <div key={entry.id} className="min-w-0"><AnimeCard anime={entry} onCardClick={() => onSelect(entry)} viewMode="grid" catalogueMeta={entry.mediaType === 'game' ? { mediaLabel: 'Game' } : undefined} /><p className="text-xs text-cyan-200/70 mt-2">{entry.mediaType === 'game' ? (entry.status === 'replaying' ? 'Replaying' : 'Playing') : profileMediaType(entry) === 'anime' ? 'Watching' : 'Reading'}</p>{entry.mediaType !== 'game' && (profileIsVn(entry) ? !(Number(entry.watchedEpisodes) > 0) : !Number(entry.totalEpisodes || entry.episodeCount || (profileMediaType(entry) === 'manga' && entry.watchedEpisodes))) && <p className="text-xs text-gray-500 mt-1">{profileProgress(entry)}</p>}</div>)}</div>
       {!active.length && <div className="py-12 border-y border-white/5 text-gray-500 text-sm">No {media === 'vn' ? 'novels being read' : media === 'manga' ? 'manga being read' : media === 'anime' ? 'anime being watched' : media === 'game' ? 'games being played' : 'titles in progress'}.</div>}
     </section>

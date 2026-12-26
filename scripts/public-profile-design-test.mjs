@@ -230,3 +230,13 @@ test('visitor profile, owner preview and header count the same verified anime on
   assert.match(preview,/data-counted-minutes="363"/);
   assert.match(preview,/Visitors will see it once sharing is enabled/);
 });
+
+test('View all keeps the in-progress medium selected on a profile', () => {
+  for (const media of ['all','anime','manga','vn','game']) {
+    const calls = [];
+    const tree = ui.PublicProfileOverview({entries, stats, media, onLibrary:(...args)=>calls.push(args)});
+    const button = walk(tree).find(n=>n.type==='button' && String(n.props.children?.[0]).includes('View all'));
+    button.props.onClick();
+    assert.deepEqual(calls, [[media,'watching']]);
+  }
+});

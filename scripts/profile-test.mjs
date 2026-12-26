@@ -94,9 +94,11 @@ function boundary(overrides = {}) {
     doc: (_db, path) => path, collection: (_db, path) => path, query: path => path, where: () => {}, orderBy: () => {}, limit: () => {},
     getDoc: async path => { reads.push(path); return snapshot({ libraryPublic: true }); },
     getDocs: async path => { reads.push(path); if (path.endsWith('/activity')) throw new Error('Missing composite index'); return { docs: [{ id: 'v1', data: () => ({ title: 'Saved', status: 'reading' }) }] }; },
-    onSnapshot: (path, _options, receive) => {
-      reads.push(path);
-      receive({ metadata: { fromCache: false, hasPendingWrites: false }, docs: [{ id: 'v1', data: () => ({ title: 'Saved', status: 'reading' }) }] });
+    onSnapshot: (path, _options, receive, fail) => {
+      const load = path.endsWith('/publicLibrary')
+        ? overrides.getDocsFromServer ?? overrides.getDocs ?? bindings.getDocs
+        : overrides.getDoc ?? bindings.getDoc;
+      load(path).then(value=>receive({...value,metadata:{fromCache:false,hasPendingWrites:false}}),fail);
       return () => {};
     },
     console: { error() {} }, showToast() {},
@@ -193,6 +195,7 @@ test('comparison reuses the owner snapshot only when requested; canceled target 
   let resolve;
   const stale = boundary({ getDoc: () => new Promise(done => { resolve = done; }), readOnly: true });
   const cleanup = evaluate(effects[0].expression.arguments[0], stale.bindings)();
+  evaluate(effects[1].expression.arguments[0], stale.bindings)();
   cleanup();
   resolve(snapshot({}));
   await flush();
@@ -313,4 +316,41 @@ test('recommendations require a visible, unmatched high score and keep adaptatio
   assert.deepEqual(result.picks.map(e=>e.id),['game:steam:410','manga:20']);
   assert.equal(result.titles.length,1);
   assert.equal(result.meanGap,null);
+});
+
+test('live visitor library rejects cached updates and clears rows on revocation', () => {
+  const streams = [];
+  const {state, bindings} = boundary({readOnly:true, onSnapshot:(path, _options, next, fail) => {
+    const sub = {path, next, fail, closed:false};
+    streams.push(sub);
+    return () => { sub.closed = true; };
+  }});
+  const stop = evaluate(effects[0].expression.arguments[0], bindings)();
+  const profile = (libraryVisibility, fromCache=false) =>
+    streams[0].next({...snapshot({libraryVisibility}), metadata:{fromCache}});
+  const rows = (score, fromCache=false) => ({
+    metadata:{fromCache}, docs:[{id:'v1', data:()=>({title:'Book',score})}], docChanges:()=>[{}],
+  });
+  profile('public', true);
+  assert.equal(streams.length, 1);
+  profile('public');
+  profile('public');
+  assert.equal(streams.length, 2);
+  const first = streams[1];
+  first.next(rows(6,true));
+  assert.deepEqual(state.setList, []);
+  first.next(rows(6));
+  first.next(rows(9));
+  assert.equal(state.setList[0].score, 9);
+  profile('private');
+  assert.ok(first.closed);
+  first.next(rows(4));
+  assert.equal(state.setLibraryPrivate, true);
+  assert.deepEqual(state.setList, []);
+  profile('public');
+  streams[2].next(rows(7));
+  streams[2].fail({code:'permission-denied'});
+  assert.deepEqual(state.setList, []);
+  stop();
+  assert.ok(streams.every(s=>s.closed));
 });

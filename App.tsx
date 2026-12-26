@@ -594,12 +594,13 @@ class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundarySta
 // --- SVG Icons ---
 // Manual SVG icons removed in favor of lucide-react imports.
 
-export function AnimeCardSkeleton() {
+export function AnimeCardSkeleton({ list = false } = {}) {
+  if (list) return <div aria-hidden="true" className="anilog-surface skeleton-line animate-pulse"><i/><div><i/><i/></div></div>;
   return (
-    <div className="animate-pulse flex flex-col space-y-2">
+    <div aria-hidden="true" className="animate-pulse flex min-w-0 flex-col space-y-2">
       <div className="bg-white/5 rounded-xl aspect-[2/3] w-full border border-white/5"></div>
       <div className="h-4 bg-white/5 rounded w-3/4"></div>
-      <div className="h-3 bg-white/5 rounded w-1/2"></div>
+      <div className="h-3 bg-white/5 rounded w-1/2 mb-4"></div>
     </div>
   );
 }
@@ -745,7 +746,7 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
                     <button 
                         type="button"
                         aria-label={incrementLabel}
-                        disabled={incrementPending}
+                        disabled={incrementPending} aria-busy={incrementPending}
                         onClick={(e) => { e.stopPropagation(); onQuickIncrement(); }}
                         className={`h-11 w-11 shrink-0 flex items-center justify-center rounded-full bg-white/10 hover:bg-white/20 text-white transition-colors opacity-100 [@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 disabled:opacity-50 disabled:cursor-wait ${theme.accentText} z-10`}
                         title={incrementLabel}
@@ -810,7 +811,7 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
                          <button 
                             type="button"
                             aria-label={incrementLabel}
-                            disabled={incrementPending}
+                            disabled={incrementPending} aria-busy={incrementPending}
                             title={incrementLabel}
                             onClick={(e) => { e.stopPropagation(); onQuickIncrement(); }}
                             className={`w-12 h-12 rounded-full bg-black/80 flex items-center justify-center text-white hover:bg-slate-800 transition-colors border border-white/20 shadow-xl disabled:opacity-50 disabled:cursor-wait ${theme.accentText}`}
@@ -827,7 +828,7 @@ export function AnimeCard({ anime, onCardClick, onQuickIncrement = undefined, in
                 )}
             </motion.div>
             
-            <h3 className="h-9 font-bold text-sm text-gray-200 line-clamp-2 leading-tight group-hover:text-white transition-colors">{title}</h3>
+            <h3 className="poster-title font-bold text-sm text-gray-200 line-clamp-2 group-hover:text-white transition-colors">{title}</h3>
             {catalogueMeta?.subtitle && <p className="mt-1 min-h-4 truncate text-xs tabular-nums text-gray-400">{catalogueMeta.subtitle}</p>}
             {kind === 'game' ? (status && <p className="mt-1 text-xs text-gray-400">{profileProgress(anime)}</p>) : isVn ? (
                 progress > 0 && <p className="text-[10px] font-bold text-gray-500 mt-1 uppercase tracking-wider">{progress}% READ</p>
@@ -923,7 +924,7 @@ function CommandPalette({ isOpen, onClose, setPage, setThemeId, userId, library,
     if (!isOpen) return null;
 
     return (
-        <div className="anilog-scrim fixed inset-0 z-[999] flex items-start justify-center px-4 pt-[20vh]" onClick={onClose}>
+        <div className="anilog-scrim quick-search-overlay fixed inset-0 z-[999] flex items-start justify-center px-4" onClick={onClose}>
             <motion.div 
                 initial={{ opacity: 0, y: -6 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -1006,12 +1007,12 @@ export function DeciderModal({ list, onClose, onSelect }) {
     }, [list, reduceEffects, onClose]);
 
     return (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/90 backdrop-blur-xl p-4" onClick={onClose}>
+        <div className="anilog-scrim fixed inset-0 z-[100] flex items-center justify-center p-4" onClick={onClose}>
              <motion.div 
                 ref={dialog} role="dialog" aria-modal="true" aria-label="Pick a planned title" tabIndex={-1}
                 initial={{ scale: 0.98, opacity: 0 }}
                 animate={{ scale: 1, opacity: 1 }}
-                className="w-full max-w-md bg-zinc-950/85 backdrop-blur-xl border border-white/10 rounded-3xl p-8 text-center shadow-2xl max-h-[90dvh] overflow-y-auto relative"
+                className="anilog-glass w-full max-w-md rounded-3xl p-5 sm:p-8 text-center max-h-[90dvh] overflow-y-auto relative"
                 onClick={e => e.stopPropagation()}
              >
                  <div className="absolute top-0 left-0 w-full h-2 bg-gradient-to-r from-blue-500 via-purple-500 to-pink-500 animate-pulse" />
@@ -1079,13 +1080,15 @@ const ProfilePage = lazy(() => loadPages().then(module => ({ default: module.Pro
 const UserProfilePage = lazy(() => loadPages().then(module => ({ default: module.UserProfilePage })));
 
 function PageLoadingFallback() {
-  return <div className="py-24 text-center text-gray-500">Loading page…</div>;
+  return <div role="status" aria-label="Loading page" className="page-placeholder animate-pulse">
+    <i/><i/><div className="anilog-surface"/><div className="anilog-surface"/>
+  </div>;
 }
 
 function PreviewBanner() {
   if (!IS_PREVIEW) return null;
   return (
-    <div className="sticky top-0 z-[70] border-b border-amber-400/30 bg-amber-400/15 px-4 py-2 text-center text-xs font-bold text-amber-100 backdrop-blur-xl">
+    <div className="relative z-[20] border-b border-amber-400/30 bg-amber-400/15 px-4 py-2 text-center text-xs font-bold text-amber-100 backdrop-blur-xl">
       AniLog Preview — test build using the current AniLog backend. Use a test account for write-heavy testing.
     </div>
   );
@@ -1146,17 +1149,12 @@ function NotificationCenter({ preferences, db, userId, onClose, setPage, openUse
   const portraits = useCommunityPortraits(db, appId, [...notices, ...visible].map(item => item.userId));
   const reactionNotices = notices.length ? groupReactions(notices) : [];
   const followNotices = notices.filter(notice => !notice.kind);
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement;
-    const dismiss = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
-    document.addEventListener('keydown', dismiss);
-    return () => { document.removeEventListener('keydown', dismiss); if (previous?.isConnected) previous.focus(); };
-  }, [onClose]);
+  const dialog = useDialogFocus<HTMLElement>(onClose);
 
   return createPortal(
     <div className="anilog-scrim fixed inset-0 z-[120]" onClick={onClose}>
-      <motion.aside initial={{ opacity: 0, x: 8, y: -4 }} animate={{ opacity: 1, x: 0, y: 0 }} className="anilog-glass absolute right-3 top-20 flex max-h-[calc(100dvh-6rem)] w-[min(420px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl text-gray-100" onClick={event => event.stopPropagation()}>
-        <div className="flex items-center justify-between border-b border-white/5 p-4"><h2 className="text-lg font-bold text-white">Notifications</h2><button autoFocus aria-label="Close notifications" title="Close notifications" onClick={onClose} className="anilog-toolbar-icon"><CloseIcon size={17} /></button></div>
+      <motion.aside ref={dialog} role="dialog" aria-modal="true" aria-label="Notifications" tabIndex={-1} initial={{ opacity: 0, x: 8, y: -4 }} animate={{ opacity: 1, x: 0, y: 0 }} className="anilog-glass absolute right-3 top-20 flex max-h-[calc(100dvh-6rem)] w-[min(420px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl text-gray-100" onClick={event => event.stopPropagation()}>
+        <div className="flex items-center justify-between border-b border-white/5 p-4"><h2 className="text-lg font-bold text-white">Notifications</h2><button aria-label="Close notifications" title="Close notifications" onClick={onClose} className="anilog-toolbar-icon"><CloseIcon size={17} /></button></div>
         <div className="overflow-y-auto p-2">
           {preferences && <details className="inbox-options">
             <summary>Notification preferences</summary>
@@ -1263,7 +1261,11 @@ export default function App() {
   const [signInTitle, setSignInTitle] = useState('');
   const guestMode = guestPreference || (!loading && Boolean(sharedTitle) && signInTitle !== sharedTitle && (!currentUser || currentUser.isAnonymous));
   const steamStatus = useSteamConnection(db, appId, guestMode ? null : userId);
-  const ownGames = useGameLogs(db, appId, !guestMode && ['home', 'stats', 'user_profile', 'search'].includes(page) ? userId : null);
+  const [accountTab, setAccountTab] = useState('settings');
+  useEffect(() => { setAccountTab('settings'); }, [page, userId, guestMode]);
+  const gamesActive = !guestMode && (['home', 'stats', 'user_profile', 'search'].includes(page)
+    || (page === 'profile' && ['overview', 'journal'].includes(accountTab)));
+  const ownGames = useGameLogs(db, appId, gamesActive ? userId : null);
   const { retry: retryLibrary, error: publicLibraryError, owner: ownerLibrary, catalogue: myCatalogue, filler: ownFillerPreview } = usePublicLibrary(db, appId, guestMode ? null : userId, !IS_PREVIEW);
   const ownIdentity = useProfileIdentity(db, appId, guestMode ? null : userId);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -1625,7 +1627,7 @@ export default function App() {
       case "schedule": return <SchedulePage library={myCatalogue} db={db} userId={userId} username={username} readOnly={guestMode} />;
       case "profile": return guestMode
         ? cataloguePage
-        : <ProfilePage library={ownerLibrary} libraryError={publicLibraryError} key={userId} db={db} userId={userId} username={username} setUsername={setUsername} showToast={showToast} steamStatus={steamStatus} openUserProfile={openUserProfile} />;
+        : <ProfilePage activeTab={accountTab} setActiveTab={setAccountTab} accountGames={ownGames} library={ownerLibrary} libraryError={publicLibraryError} key={userId} db={db} userId={userId} username={username} setUsername={setUsername} showToast={showToast} steamStatus={steamStatus} openUserProfile={openUserProfile} />;
       case "user_profile": return viewTargetUser && viewTargetUser.uid === targetProfileUid
         ? <UserProfilePage retryLibrary={retryLibrary} ownerLibrary={ownerLibrary} ownerError={publicLibraryError} key={targetProfileUid} myCharacters={ownIdentity.identity.modules.includes("characters") ? ownIdentity.identity.showcases.characters : []} db={db} currentUserId={userId} currentUsername={username} targetUser={viewTargetUser} showToast={showToast} setPage={setPage} onLogout={handleLogout} readOnly={guestMode} customize={location.state?.customize === true} gameLogs={ownGames.entries} ownFillerPreview={targetProfileUid === userId ? ownFillerPreview : null} />
         : <div className="py-24 text-center text-gray-500">Loading profile…</div>;
@@ -1675,7 +1677,7 @@ export default function App() {
         )}
 
         <main className={`flex-grow min-w-0 w-full container mx-auto p-4 pb-32 z-10 ${density === "compact" ? "sm:px-3" : "sm:px-4"}`}>
-          <ConnectionNotice key={guestMode?'guest':userId} uid={guestMode?null:userId} library={ownerLibrary} games={ownGames.entries}/>
+          <ConnectionNotice key={guestMode?'guest':userId} uid={guestMode?null:userId} library={ownerLibrary} games={gamesActive && !ownGames.loading && !ownGames.unavailable ? ownGames.entries : null}/>
           {!guestMode && userId && <ProfileGames key={userId} db={db} appId={appId} uid={userId} games={ownGames.entries} />}
           {publicLibraryError && <p role="status" className="text-sm text-amber-300 mb-4">{publicLibraryError}</p>}
           {appearanceError && <p role="status" className="text-sm text-amber-300 mb-4">{appearanceError}</p>}
