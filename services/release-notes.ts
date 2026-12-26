@@ -6,15 +6,15 @@ export const latestRelease: {
   changes: { icon: 'search' | 'time' | 'fix' | 'new' | 'game' | 'stats'; title: string; text: string }[];
   action?: { label: string; path: string };
 } = {
-  sequence: 2026122001,
+  sequence: 2026122601,
   month: 'December 2026',
-  title: 'Your year in AniLog',
+  title: 'A closer look at your library',
   changes: [
-    { icon: 'stats', title: 'AniLog Wrapped is here', text: 'Relive your year in Stats, save a recap card and explore your most-played franchises on the map.' },
-    { icon: 'search', title: 'Find your next title', text: 'Get picks based on your library, browse seasonal anime or pick something from your backlog that fits your free time.' },
-    { icon: 'new', title: 'Make Home yours', text: 'Arrange your shelves, choose alternate covers where available and save a copy of your library for offline browsing.' },
-    { icon: 'time', title: 'Keep a journal or share a review', text: 'Save private moments, publish reviews and compare favorites with friends.' },
-    { icon: 'game', title: 'Steam imports are more selective', text: 'Sync now focuses on recognized anime franchises and visual novels. In Steam settings, choose Review older imports to clean up your list.' },
+    { icon: 'stats', title: 'See where your hours went', text: 'Explore the titles behind each franchise total, track manga reading time and see half-point ratings in Stats.' },
+    { icon: 'game', title: 'Count Steam hours once', text: 'Review older imports and see why a Steam game matches a visual novel before linking them.' },
+    { icon: 'search', title: 'Pick what’s next', text: 'Check airing dates, find related releases and revisit picks from your backlog.' },
+    { icon: 'new', title: 'Jump straight to a reply', text: 'Open a notification at the conversation and return to your place in Social.' },
+    { icon: 'fix', title: 'Recover missing titles', text: 'Check library issues, resume an interrupted AniList import or restore missing titles from a backup.' },
   ],
   action: { label: 'Explore Stats', path: '/stats' },
 };

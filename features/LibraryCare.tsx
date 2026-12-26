@@ -34,7 +34,7 @@ export function LibraryHealth({issues,steam,open}:{issues:ReturnType<typeof libr
 }
 
 type Plan=ReturnType<typeof restorePlan>;
-export function RestoreBackup({db,appId,uid,library}:{db:Firestore;appId:string;uid:string;library:any[]|null}) {
+export function RestoreBackup({db,appId,uid,library,visible=true}:{visible?:boolean;db:Firestore;appId:string;uid:string;library:any[]|null}) {
   const [review,setReview]=useState<Plan|null>(null);
   const [busy,setBusy]=useState(false);
   const [message,setMessage]=useState('');
@@ -42,6 +42,7 @@ export function RestoreBackup({db,appId,uid,library}:{db:Firestore;appId:string;
   const [excluded,exclude]=useState(new Set<string>());
   const active=useRef(true);
   const paused=useRef(false);
+  useEffect(()=>{if(!visible) paused.current=true;},[visible]);
   useEffect(()=>{active.current=true;return ()=>{active.current=false;};},[]);
   const selected=review?.entries.filter(row=>!excluded.has(row.id)) || [];
   async function read(file:File) {

@@ -40,6 +40,9 @@ export function useDialogFocus<T extends HTMLElement = HTMLDivElement>(onClose: 
     if (!element.contains(previousFocus)) element.focus({ preventScroll: true });
     const handleKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || stack.at(-1) !== element) return;
+      // Native modals (including release notes) own Escape and Tab while on top.
+      const native = document.activeElement?.closest('dialog[open]');
+      if (native && !native.contains(element)) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         if (!dismiss.current.blocked) dismiss.current.onClose();

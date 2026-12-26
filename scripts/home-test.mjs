@@ -307,3 +307,63 @@ test('backup restores only supported private fields and skips existing, linked, 
   assert.equal(result.duplicates,2);
   assert.throws(()=>restorePlan({animeList:[]},[],()=>true));
 });
+
+test('offline share links prefer the network and exclude private, OAuth and API routes', async () => {
+  const source=await readFile(new URL('../public/offline-worker.js',import.meta.url),'utf8');
+  const handlers={}, origin='https://example.test', reads=[];
+  let online=true;
+  new Function('self','fetch','caches',source)(
+    {location:{origin},addEventListener:(key,fn)=>{handlers[key]=fn;}},
+    async()=>{if(!online) throw new Error('offline');return 'live';},
+    {match:async(key,options)=>{reads.push([key,options.cacheName]);return 'shell';}}
+  );
+  const request=(path,method='GET',mode='navigate')=>{
+    let result;
+    handlers.fetch({request:{url:new URL(path,origin).href,method,mode},respondWith:value=>{result=value;}});
+    return result;
+  };
+  assert.equal(await request('/social?activity=a&reply=b'),'live');
+  assert.deepEqual(reads,[]);
+  online=false;
+  for(const path of ['/social?activity=a&reply=b','/search?title=anime%3A1','/stats']) {
+    assert.equal(await request(path),'shell');
+    assert.deepEqual(reads.pop(),['/offline-shell','anilog-shell-v1']);
+  }
+  for(const path of ['/profile?steam=1','/search?title=x&code=secret','/api/steam','/users/a','https://other.test/stats'])
+    assert.equal(request(path),undefined);
+  assert.equal(request('/social','POST'),undefined);
+  assert.equal(request('/search?title=x','GET','cors'),undefined);
+  assert.deepEqual(reads,[]);
+});
+
+test('dialog focus wraps in both directions and respects native dialogs, blocked saves and IME', async()=>{
+  const source=await readFile(new URL('../features/useDialogFocus.ts',import.meta.url),'utf8');
+  const document={body:{style:{overflow:'auto'}},addEventListener:(_,fn)=>{document.key=fn;},removeEventListener:()=>{delete document.key;}};
+  class Control {
+    isConnected=true;
+    focus(){document.activeElement=this;}
+    getClientRects(){return [1];}
+    closest(){return null;}
+  }
+  const first=new Control(), last=new Control(), previous=new Control(), modal=new Control();
+  modal.querySelectorAll=()=>[first,last];
+  modal.contains=node=>[modal,first,last].includes(node);
+  previous.focus();
+  let cleanup,closed=0;
+  const hook=new Function('useEffect','useRef','document','window','HTMLElement','cancelAnimationFrame',
+    compile(source.replace(/^import .*$/gm,'').replace('export function','function'))+';return useDialogFocus;')(
+    fn=>{cleanup=fn();},initial=>({current:initial===null?modal:initial}),document,{},Control,()=>{});
+  hook(()=>closed++);
+  const key=(key,extra={})=>document.key({key,preventDefault(){},...extra});
+  key('Tab'); assert.equal(document.activeElement,first);
+  key('Tab',{shiftKey:true}); assert.equal(document.activeElement,last);
+  key('Tab'); assert.equal(document.activeElement,first);
+  key('Escape',{isComposing:true});
+  document.activeElement={closest:()=>({contains:()=>false})};
+  key('Escape');key('Tab');
+  assert.equal(closed,0);
+  last.focus();key('Escape');assert.equal(closed,1);
+  cleanup();assert.equal(document.activeElement,previous);
+  assert.equal(document.body.style.overflow,'auto');
+  hook(()=>closed++,true);key('Escape');assert.equal(closed,1);cleanup();
+});

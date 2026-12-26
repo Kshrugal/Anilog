@@ -329,7 +329,7 @@ test('live visitor library rejects cached updates and clears rows on revocation'
   const profile = (libraryVisibility, fromCache=false) =>
     streams[0].next({...snapshot({libraryVisibility}), metadata:{fromCache}});
   const rows = (score, fromCache=false) => ({
-    metadata:{fromCache}, docs:[{id:'v1', data:()=>({title:'Book',score})}], docChanges:()=>[{}],
+    metadata:{fromCache}, docs:[{id:'v1', data:()=>({title:'Book',score})}], docChanges:()=>[{type:'modified',doc:{id:'v1',data:()=>({title:'Book',score})}}],
   });
   profile('public', true);
   assert.equal(streams.length, 1);
@@ -340,6 +340,20 @@ test('live visitor library rejects cached updates and clears rows on revocation'
   first.next(rows(6,true));
   assert.deepEqual(state.setList, []);
   first.next(rows(6));
+  let decoded = 0;
+  const docs = Array.from({length:1000}, (_,i)=>({id:'v'+i, data:()=>{decoded++;return {title:'Book '+i,score:6};}}));
+  first.next({metadata:{fromCache:true},docs});
+  first.next({metadata:{}, docs, docChanges:()=>[]});
+  assert.equal(decoded,1000);
+  const unchanged = state.setList[2];
+  docs[1]={id:'v1',data:()=>{decoded++;return {title:'Book',score:9};}};
+  const removed=docs.pop();
+  first.next({metadata:{},docs,docChanges:()=>[{type:'modified',doc:docs[1]},{type:'removed',doc:removed}]});
+  assert.equal(decoded,1001);
+  assert.equal(state.setList.length,999);
+  assert.equal(state.setList[2],unchanged);
+  assert.equal(state.setList[1].score,9);
+  first.next(rows(9,true));
   first.next(rows(9));
   assert.equal(state.setList[0].score, 9);
   profile('private');

@@ -8,7 +8,7 @@ const compiled = ts.transpileModule(trackingSource, { compilerOptions: { target:
 const { nextProgress, progressActivityContext, scoreSummary, importChanges, planImport, importPayload, resetBackup } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`);
 const profileSource = await readFile(new URL('../services/profile.ts', import.meta.url), 'utf8');
 const profile = await import(`data:text/javascript;base64,${Buffer.from(ts.transpileModule(profileSource, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText).toString('base64')}`);
-const pages = ts.createSourceFile('Pages.tsx', await readFile(new URL('../features/Pages.tsx', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const pages = ts.createSourceFile('Pages.tsx', (await readFile(new URL('../features/AniListImportPanel.tsx', import.meta.url), 'utf8'))+'\n'+ await readFile(new URL('../features/Pages.tsx', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 
 // Execute the real handler bodies with a small in-memory Firestore boundary.
 function handler(component, name, bindings) {
