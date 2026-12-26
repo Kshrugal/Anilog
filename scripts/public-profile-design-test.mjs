@@ -197,7 +197,7 @@ test('each comparison collection handles rated, planned and unmatched titles',()
     const bindings={...compareBindings,useState:value=>React.useState(index++===1?focus:value)};
     const View=new Function(...Object.keys(bindings),compile(compareBody)+';return ProfileCompare;')(...Object.values(bindings));
     const html=renderToStaticMarkup(React.createElement(View,{comparison,friendName:'Friend',checking:false,onSelect(){}}));
-    assert.match(html,/90%/);
+    assert.match(html,/at least 3 shared titles/);
     if(focus==='picks') assert.match(html,/Suggested/);
     if(['favorites','together'].includes(focus)) assert.match(html,/8\/10/);
     if(['split','next','backlog'].includes(focus)) assert.match(html,/No titles match/);
@@ -239,4 +239,20 @@ test('View all keeps the in-progress medium selected on a profile', () => {
     button.props.onClick();
     assert.deepEqual(calls, [[media,'watching']]);
   }
+});
+
+test('You might like includes fresh plans and skips already started, mirrored or hidden entries',()=>{
+  const mine=[{id:'v1',status:'planned'},{id:'v2',status:'planned',watchedEpisodes:10},
+    {id:'v3',status:'planned',completedAt:'2025-12-01'},{id:'v4',hiddenFromStats:true},
+    {id:'game:steam:5',linkedVnId:'v4'}].map(profile.profileEntry);
+  const theirs=[...mine.map(({id})=>({id})),{id:'v6'}].map(({id})=>profile.profileEntry({id,status:'completed',title:'Pick '+id,score:9}));
+  const comparison=profile.compareProfileLibraries(mine,theirs);
+  let index=0;
+  const bindings={...compareBindings,useState:value=>React.useState(index++===1?'picks':value)};
+  const View=new Function(...Object.keys(bindings),compile(compareBody)+';return ProfileCompare;')(...Object.values(bindings));
+  const html=renderToStaticMarkup(React.createElement(View,{comparison,friendName:'Friend',checking:false,onSelect(){}}));
+  assert.match(html,/Pick v1/);
+  assert.match(html,/On your planned list/);
+  assert.match(html,/Pick v6/);
+  assert.doesNotMatch(html,/Pick (v[234]|game)/);
 });

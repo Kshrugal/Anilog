@@ -1,4 +1,4 @@
-import { analyticsMedia, entryId, statusOf, validCompletionDate, type analyze, type LibraryEntry } from './analytics';
+import { exactTime, remainingMinutes, analyticsMedia, entryId, statusOf, validCompletionDate, type analyze, type LibraryEntry } from './analytics';
 import { catalogueAliases, mediaKey, relationKind, sourceUrl, type Catalogue } from './franchises';
 
 export type Stats = ReturnType<typeof analyze>;
@@ -66,4 +66,42 @@ export function exploreGroup(group: Group, catalogue: Catalogue, library: Librar
   const rated = rows.filter(row => row.score).sort((a,b) => b.score - a.score);
   const related = [...new Map(rows.flatMap(row => row.edges.filter(edge => !edge.entry).map(edge => [edge.key, edge] as const))).values()];
   return { rows, rated, related };
+}
+
+export function franchiseHistory(group:Group,catalogue:Catalogue) {
+  const aliases=catalogueAliases(catalogue);
+  let plans=0, estimated=0, remaining=0;
+  let first:LibraryEntry|undefined, last:LibraryEntry|undefined, lastUpdate=0;
+  const estimates=new Map<string,number>();
+  for(const entry of group.entries) {
+    if(statusOf(entry)==='planned') {
+      plans++;
+      const minutes=remainingMinutes(entry,catalogue,aliases);
+      if(minutes!==null) { estimated++; remaining+=minutes; estimates.set(entryId(entry),minutes); }
+    } else if(validCompletionDate(entry.startedAt) && (!first || entry.startedAt<first.startedAt)) first=entry;
+    const timestamp=Number(entry.updatedAt?.toMillis?.() ?? entry.updatedAt);
+    if(timestamp>lastUpdate && Number.isFinite(new Date(timestamp).getTime())) {last=entry; lastUpdate=timestamp;}
+  }
+  return {first,last,lastUpdate,plans,estimated,remaining,estimates};
+}
+
+// Shared projections omit private journal and Steam fields. Only label a source
+// when the saved breakdown agrees with the counted total.
+export function timeOrigin(entry:LibraryEntry,time:Stats['times'][string]) {
+  if(!time.minutes) return time.unknown ? time.basis : '';
+  const kind=analyticsMedia(entry);
+  if(kind==='anime') return (time.estimated?'Estimated · ':'')+time.basis+
+    (time.skippedFillerEpisodes?' · '+time.skippedFillerEpisodes+' filler skipped':'');
+  if(kind==='manga') return 'Logged reading time';
+  if(kind==='vn') {
+    const steam=entry.vnJournal?.steamPlaytime;
+    if(steam?.include && steam.minutes===time.minutes) return steam.override?'Steam':'Steam matched total';
+    return entry.vnJournal?'VN journal':'Logged playtime';
+  }
+  const source=entry.steamPlaytime;
+  if(source?.mode==='steam' && source.minutes===time.minutes) return 'Steam';
+  if(source?.mode==='manual' && source.manualMinutes===time.minutes) return 'Manual';
+  if(source?.mode==='additional' && source.minutes+source.manualMinutes===time.minutes)
+    return 'Steam '+exactTime(source.minutes)+' + manual '+exactTime(source.manualMinutes);
+  return 'Logged playtime';
 }

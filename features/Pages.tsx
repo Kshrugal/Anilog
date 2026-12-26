@@ -114,7 +114,7 @@ import { airingHint, resumeQueue, libraryStatusCounts, homeStatusLabel, normaliz
 import { PublicProfileHeader, PublicProfileOverview, ProfileOwnerTools } from './PublicProfile';
 import { ProfileCompare } from './ProfileCompare';
 import { updateFranchise } from '../services/franchise-settings';
-import { analyze, statsLibrary, runtimeFor, timeFor, exactTime } from '../services/analytics';
+import { sharedUniverses, analyze, statsLibrary, runtimeFor, timeFor, exactTime } from '../services/analytics';
 import { formatFillerEpisodes, parseFillerEpisodes } from '../services/anime-filler';
 import { AnimeFillerEditor } from './AnimeFillerEditor';
 import { useFranchiseCatalogue } from './useFranchiseCatalogue';
@@ -3332,8 +3332,13 @@ export function UserProfilePage({ retryLibrary = undefined, ownerLibrary = null 
     const comparison = useMemo(() => {
       if (!compareOpen || !myList) return null;
       const shared = compareGroup ? combinedLibrary.filter(entry => compareGroup.ids.has(profileMediaId(entry))) : combinedLibrary;
-      return compareProfileLibraries(statsLibrary([...myList, ...gameLogs], catalogue).entries, shared, catalogue);
+      const owned=[...myList,...gameLogs];
+      const visible=statsLibrary(owned,catalogue).entries;
+      return compareProfileLibraries([...visible,...owned.filter(e=>e.hiddenFromStats || e.linkedVnId)],shared,catalogue);
     }, [compareOpen, compareGroup, myList, gameLogs, combinedLibrary, catalogue]);
+    const investments = useMemo(()=>comparison && !compareGroup
+      ? sharedUniverses([...myList,...gameLogs],combinedLibrary,catalogue) : [],
+      [comparison,compareGroup,myList,gameLogs,combinedLibrary,catalogue]);
     const groupStats = useMemo(()=>{
       if (!comparison || !compareGroup) return null;
       const shared = combinedLibrary.filter(entry=>compareGroup.ids.has(profileMediaId(entry)));
@@ -3447,7 +3452,7 @@ export function UserProfilePage({ retryLibrary = undefined, ownerLibrary = null 
           </div>
         : compareLoading || loading || gamesPending || !comparison
           ? <p role="status" className="py-10 text-sm text-gray-300">Loading comparison…</p>
-          : <ProfileCompare key={compareGroup?.name || "full"} gamesUnavailable={visibleGames.unavailable} comparison={comparison} friendName={targetUsername || 'Friend'} onSelect={openEntry}
+          : <ProfileCompare investments={investments} key={compareGroup?.name || "full"} gamesUnavailable={visibleGames.unavailable} comparison={comparison} friendName={targetUsername || 'Friend'} onSelect={openEntry}
               checking={matchingLegacy && runtimeState.loading} retryMatching={matchingLegacy && runtimeState.error ? retryCatalogue : undefined} />)}
     {selectedAnimeData && selectedOwnerId === targetUid && !libraryPrivate && (isGameId(profileMediaId(selectedAnimeData))
         ? <GameDetails key={profileMediaId(selectedAnimeData)} game={gameTitle(profileMediaId(selectedAnimeData), selectedAnimeData.title)}

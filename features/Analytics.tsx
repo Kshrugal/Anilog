@@ -6,6 +6,7 @@ import type { FranchiseChange } from '../services/franchise-settings';
 import { FranchiseExplorer, FranchiseMap } from './FranchiseExplorer';
 import { StatsPatterns, StatsTimeline } from './StatsHistory';
 import { Wrapped } from './Wrapped';
+import { scorePatterns } from '../services/stats-insights';
 import { StatsRatings } from './StatsInsights';
 
 const hours = (minutes: number) => minutes > 0 && minutes < 6 ? exactTime(minutes) : `${(minutes / 60).toLocaleString(undefined, { maximumFractionDigits: 1 })}h`;
@@ -151,8 +152,8 @@ export function AnalyticsDashboard({ onCompareGroup, initialEntry, entries, user
     });
   }
   const timePending = catalogueState.loading && stats.missingAnimeTime > 0;
-  const scoreEntries = bucket === null ? [] : stats.buckets[bucket];
-  const maxBucket = Math.max(1, ...stats.buckets.map(b => b.length));
+  const scores = useMemo(()=>scorePatterns(filtered),[filtered]);
+  const scoreEntries = scores.bins.find(([value])=>value===bucket)?.[1] || [];
   const genreRows = Object.entries(stats.genres).sort((a, b) => b[1].minutes - a[1].minutes).slice(0, 10);
   const playedGames = useMemo(() => format === 'game' ? filtered.filter(entry => stats.times[entryId(entry)].minutes > 0)
     .sort((a, b) => stats.times[entryId(b)].minutes - stats.times[entryId(a)].minutes || String(a.title).localeCompare(String(b.title))) : [], [filtered, format, stats]);
@@ -260,7 +261,7 @@ export function AnalyticsDashboard({ onCompareGroup, initialEntry, entries, user
       </dl>
       {!timePending && (stats.missingAnimeTime + stats.missingVnTime + stats.missingGameTime > 0) && <p className="text-xs text-amber-200">{countLabel(stats.missingAnimeTime + stats.missingVnTime + stats.missingGameTime, 'title')} missing time data</p>}
     </>}
-    {tab === 'ratings' && <StatsRatings key={format} entries={filtered} onSelect={onSelect} />}
+    {tab === 'ratings' && <StatsRatings scores={scores} groups={stats.groups} explore={explore} key={format} entries={filtered} onSelect={onSelect} />}
     {(tab === 'overview' || tab === 'franchises' || tab === 'wrapped') && <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 items-center">
       <div className="flex flex-wrap items-center gap-2"><span className="text-xs text-gray-400">Group by</span>
         <div className="anilog-segments stats-nav-small" role="group" aria-label="Group franchises by">{(['universe', 'franchise'] as const).map(value => <button key={value} aria-pressed={grouping === value} onClick={() => setGrouping(value)}>{value === 'universe' ? 'Universe' : 'Series'}</button>)}</div>
@@ -294,16 +295,17 @@ export function AnalyticsDashboard({ onCompareGroup, initialEntry, entries, user
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="stats-panel">
           <div className="stats-panel-heading"><h2>Rating distribution</h2><span>Median {stats.rated ? stats.median.toFixed(2) : '—'} · {stats.rated} rated</span></div>
-          <div className="stats-score-chart" role="group" aria-label="Score distribution">
-            {stats.buckets.map((items, i) => <button key={i} aria-label={`Scores above ${i} to ${i + 1}: ${countLabel(items.length, 'title')}`} aria-pressed={bucket === i}
-              onClick={() => setBucket(bucket === i ? null : i)} className="stats-score-bin" title={`Above ${i} to ${i + 1} · ${countLabel(items.length, "title")} · ${Math.round(100 * items.length / (stats.rated || 1))}%`}>
-              <span className="stats-score-track" aria-hidden="true"><span className="stats-score-fill" style={{ height: `${items.length / maxBucket * 100}%` }} /><span className="stats-score-count" style={{ bottom: `${items.length / maxBucket * 100}%` }}>{items.length || null}</span></span>
-              <span>{i + 1}</span>
+          {scores.count ? <div className="stats-score-chart" role="group" aria-label="Exact score distribution">
+            {scores.bins.map(([value,items]) => <button key={value} aria-label={`Score ${value}: ${countLabel(items.length,'title')}`} aria-pressed={bucket===value}
+              onClick={()=>setBucket(bucket===value?null:value)} className="stats-score-bin" title={`${value}/10 · ${countLabel(items.length,'title')} · ${Math.round(100*items.length/stats.rated)}%`}>
+              <span className="stats-score-track" aria-hidden="true"><span className="stats-score-fill" style={{height:items.length/scores.peak*100+'%'}}/><span className="stats-score-count" style={{bottom:items.length/scores.peak*100+'%'}}>{items.length}</span></span>
+              <span>{value}</span>
             </button>)}
-          </div>
+          </div> : <p className="py-5 text-sm text-gray-400">Rate a title to see its score here.</p>}
+          {scores.modes.length>0 && <p className="mt-3 text-xs text-gray-300">Most frequent · {scores.modes.join(' / ')} · {scores.peak} {scores.modes.length>1?'each':'titles'}</p>}
           {bucket !== null && <div className="mt-3 border-t border-white/10 pt-2">
-            <div className="flex items-center justify-between text-xs text-gray-300"><span>Scores above {bucket} through {bucket + 1}</span><button className="grid size-10 place-items-center rounded-lg hover:bg-white/5" onClick={() => setBucket(null)} aria-label="Clear score filter"><X size={15} /></button></div>
-            <div className="max-h-72 overflow-y-auto">{scoreEntries.length ? titleList(scoreEntries) : <p className="text-sm text-gray-400 py-4">No titles in this range.</p>}</div>
+            <div className="flex items-center justify-between text-xs text-gray-300"><span>Rated {bucket}/10 · {countLabel(scoreEntries.length,"title")}</span><button className="grid size-10 place-items-center rounded-lg hover:bg-white/5" onClick={() => setBucket(null)} aria-label="Clear score filter"><X size={15} /></button></div>
+            <div className="max-h-72 overflow-y-auto">{scoreEntries.length ? titleList(scoreEntries) : <p className="text-sm text-gray-400 py-4">No titles with this score.</p>}</div>
           </div>}
         </section>
         <section className="stats-panel">
@@ -401,7 +403,7 @@ export function AnalyticsDashboard({ onCompareGroup, initialEntry, entries, user
       <p>Anime time uses each listing’s catalogue runtime and episode count, with saved duration metadata only when the catalogue is missing a runtime. Completed finished listings count their full episode total; in-progress listings count recorded episodes only. Airing shows never add future unaired episodes. Series use the catalogue’s general per-episode duration, so unusual-length episodes, skipped credits, and unlogged rewatches can differ from actual viewing time. There is no universal 24-minute assumption. {repeats ? 'Logged repeat counts add full known finished anime episode totals.' : 'Rewatches are excluded unless enabled above.'}</p>
       <p>Manga time uses the reading time you log. Chapter counts never add estimated hours.</p>
       <p>Game time uses saved playtime. Playing and Replaying both count as in progress. A game appears on the completion timeline once it has a saved finish date and is marked Completed.</p>
-      <p>Visual-novel time uses logged playtime only, never reading percentage or guessed length. {stats.missingVnTime} non-planned novels have no logged hours. Ratings exclude zero, invalid and out-of-range values; decimal scores stay exact. Histogram bins are (0,1], (1,2], and so on.</p>
+      <p>Visual-novel time uses logged playtime only, never reading percentage or guessed length. {stats.missingVnTime} non-planned novels have no logged hours. Ratings exclude zero, invalid and out-of-range values. Each bar shows one exact score, including decimal ratings.</p>
     </div></details>
     </div>
     {hiding.length > 0 && <FranchiseEditor returnFocus={editorTrigger} onDismiss={dismissEditor}>

@@ -1,4 +1,4 @@
-import { analyticsMedia, entryId, statusOf, validCompletionDate, timeFor, type LibraryEntry, type analyze } from './analytics';
+import { analyticsMedia, entryId, statusOf, validCompletionDate, remainingMinutes, type LibraryEntry, type analyze } from './analytics';
 import { catalogueAliases, mediaKey, relationKind, type Catalogue } from './franchises';
 import { readVnJournal } from './vn-journal';
 import type { SteamObservation } from './steam-history';
@@ -76,12 +76,8 @@ export function patterns(entries: LibraryEntry[], stats: StatsData, catalogue: C
     media.get(medium).push(item);
     if (statusOf(item)==='planned') {
       plans++;
-      const runtime = stats.times[entryId(item)];
-      if (medium==='anime' && runtime.fullMinutes && !['RELEASING','NOT_YET_RELEASED','current','upcoming'].includes(runtime.status)) {
-        const full = timeFor({...item,status:'completed'},false,catalogue,aliases).minutes;
-        backlog+=Math.max(0,full-minutes(item));
-        estimated++;
-      }
+      const left=remainingMinutes(item,catalogue,aliases);
+      if(left!==null) { backlog+=left; estimated++; }
     }
     if (!rating(item) || !node) continue;
     if (node.averageScore>0 && node.averageScore<=100 && node.key.startsWith('anilist:')) {

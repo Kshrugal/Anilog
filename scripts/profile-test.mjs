@@ -354,3 +354,12 @@ test('live visitor library rejects cached updates and clears rows on revocation'
   stop();
   assert.ok(streams.every(s=>s.closed));
 });
+
+test('compatibility waits for three pairs and grows more responsive with evidence',()=>{
+  assert.equal(helpers.scoreAgreement(null,0),null);
+  assert.equal(helpers.scoreAgreement(0,2),null);
+  assert.equal(helpers.scoreAgreement(0,5),75);
+  assert.ok(helpers.scoreAgreement(0,100)>helpers.scoreAgreement(0,5));
+  assert.ok(helpers.scoreAgreement(9,100)<helpers.scoreAgreement(9,5));
+  assert.equal(helpers.scoreAgreement(5,20),50);
+});

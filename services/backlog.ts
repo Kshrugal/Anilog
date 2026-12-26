@@ -1,4 +1,4 @@
-import { exactTime, statusOf, timeFor, type LibraryEntry } from './analytics';
+import { exactTime, statusOf, remainingMinutes, type LibraryEntry } from './analytics';
 import { rankPicks, timeOf } from './discovery';
 import { cachedCatalogue } from './franchise-catalogue';
 import { mediaKey, resolveMemberships, type Catalogue } from './franchises';
@@ -50,29 +50,13 @@ export function cataloguePicks(library:LibraryEntry[], candidates:LibraryEntry[]
   return rankPicks(rows.slice(0,-fresh.length),rows.slice(-fresh.length)).map(p=>({...p,item:p.item.raw}));
 }
 
-function remaining(e:LibraryEntry) {
-  const progress=Math.max(0,Number(e.watchedEpisodes)||0);
-  if (e.mediaType==='anime') {
-    const details=e.node ? {[mediaKey(e)]:e.node} : {};
-    const current=timeFor(e,false,details);
-    if (!current.fullMinutes || (e.nextAiringEpisode && current.status!=='FINISHED') || ['RELEASING','NOT_YET_RELEASED','current','upcoming'].includes(current.status)) return null;
-    const minutes=timeFor({...e,status:'completed'},false,details).minutes-current.minutes;
-    return minutes>0 ? minutes : null;
-  }
-  if (e.mediaType==='vn') {
-    const length=Number(e.node?.estimatedLengthMinutes || e.estimatedLengthMinutes || e.attributes?.estimatedLengthMinutes);
-    if (Number.isFinite(length) && length>0 && progress<100) return Math.ceil(length*(100-progress)/100);
-  }
-  return null;
-}
-
 export function backlog(library:LibraryEntry[], catalogue=cachedCatalogue()) {
   const rows=describe(library.filter(eligible),lookup(catalogue));
   const started=new Set(rows.filter(e=>['completed','watching','paused'].includes(e.status)).map(e=>e.seriesKey).filter(Boolean));
   const targets=rows.filter(e=>['planned','paused','watching'].includes(e.status));
   const history=rows.filter(e=>!['planned','paused','watching'].includes(e.status));
   return rankPicks(history,targets,true).map(({item:e,reason,weight})=>{
-    const minutes=remaining(e);
+    const minutes=remainingMinutes(e,e.node ? {[mediaKey(e)]:e.node} : {});
     const progress=profileProgress(e);
     const label=e.status==='planned' ? 'Planned' : e.status==='paused' ? 'Paused' : 'In progress';
     const detail=minutes ? '~'+exactTime(minutes)+' left' : 'Length unknown';

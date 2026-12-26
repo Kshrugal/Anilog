@@ -220,3 +220,36 @@ export function analyze(entries: LibraryEntry[], overrides: Record<string, strin
   const median = scores.length ? (scores[Math.floor((scores.length - 1) / 2)] + scores[Math.ceil((scores.length - 1) / 2)]) / 2 : 0;
   return { ...library, minutes, gameMinutes, completedGames, missingGameTime, episodes, chaptersRead, estimatedTitles, missingVnTime, missingAnimeTime, runtimeKnown, runtimeTotal, times, statuses, buckets, years, genres, undatedCompleted, mean, median, rated: scores.length, completedAnime: completedAnimeListings.length, completedVns: entries.filter(e => visualNovel(e) && statusOf(e) === 'completed').length, completedManga: entries.filter(e => mangaEntry(e) && statusOf(e) === 'completed').length, legacyCompletedGroups: new Set(completedAnimeListings.map(e => legacyGroup(e.title))).size, groups: [...groups.values()], memberships };
 }
+
+// Estimates are prospective only. Never add them to time invested.
+export function remainingMinutes(entry:LibraryEntry, catalogue:Catalogue={}, aliases=catalogueAliases(catalogue)) {
+  const kind=analyticsMedia(entry);
+  if(kind==='anime') {
+    const current=timeFor(entry,false,catalogue,aliases);
+    if(!current.fullMinutes || (entry.nextAiringEpisode && current.status!=='FINISHED') ||
+      ['RELEASING','NOT_YET_RELEASED','current','upcoming'].includes(current.status)) return null;
+    const remaining=timeFor({...entry,status:'completed'},false,catalogue,aliases).minutes-current.minutes;
+    return remaining>0 ? remaining : null;
+  }
+  if(kind==='vn') {
+    const key=mediaKey(entry);
+    const node=catalogue[aliases.get(key) || key];
+    const length=finite(node?.estimatedLengthMinutes || entry.estimatedLengthMinutes || entry.attributes?.estimatedLengthMinutes);
+    const progress=finite(entry.watchedEpisodes);
+    if(length && progress<100) return Math.ceil(length*(100-progress)/100);
+  }
+  return null;
+}
+
+// Resolve both sides independently so personal grouping never moves a friend's entries.
+export function sharedUniverses(mine:LibraryEntry[], theirs:LibraryEntry[], catalogue:Catalogue={}) {
+  const groups=(entries:LibraryEntry[])=>analyze(entries,{},false,{catalogue,grouping:'universe'}).groups;
+  const other=new Map(groups(theirs).map(group=>[group.id,group]));
+  return groups(mine).flatMap(group=>{
+    const match=other.get(group.id);
+    if(!match || /^(custom:|local:|game:custom:)/.test(group.id) || !group.minutes || !match.minutes) return [];
+    return [{id:group.id,name:match.name,
+      mine:group.minutesByMedia, theirs:match.minutesByMedia,
+      partial:Boolean(group.unknownTimeCount || match.unknownTimeCount)}];
+  });
+}

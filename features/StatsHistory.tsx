@@ -172,7 +172,7 @@ export function StatsPatterns({entries,stats,onSelect,catalogue,open}:Props & {c
             {[15,30,45,60,90,120,180].map(n=><option key={n} value={n}>{n} min per day</option>)}
           </select>
         </div>}
-        <p>{data.estimated} of {data.plans} planned titles have a usable anime runtime. The estimate excludes logged progress and skipped filler.</p>
+        <p>{data.estimated} of {data.plans} planned titles have a known anime runtime or visual novel length estimate. The estimate excludes logged progress and skipped filler.</p>
       </section>}
     </>}
     {section==='Ratings over time' && <>
