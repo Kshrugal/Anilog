@@ -100,7 +100,7 @@ export function mapAniListMedia(media: any) {
       trailer: media.trailer || null,
       externalLinks: media.externalLinks || [],
       streamingEpisodes: media.streamingEpisodes || [],
-      relations: (media.relations?.edges || []).map((edge: any) => ({
+      relations: (media.relations?.edges || []).filter(edge=>edge?.node?.id && !edge.node.isAdult).map((edge: any) => ({
         relationType: edge.relationType,
         media: mapAniListMedia(edge.node),
       })),
@@ -130,7 +130,7 @@ export async function getAniListMedia(id: string | number) {
       trailer { id site thumbnail }
       externalLinks { id site url type icon color }
       streamingEpisodes { title thumbnail url site }
-      relations { edges { relationType node { ${MEDIA_FIELDS} } } }
+      relations { edges { relationType node { isAdult ${MEDIA_FIELDS} } } }
       characters(sort: [ROLE, FAVOURITES_DESC], perPage: 12) {
         edges { role node { id name { full native } image { large medium } siteUrl } voiceActors(language: JAPANESE) { id name { full native } image { large medium } siteUrl } }
       }

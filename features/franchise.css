@@ -65,3 +65,10 @@
   :root:not([data-anilog-reduce-motion]) :is(.fx-canvas,.fx-page) { animation:fx-reveal .2s ease-out }
 }
 @keyframes fx-reveal { from { opacity:.5; transform:translateY(3px) } }
+.fx-pick span,.fx-pick small { min-width:0; overflow-wrap:anywhere }
+.fx-pick time { font-size:12px; color:#cbd5e1; font-variant-numeric:tabular-nums }
+.fx-row small:empty { display:none }
+@media (max-width:540px) {
+  .fx-pick { flex-wrap:wrap; gap:4px 10px }
+  .fx-pick small { flex-basis:100% }
+}

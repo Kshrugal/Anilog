@@ -175,11 +175,16 @@ service cloud.firestore {
           }
           allow read: if isOwner(userId) || canViewLibrary(appId, userId);
           allow create, update: if isOwner(userId)
-            && request.resource.data.keys().hasOnly(['kitsuId', 'title', 'imageUrl', 'totalEpisodes', 'status', 'watchedEpisodes', 'score', 'favorite', 'repeatCount', 'startedAt', 'completedAt', 'genres', 'mediaType', 'showType', 'provider', 'anilistId', 'durationMinutes', 'updatedAt', 'vnPlaytimeHours', 'skippedAnimeFiller', 'skipFillerOnRewatches', 'franchiseName'])
+            && request.resource.data.keys().hasOnly(['kitsuId', 'title', 'imageUrl', 'totalEpisodes', 'status', 'watchedEpisodes', 'score', 'favorite', 'repeatCount', 'startedAt', 'completedAt', 'genres', 'mediaType', 'showType', 'provider', 'anilistId', 'durationMinutes', 'updatedAt', 'vnPlaytimeHours', 'readingTimeHours', 'skippedAnimeFiller', 'skipFillerOnRewatches', 'franchiseName'])
             && validFranchise(request.resource.data)
             && request.resource.data.kitsuId is string && request.resource.data.title is string
             && request.resource.data.title.size() <= 500
             && request.resource.data.status in ['watching', 'reading', 'completed', 'planned', 'planning', 'paused', 'on_hold', 'dropped']
+            && (!('readingTimeHours' in request.resource.data)
+              || (request.resource.data.mediaType == 'manga'
+                && request.resource.data.readingTimeHours is number
+                && request.resource.data.readingTimeHours > 0
+                && request.resource.data.readingTimeHours <= 100000))
             && validFiller(request.resource.data);
           allow delete: if isOwner(userId);
         }

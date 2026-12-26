@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, GitBranch, Pencil } from 'lucide-react';
 import { entryId, exactTime, type LibraryEntry } from '../services/analytics';
-import { exploreGroup, finishYear, mapGroups, meanScore, poster, type Group, type Stats } from '../services/franchise-explorer';
+import { franchiseHistory, timeOrigin, exploreGroup, finishYear, mapGroups, meanScore, poster, type Group, type Stats } from '../services/franchise-explorer';
 import type { Catalogue } from '../services/franchises';
 import './franchise.css';
 
@@ -83,6 +83,18 @@ type Props = {
 
 export function FranchiseExplorer({ group, stats, library, catalogue, context, compareFriend, back, open, select, edit, hide }: Props) {
   const { rows, rated, related } = useMemo(()=>exploreGroup(group,catalogue,library),[group,catalogue,library]);
+  const history=useMemo(()=>franchiseHistory(group,catalogue),[group,catalogue]);
+  const heading=useRef<HTMLHeadingElement>(null);
+  function showTitles(kind:string, nextStatus='') {
+    setMedium(kind);
+    setQuery('');
+    setStatus(nextStatus);
+    setSort('time');
+    requestAnimationFrame(()=>{
+      heading.current?.focus({preventScroll:true});
+      heading.current?.scrollIntoView({block:'start'});
+    });
+  }
   const branchSelect = useRef<HTMLSelectElement>(null);
   const [focus,setFocus] = useState('');
   const [medium,setMedium] = useState('');
@@ -120,13 +132,43 @@ export function FranchiseExplorer({ group, stats, library, catalogue, context, c
       <div className="fx-formats">{formats.map(([key,name])=>{
         const items = rows.filter(r=>r.medium===key);
         const minutes = group.minutesByMedia[key] || 0;
-        return <button key={key} aria-pressed={medium===key} onClick={()=>setMedium(medium===key?'':key)}>
-          <strong>{name}</strong><span>{items.length} · {items.every(r=>time(r.id).unknown) ? 'Unlogged' : exactTime(minutes)}</span>
+        return <button key={key} aria-pressed={medium===key} onClick={()=>showTitles(medium===key?'':key)}>
+          <strong>{name}</strong><span>{items.length} {items.length===1?'title':'titles'} · {items.every(r=>time(r.id).unknown) ? 'Unlogged' : exactTime(minutes)}</span>
+          {group.minutes>0 && <small>{(minutes/group.minutes*100).toFixed(1)}% of time</small>}
           <div className="stats-progress"><span style={{width:100*minutes/Math.max(1,group.minutes)+'%'}}/></div>
         </button>;
       })}</div>
+      {history.plans>0 && <button className="fx-pick" onClick={()=>showTitles('','planned')}>
+        <small>Planned · {history.plans}</small><span>{history.estimated ? '~'+exactTime(history.remaining)+' left across '+history.estimated+' of '+history.plans : 'Length unknown'}</span><ArrowUpRight size={15}/>
+      </button>}
+      {history.first && <button className="fx-pick" onClick={()=>select(history.first)}>
+        <small>First recorded start</small><span>{history.first.title}</span><time>{history.first.startedAt}</time>
+      </button>}
+      {history.last && <button className="fx-pick" onClick={()=>select(history.last)}>
+        <small>Last update</small><span>{history.last.title}</span><time>{new Date(history.lastUpdate).toLocaleDateString()}</time>
+      </button>}
       {samples.map((r,i)=><button key={r.id} className="fx-pick" onClick={()=>select(r.entry)}>
         <small>{i?'Lowest':'Highest'} rated</small><span>{r.entry.title}</span><b>{r.score}/10</b></button>)}
+    </section>
+    <section className="stats-panel space-y-3">
+      <div className="fx-toolbar"><h2 ref={heading} tabIndex={-1} className="scroll-mt-24" aria-live="polite">Titles · {visible.length}</h2>
+        <select className="anilog-control" aria-label="Order titles" value={sort} onChange={e=>setSort(e.target.value)}>
+          <option value="release">Release year</option><option value="time">Time invested</option><option value="score">Rating</option>
+        </select></div>
+      <div className="fx-toolbar"><input type="search" aria-label="Find a title" placeholder="Find a title" className="anilog-control grow" value={query} onChange={e=>setQuery(e.target.value)}/>
+        <select className="anilog-control" aria-label="Title status" value={status} onChange={e=>setStatus(e.target.value)}>
+          <option value="">All statuses</option>{Object.entries(statuses).map(([key,name])=><option key={key} value={key}>{name} ({rows.filter(r=>r.status===key&&(!medium||r.medium===medium)).length})</option>)}
+        </select></div>
+      {medium && <button className="anilog-control" onClick={()=>setMedium('')}>{media[medium]} ×</button>}
+      {!visible.length && <p role="status">No matching titles. Try clearing the filters.</p>}
+      <div className="divide-y divide-white/10">{visible.map(r=><div key={r.id} className="fx-row">
+        <button onClick={()=>select(r.entry)}>{poster(r.entry) && <img src={poster(r.entry)} loading="lazy" alt=""/>}
+          <span>{r.entry.title}<small>{[r.year || 'Year unknown',media[r.medium],statuses[r.status] || r.status,r.score ? r.score+'/10' : '',time(r.id).unknown?'Unlogged':exactTime(time(r.id).minutes)].filter(Boolean).join(' · ')}</small>
+          <small>{timeOrigin(r.entry,time(r.id))}{history.estimates.has(r.id) && ' · ~'+exactTime(history.estimates.get(r.id))+' left'}</small></span></button>
+        <button aria-label={'Connections for '+r.entry.title} aria-pressed={center===r} onClick={()=>{setFocus(r.id);branchSelect.current?.focus();}}><GitBranch size={16}/></button>
+        {edit && <button aria-label={'Edit group for '+r.entry.title} onClick={e=>edit(r.entry,e.currentTarget)}><Pencil size={15}/></button>}
+      </div>)}</div>
+      {hide && <button className="anilog-control" onClick={e=>hide(e.currentTarget)}>Hide group from Stats and profile ({rows.length})</button>}
     </section>
     <section className="stats-panel space-y-3">
       <div className="fx-toolbar"><h2>Connections</h2>
@@ -147,25 +189,6 @@ export function FranchiseExplorer({ group, stats, library, catalogue, context, c
         <p className="p-3 text-xs text-gray-400">Outside this list. Tracking status is unknown. These titles add no time.</p>
         {related.map(e=><a key={e.key} className="flex items-center gap-2 p-3 text-sm" href={e.url} target="_blank" rel="noopener noreferrer">{e.title}<ArrowUpRight size={14}/></a>)}
       </details>}
-    </section>
-    <section className="stats-panel space-y-3">
-      <div className="fx-toolbar"><h2 aria-live="polite">Titles · {visible.length}</h2>
-        <select className="anilog-control" aria-label="Order titles" value={sort} onChange={e=>setSort(e.target.value)}>
-          <option value="release">Release year</option><option value="time">Time invested</option><option value="score">Rating</option>
-        </select></div>
-      <div className="fx-toolbar"><input type="search" aria-label="Find a title" placeholder="Find a title" className="anilog-control grow" value={query} onChange={e=>setQuery(e.target.value)}/>
-        <select className="anilog-control" aria-label="Title status" value={status} onChange={e=>setStatus(e.target.value)}>
-          <option value="">All statuses</option>{Object.entries(statuses).map(([key,name])=><option key={key} value={key}>{name} ({rows.filter(r=>r.status===key&&(!medium||r.medium===medium)).length})</option>)}
-        </select></div>
-      {medium && <button className="anilog-control" onClick={()=>setMedium('')}>{media[medium]} ×</button>}
-      {!visible.length && <p role="status">No matching titles. Try clearing the filters.</p>}
-      <div className="divide-y divide-white/10">{visible.map(r=><div key={r.id} className="fx-row">
-        <button onClick={()=>select(r.entry)}>{poster(r.entry) && <img src={poster(r.entry)} loading="lazy" alt=""/>}
-          <span>{r.entry.title}<small>{[r.year || 'Year unknown',media[r.medium],statuses[r.status] || r.status,r.score ? r.score+'/10' : '',time(r.id).unknown?'Unlogged':exactTime(time(r.id).minutes)].filter(Boolean).join(' · ')}</small></span></button>
-        <button aria-label={'Connections for '+r.entry.title} aria-pressed={center===r} onClick={()=>{setFocus(r.id);branchSelect.current?.focus();}}><GitBranch size={16}/></button>
-        {edit && <button aria-label={'Edit group for '+r.entry.title} onClick={e=>edit(r.entry,e.currentTarget)}><Pencil size={15}/></button>}
-      </div>)}</div>
-      {hide && <button className="anilog-control" onClick={e=>hide(e.currentTarget)}>Hide group from Stats and profile ({rows.length})</button>}
     </section>
     <Compare group={group} groups={stats.groups} open={open}/>
   </article>;

@@ -30,3 +30,17 @@ export function libraryStatusCounts(entries: any[], media = 'all') {
   return profileLibrary(entries, media, 'all', '', 'none').counts;
 }
 
+
+// AniList timestamps are seconds. A past slot isn't evidence that it aired.
+export function airingHint(entry:any, now=Date.now(), next=entry.nextAiringEpisode ?? entry.attributes?.nextAiringEpisode) {
+  if (profileMediaType(entry)!=='anime') return '';
+  const episode = Number(next?.episode), at = Number(next?.airingAt)*1000;
+  const watched = Number(entry.watchedEpisodes ?? 0), total = Number(entry.totalEpisodes);
+  if (!Number.isSafeInteger(episode) || !Number.isSafeInteger(watched) || watched<0 ||
+      episode<=watched || (total>0 && episode>total) || !Number.isFinite(at) || at<=now ||
+      at-now>366*86400000) return '';
+  const count = episode-watched-1;
+  const date = new Date(at).toLocaleDateString(undefined, { month:'short',day:'numeric' });
+  const state = count ? count+' episode'+(count===1?'':'s')+' behind' : watched ? 'Caught up' : 'Premiere';
+  return state+' · Ep '+episode+' on '+date;
+}

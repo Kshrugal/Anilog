@@ -24,7 +24,7 @@ const [profileUrl, fillerUrl, franchiseUrl] = await Promise.all(['profile', 'ani
 const { profileMediaType } = await import(profileUrl);
 const { publicLibraryEntry } = await import(compiledUrl(compileService(await serviceSource('profile-identity'))
   .replace("from './profile'", `from '${profileUrl}'`).replace("from './anime-filler'", `from '${fillerUrl}'`)));
-const { progressActivityContext } = await loadService('tracking');
+const { trackingDay, progressLimit, progressActivityContext } = await loadService('tracking');
 const { sharedTitleId, titleLinkPath } = await loadService('title-links');
 assert.equal(titleLinkPath('anilist:9253'), '/search?title=anilist%3A9253');
 assert.equal(titleLinkPath('v2002'), '/search?title=v2002');
@@ -66,6 +66,7 @@ function harness({ failSave = false, missingId = false, mediaPromise, animeOverr
     CloseIcon: 'CloseIcon', StarIcon: 'StarIcon', HeartIcon: 'HeartIcon', ClockIcon: 'ClockIcon', MinusIcon: 'MinusIcon', PlusIcon: 'PlusIcon', ChevronDownIcon: 'ChevronDownIcon', CopyIcon: 'CopyIcon', runtimeFor, exactTime,
     parseFillerEpisodes, formatFillerEpisodes, timeFor, AnimeFillerEditor: 'AnimeFillerEditor',
     ThemeContext: {}, useContext: () => ({ theme: { progressbar: 'bg-blue-500', button: 'bg-blue-500' } }),
+    useMemo: compute => compute(),
     useCallback: callback => callback,
     mediaFollowingId: anime => anime.id || '', MediaFollowing: 'MediaFollowing', MediaPoster: 'MediaPoster', TileArtwork: 'TileArtwork',
     titleLinkPath, useDialogFocus: () => ({ current: null }),
@@ -90,7 +91,7 @@ function harness({ failSave = false, missingId = false, mediaPromise, animeOverr
     document: { body: { style: {} }, addEventListener() {}, removeEventListener() {} },
     collection: (_db, path) => ({ path }),
     doc: (parent, path, id) => parent.path ? { path: parent.path, id: path || 'activity-id' } : { path, id },
-    recentActivityId: id => id,
+    trackingDay, progressLimit, recentActivityId: id => id, serverTimestamp: () => 1, FOLLOWER_ACTIVITY_AUDIENCE: 'followers',
     progressActivityData: (_uid, _name, _title, _id, _poster, mediaType, progress, previous) => ({ type: 'progress', context: progressActivityContext(mediaType, progress, previous) }),
     getDocFromServer: () => pendingRead.promise,
     setDoc: async (ref, data) => { if (failSave) throw new Error('Offline'); writes.push({ ref, data }); },
@@ -175,7 +176,7 @@ readingProgressEditor.render();
 assert.equal(readingProgressEditor.nodes().find(node => node.props['aria-label'] === 'Reading progress').props.value, 15);
 await readingProgressEditor.saveButton().props.onClick();
 assert.equal(readingProgressEditor.writes[0].data.watchedEpisodes, 15);
-assert.equal(readingProgressEditor.activity.find(item => item.type === 'progress')?.context, 'read 15% of');
+assert.equal(readingProgressEditor.writes.map(w=>w.data).find(item => item.type === 'progress')?.context, 'read 15% of');
 
 const legacyVn = { ...saved, vnPlaytimeHours: 12.5, vnEndingsCompleted: 3, vnRoute: 'Private route', platform: 'Switch', status: 'completed' };
 const vnEditor = harness();
@@ -333,7 +334,7 @@ for (const [episodes, expected] of [[6, 'watched episode 6 of'], [4, undefined]]
   editor.nodes().find(node => node.props['aria-label'] === 'Episodes watched').props.onChange({ target: { value: episodes } });
   editor.render();
   await editor.saveButton().props.onClick();
-  assert.equal(editor.activity.find(entry => entry.type === 'progress')?.context, expected);
+  assert.equal(editor.writes.map(w=>w.data).find(entry => entry.type === 'progress')?.context, expected);
 }
 
 const narutoData = { status: 'completed', watchedEpisodes: 220, score: '8.5', completedAt: '2026-01-15' };
@@ -461,3 +462,63 @@ withDraft.render();
 await withDraft.saveButton().props.onClick();
 assert.equal(withDraft.writes[0].data.moments[0].text,'Secret');
 assert.ok(!JSON.stringify(withDraft.activity).includes('Secret'));
+
+const animeOverride = { kitsuId:'anilist:1', title:'Series', totalEpisodes:12 };
+const beforeFinish = { status:'watching', watchedEpisodes:11, updatedAt:1 };
+for (const latest of [undefined, {...beforeFinish, updatedAt:2}, {...beforeFinish, watchedEpisodes:12}, null]) {
+  const edit = harness({animeOverride, latest:latest === undefined ? undefined : {exists:()=>Boolean(latest),data:()=>latest}});
+  edit.pendingRead.resolve({exists:()=>true,data:()=>beforeFinish});
+  await edit.flush();
+  edit.nodes().find(node=>node.props['aria-label']==='Episodes watched').props.onChange({target:{value:12}});
+  edit.render();
+  await edit.saveButton().props.onClick();
+  if (latest !== undefined) assert.equal(edit.writes.length,0,'changed or deleted anime must not be overwritten');
+  else {
+    assert.equal(edit.writes[0].data.status,'completed');
+    assert.equal(edit.writes[0].data.watchedEpisodes,12);
+    assert.deepEqual(edit.writes.slice(1).map(w=>w.data.context),['completed']);
+  }
+}
+const finalSession = harness();
+finalSession.pendingRead.resolve({exists:()=>true,data:()=>({...saved, watchedEpisodes:95})});
+await finalSession.flush();
+const journalEditor = finalSession.nodes().find(node=>node.type==='VnJournal').props;
+assert.equal(await journalEditor.onSave(journalEditor.journal,{progress:100}),true);
+assert.equal(finalSession.writes[0].data.status,'completed');
+assert.equal(finalSession.writes[1].data.context,'completed');
+console.log('Stale anime saves, final episodes and VN session completion passed.');
+
+for (const minutes of ['45','60','-1','1.5','','15']) {
+  const edit=harness({animeOverride:{kitsuId:'manga:111',title:'Book',mediaType:'manga',chapterCount:10}});
+  edit.pendingRead.resolve({exists:()=>true,data:()=>({status:'watching',score:0,watchedEpisodes:2,readingTimeHours:1.25,mediaType:'manga'})});
+  await edit.flush();
+  const field=name=>edit.nodes().find(node=>node.props['aria-label']===name).props;
+  assert.equal(field('Reading hours').value,'1');
+  assert.equal(field('Reading minutes').value,'15');
+  field('Reading minutes').onChange({target:{value:minutes}});
+  if (!minutes) field('Reading hours').onChange({target:{value:''}});
+  edit.render();
+  await edit.saveButton().props.onClick();
+  if (['60','-1','1.5'].includes(minutes)) assert.equal(edit.writes.length,0);
+  else {
+    assert.equal(edit.writes.length,1,'time-only edit stays silent');
+    const log=edit.writes[0].data;
+    assert.equal(log.watchedEpisodes,2);
+    assert.equal(timeFor(log).minutes,minutes ? 60+Number(minutes) : 0);
+    assert.equal(timeFor(publicLibraryEntry(log)).minutes,timeFor(log).minutes);
+  }
+}
+console.log('Manga time entry, validation, clearing, privacy and public totals passed.');
+
+for (const [id,mediaType] of [['anilist:2','anime'],['manga:2','manga'],['v2','vn']]) {
+  const log={status:'watching',watchedEpisodes:3,score:3,mediaType,updatedAt:1};
+  const hiddenEdit=harness({animeOverride:{kitsuId:id,title:'Quiet',mediaType}, latest:{exists:()=>true,data:()=>({...log,hiddenFromStats:true})}});
+  hiddenEdit.pendingRead.resolve({exists:()=>true,data:()=>log});
+  await hiddenEdit.flush();
+  hiddenEdit.rateButton(8).props.onClick();
+  hiddenEdit.render();
+  await hiddenEdit.saveButton().props.onClick();
+  assert.equal(hiddenEdit.writes.length,1,'hiding a title in another tab suppresses public ratings for '+mediaType);
+  assert.equal(hiddenEdit.writes[0].data.score,8);
+}
+console.log('Hidden anime, manga and VN editor saves stay quiet.');

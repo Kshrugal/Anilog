@@ -96,10 +96,12 @@ export function mediaKey(entry: Record<string, any>) {
   const id = String(entry.kitsuId || entry.vnId || entry.id || '');
   if (id.startsWith('game:')) return id;
   if (/^manga:\d+$/.test(id)) return `anilist:${id.slice(6)}`;
+  if (/^vndb:v[1-9]\d*$/i.test(id)) return id.slice(5).toLowerCase();
+  if (/^(?:kitsu|mal):[1-9]\d*$/.test(id) && /^[1-9]\d*$/.test(String(entry.anilistId || entry.attributes?.anilistId))) return 'anilist:' + (entry.anilistId || entry.attributes.anilistId);
   if (/^(anilist:|v\d|kitsu:|mal:)/.test(id)) return id;
   if (entry.provider === 'anilist' && /^\d+$/.test(id)) return `anilist:${id}`;
   if (entry.provider === 'vndb' && /^\d+$/.test(id)) return `v${id}`;
-  if (entry.anilistId || entry.attributes?.anilistId) return `anilist:${entry.anilistId || entry.attributes.anilistId}`;
+  if (/^[1-9]\d*$/.test(String(entry.anilistId || entry.attributes?.anilistId))) return `anilist:${entry.anilistId || entry.attributes.anilistId}`;
   return /^\d+$/.test(id) ? `kitsu:${id}` : `local:${id || normalizeIdentity(entry.title)}`;
 }
 
@@ -118,10 +120,24 @@ class Components {
   join(a: string, b: string) { const x = this.root(a), y = this.root(b); if (x !== y) { const root = x < y ? x : y; this.parent.set(y, root); this.parent.set(x, root); } }
 }
 
-export function resolveMemberships(entries: Record<string, any>[], catalogue: Catalogue = {}): Record<string, Membership> {
+// Never resolve conflicting provider mappings by insertion order.
+export function catalogueAliases(catalogue: Catalogue) {
+  const result = new Map<string, string>();
+  const conflicts = new Set<string>();
+  for (const node of Object.values(catalogue)) {
+    for (const alias of node.aliases || []) {
+      if (node.type === 'MANGA' && /^(kitsu|mal):\d+$/.test(alias)) continue;
+      if (result.has(alias) && result.get(alias) !== node.key) conflicts.add(alias);
+      else result.set(alias, node.key);
+    }
+  }
+  for (const alias of conflicts) result.delete(alias);
+  return result;
+}
+
+export function resolveMemberships(entries: Record<string, any>[], catalogue: Catalogue = {}, identity = catalogueAliases(catalogue)): Record<string, Membership> {
   const nodes: Catalogue = {};
-  const identity = new Map<string, string>();
-  for (const node of Object.values(catalogue)) { nodes[node.key] = node; identity.set(node.key, node.key); for (const alias of node.aliases || []) identity.set(alias, node.key); }
+  for (const node of Object.values(catalogue)) nodes[node.key] = node;
   for (const entry of entries) {
     const key = identity.get(mediaKey(entry)) || mediaKey(entry);
     const savedTitles = [entry.title, entry.canonicalTitle, ...Object.values(entry.titles || entry.attributes?.titles || {})].filter((v): v is string => typeof v === 'string' && !!v);
@@ -219,13 +235,12 @@ export function resolveMemberships(entries: Record<string, any>[], catalogue: Ca
     const umbrella = universeMembers.map(n => matched.get(n.key)?.universe).find(Boolean) || (universe.root(key) === universe.root('universe:TYPE-MOON') ? 'TYPE-MOON' : null);
     const linked = members.length > 1 || evidence.has(key);
     const franchiseName = family?.name || (linked ? canonical(members) : node.type === 'GAME' ? node.title : titleFallback(node.title));
-    const standaloneKey = node.type === 'GAME' ? key : `title:${entry.mediaType || (/^v\d/.test(raw) ? 'vn' : 'anime')}:${normalizeIdentity(franchiseName)}`;
     const sharedCreators = (node.creators || []).filter(c => /^(original (creator|story)|author|story(?:\s*&\s*art)?|scenario)$/i.test(c.role)).map(c => c.name);
     const basis = evidence.get(key)?.length ? `Catalogue ${[...new Set(evidence.get(key))].join(', ')} relationship` : ownFamily ? `Reviewed ${ownFamily.name} title identity` : umbrella === 'TYPE-MOON' ? 'Exact TYPE-MOON developer identity' : linked ? 'Connected catalogue relationship path' : franchiseName !== node.title ? 'Title suffix fallback; not catalogue-confirmed' : 'No confirmed franchise relationship';
     results[String(entry.kitsuId || entry.id || '')] = {
-      franchise: franchiseName, franchiseKey: family ? `family:${family.id}` : linked ? franchise.root(key) : standaloneKey,
+      franchise: franchiseName, franchiseKey: family ? `family:${family.id}` : linked ? franchise.root(key) : key,
       universe: umbrella || (universeMembers.length > members.length ? canonical(universeMembers) : franchiseName),
-      universeKey: umbrella ? `universe:${umbrella}` : universeMembers.length > members.length ? universe.root(key) : family ? `family:${family.id}` : linked ? franchise.root(key) : standaloneKey,
+      universeKey: umbrella ? `universe:${umbrella}` : universeMembers.length > members.length ? universe.root(key) : family ? `family:${family.id}` : linked ? franchise.root(key) : key,
       basis, source: ownFamily?.source || sourceUrl(key, node.type || (entry.mediaType === 'manga' ? 'MANGA' : 'ANIME')), confidence: evidence.has(key) ? 'catalogue' : ownFamily || umbrella ? 'reviewed' : linked ? 'catalogue' : franchiseName !== node.title ? 'title' : 'unresolved', creators: sharedCreators,
     };
   }
@@ -237,16 +252,19 @@ export function resolveMemberships(entries: Record<string, any>[], catalogue: Ca
 // compare tracked, unresolved works in the same medium. Never join graphs on
 // title similarity or reinterpret an official relationship as a sequel.
 function groupReleaseVariants(entries: Record<string, any>[], results: Record<string, Membership>, nodes: Catalogue, identity: Map<string, string>) {
-  const candidates = new Map<string, { base: string; membership: Membership; variant: boolean }[]>();
+  type Candidate = { base: string; membership: Membership; variant: boolean };
+  const candidates = new Map<string, Candidate[]>();
+  const localized = new Map<string, Set<Candidate>>();
   for (const entry of entries) {
     const raw = mediaKey(entry);
     const node = nodes[identity.get(raw) || raw];
     const membership = results[String(entry.kitsuId || entry.id || '')];
     if (!['title', 'unresolved'].includes(membership.confidence) || node.relations?.length || crossover.test(node.title)
       || raw.startsWith('game:custom:') || membership.universeKey !== membership.franchiseKey) continue;
-    const title = node.title.replace(/[™®©]/g, '').trim();
+    const title = node.title.replace(/[™®©]/g, '').normalize('NFKC').trim()
+      .replace(/\s*[([]((?:HD |4K )?(?:remaster(?:ed)?|remake|definitive edition|complete edition|director[’']s cut))[)\]]$/i, ' $1');
     const release = titleFallback(title)
-      .replace(/(?:[\s:–—-]+(?:remastered|remaster|remake|redux|playtest|open beta|closed beta|(?:enhanced|definitive|special|deluxe|ultimate|complete|game of the year|goty|anniversary|gold|standard) edition))+$/i, '')
+      .replace(/(?:[\s:–—-]+(?:(?:hd |4k )?remaster(?:ed)?|remake|director[’']s cut|redux|playtest|open beta|closed beta|(?:enhanced|definitive|special|deluxe|ultimate|complete|game of the year|goty|anniversary|gold|standard) edition))+$/i, '')
       .replace(/\s+(?:[1-9]\d?|I{1,3}|IV|VI{0,3}|IX|X)(?:\s*[:–—]\s*.+)?$/i, '').trim();
     // Require a substantial, delimited series name for subtitle-only matches.
     const prefix = release.split(/:\s+|\s+[-–—]\s+/, 1)[0].trim();
@@ -257,11 +275,34 @@ function groupReleaseVariants(entries: Record<string, any>[], results: Record<st
       : String(entry.kitsuId || entry.id).startsWith('manga:') ? 'manga' : String(node.type || entry.mediaType || 'anime').toLowerCase();
     const key = `variant:${medium}:${name}`;
     const bucket = candidates.get(key) || [];
-    bucket.push({ base, membership, variant: title !== base });
+    const candidate = { base, membership, variant: title !== base };
+    bucket.push(candidate);
+    // A translated base may be known only by a provider's alternative title.
+    if (!candidate.variant && node.fetchedAt) for (const alias of node.titles || []) {
+      const alternate = normalizeIdentity(alias);
+      if (alternate.length < 6 || alternate === name || crossover.test(alias)) continue;
+      const alternativeKey = 'variant:' + medium + ':' + alternate;
+      const originals = localized.get(alternativeKey) || new Set<Candidate>();
+      originals.add(candidate);
+      localized.set(alternativeKey, originals);
+    }
     candidates.set(key, bucket);
+  }
+  // Attach localized sequels to a unique original only. Do not bridge competing series.
+  for (const [key, originals] of localized) {
+    const variants = candidates.get(key);
+    if (originals.size !== 1 || !variants?.length || variants.some(row => !row.variant)) continue;
+    const [original] = originals;
+    const baseKey = key.split(':',2).join(':') + ':' + normalizeIdentity(original.base);
+    const bucket = candidates.get(baseKey);
+    if (!bucket || bucket.filter(row => !row.variant).length !== 1) continue;
+    for (const row of variants) bucket.push({...row, base: original.base});
+    candidates.delete(key);
   }
   for (const [key, bucket] of candidates) {
     if (bucket.length < 2 || !bucket.some(item => item.variant)) continue;
+    // A sequel suffix cannot disambiguate two unrelated originals with the same name.
+    if (bucket.filter(item => !item.variant).length > 1) continue;
     const name = bucket.map(item => item.base).sort()[0];
     for (const { membership } of bucket) {
       Object.assign(membership, { franchise: name, universe: name, franchiseKey: key, universeKey: key,

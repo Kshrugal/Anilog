@@ -154,3 +154,16 @@
   .anilog-segments.discover-media { display:flex; width:100%; }
   .anilog-segments.discover-media button { flex:auto; padding-inline:4px; font-size:12px; }
 }
+
+@media(max-width:480px) {
+  .home-media-segments > button { padding-inline:4px; flex:1 1 28%; }
+  .home-view-segments > button:not(.home-view-icon) { padding-inline:3px; }
+  .home-view-segments > .home-view-icon { width:36px; }
+}
+@media(max-width:374px) {
+  .home-library-toolbar .home-view-segments { flex-basis:100%; }
+  .home-view-segments > .home-view-icon { flex:1; }
+  .home-library-tools { width:100%; }
+  .home-library-tools:not([open]) > summary { width:100%; gap:6px; }
+  .home-library-tools:not([open]) .home-tools-label { position:static; width:auto; height:auto; margin:0; clip-path:none; }
+}

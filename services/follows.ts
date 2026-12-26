@@ -10,6 +10,7 @@ export interface FollowNotice {
   timestamp?: { seconds: number; nanoseconds?: number };
   kind?: 'like' | 'comment';
   activityId?: string;
+  interactionId?: string;
 }
 
 export async function setFollowing(db: Firestore, appId: string, uid: string, target: FollowPerson, following: boolean) {
@@ -45,4 +46,27 @@ export function subscribeFollowNotices(db: Firestore, appId: string, uid: string
     if (snapshot.metadata.fromCache) return;
     receive(snapshot.docs.map(item => ({ ...item.data(), id: item.id }) as FollowNotice));
   }, fail);
+}
+
+// The inbox arrives newest first. Keep every reply independently addressable.
+export function groupReactions(notices: FollowNotice[]) {
+  const likes = new Map<string, Map<string, string>>();
+  const rows: { notice: FollowNotice; actors: Map<string, string> }[] = [];
+  for (const notice of notices) {
+    if (!notice.activityId || !notice.kind) continue;
+    const existing = notice.kind === 'like' && likes.get(notice.activityId);
+    if (existing) {
+      if (!existing.has(notice.userId)) existing.set(notice.userId, notice.username);
+      continue;
+    }
+    const actors = new Map([[notice.userId, notice.username]]);
+    if (notice.kind === 'like') likes.set(notice.activityId, actors);
+    rows.push({ notice, actors });
+  }
+  return rows.map(({notice,actors}) => {
+    const names = [...actors.values()];
+    const label = names.length === 1 ? names[0] : names.length === 2 ? names.join(' and ')
+      : names[0] + ', ' + names[1] + ' and ' + (names.length - 2) + (names.length === 3 ? ' other' : ' others');
+    return { ...notice, label };
+  });
 }

@@ -99,7 +99,7 @@ export function compareProfileLibraries(mine: ComparisonEntry[], theirs: Compari
   function index(entries: ComparisonEntry[]) {
     const indexed = new Map<string, ComparisonEntry>();
     for (const entry of entries) {
-      if (entry.hiddenFromStats) continue;
+      if (entry.hiddenFromStats || entry.linkedVnId) continue;
       const key = keyFor(entry);
       if (!key) continue;
       const existing = indexed.get(key);
@@ -121,8 +121,9 @@ export function compareProfileLibraries(mine: ComparisonEntry[], theirs: Compari
     if (gap !== null) { scoreGap += gap; ratedTogether++; }
     titles.push({ key, mine: yourEntry, theirs: otherEntry, myScore, theirScore, gap });
   }
-  // Only suggest entries the profile owner has already made visible.
-  const picks = [...other].filter(([key, entry]) => !yours.has(key) && (scoreOf(entry) || 0) >= 8)
+  // Hidden owner records must not surface as suggestions for titles already played.
+  const suppressed = new Set(mine.filter(e=>e.hiddenFromStats || e.linkedVnId).map(keyFor));
+  const picks = [...other].filter(([key, entry]) => !yours.has(key) && !suppressed.has(key) && (scoreOf(entry) || 0) >= 8)
     .map(([, entry]) => entry).sort((a,b) => scoreOf(b) - scoreOf(a));
   return { titles, picks, ratedTogether, meanGap: ratedTogether ? scoreGap / ratedTogether : null };
 }
@@ -156,4 +157,11 @@ export function profileProgress(entry: any) {
   if (type === 'vn') return `${current}% read`;
   if (type === 'manga') return total ? `${current} / ${total} chapters` : `${current} ${current === 1 ? 'chapter' : 'chapters'} read`;
   return `${current} / ${total || '?'} eps`;
+}
+
+// A neutral prior limits how far a handful of scores can move the estimate.
+export function scoreAgreement(meanGap:number|null, count:number) {
+  if(meanGap===null || count<3) return null;
+  const raw=100-10*meanGap;
+  return Math.round((raw*count+50*5)/(count+5));
 }

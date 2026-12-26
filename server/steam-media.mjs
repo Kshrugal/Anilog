@@ -32,10 +32,16 @@ const series = [
 ];
 const normalize = title => String(title || '').replace(/[™®©]/g,'').normalize('NFKD').toLowerCase()
   .replace(/\p{M}/gu,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
-const prefixes=series.map(normalize);
-export function animeGame(row) {
-  if (known.has(row.appId)) return true;
-  const title=normalize(row.title);
-  return prefixes.some(name=>title===name || title.startsWith(name+' ') ||
-    (/\P{ASCII}/u.test(name) && title.startsWith(name)));
+// Require a complete franchise name and exclude store extras.
+// Longest match wins so explanations remain useful for more specific series.
+const prefixes = series.map(name => ({ name, key: normalize(name) })).sort((a,b) => b.key.length - a.key.length);
+export function steamGameReason(row) {
+  if (known.has(row.appId)) return 'Verified Steam app ID';
+  const title = normalize(row.title);
+  if (/\b(?:demo|trial version|playtest|soundtrack|artbook|art book|wallpaper|original score|season pass|dlc)\b/.test(title)) return '';
+  const match = prefixes.find(({key}) => title === key || title.startsWith(key + ' ') ||
+    (/\P{ASCII}/u.test(key) && title.startsWith(key)));
+  return match ? 'Series match · ' + match.name : '';
 }
+
+export const animeGame = row => Boolean(steamGameReason(row));

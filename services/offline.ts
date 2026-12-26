@@ -24,6 +24,16 @@ export function readCopy(uid:string):Copy|null {
   } catch { /* Storage can be unavailable or cleared. */ }
   return null;
 }
+// null means no confirmed snapshot in this tab. An empty list is an intentional
+// result and must never resurrect games from an older saved copy.
+export function browsingCopy(library: any[] | null, games: Copy['rows'] | null, saved: Copy | null): Copy | null {
+  if (!library && !games) return saved;
+  const media = library ? offlineRows(library) : saved?.rows.filter(row=>row.medium !== 'Game') || [];
+  const gameRows = games ?? saved?.rows.filter(row=>row.medium === 'Game') ?? [];
+  const fromDisk = (!library || !games) && saved;
+  return { saved:fromDisk ? saved.saved : 0, rows:[...media,...gameRows].sort((a,b)=>a.title.localeCompare(b.title)) };
+}
+
 export function forgetCopy(uid:string) { localStorage.removeItem(key(uid)); }
 export function storeCopy(uid:string,items:Record<string,any>[]) {
   if (!uid) throw Error('No account');

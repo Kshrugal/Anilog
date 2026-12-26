@@ -27,7 +27,7 @@ export function ReleaseNotes({ db, appId, uid, automatic, requested, onClose }: 
       checking = false;
       if (!active) return;
       if (options && options.seen >= release.sequence) markReleaseSeen(uid, release.sequence);
-      else if (!document.hidden) setAnnouncing(true);
+      else if (!document.hidden && !document.querySelector('dialog[open], [aria-modal="true"]')) setAnnouncing(true);
     };
     void announce();
     document.addEventListener('visibilitychange', announce);

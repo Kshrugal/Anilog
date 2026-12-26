@@ -1,6 +1,6 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { animeGame } from './steam-media.mjs';
-import { createHmac, randomBytes, timingSafeEqual, verify as verifySignature } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual, verify as verifySignature } from 'node:crypto';
 
 const steamLogin = 'https://steamcommunity.com/openid/login';
 const openidNamespace = 'http://specs.openid.net/auth/2.0';
@@ -40,14 +40,30 @@ function decode(segment) {
   return JSON.parse(Buffer.from(segment, 'base64url').toString('utf8'));
 }
 
-const source=new URL('../public/steam-vn-ids.json',import.meta.url);
-const releases=JSON.parse(readFileSync(existsSync(source)?source:new URL('../dist/steam-vn-ids.json',import.meta.url),'utf8')).data;
+function releaseIndex(name) {
+  const source = new URL('../public/steam-vn-' + name + '.json', import.meta.url);
+  const built = new URL('../dist/steam-vn-' + name + '.json', import.meta.url);
+  return JSON.parse(readFileSync(existsSync(source) ? source : built, 'utf8')).data;
+}
+const releases = releaseIndex('ids');
+let releaseNames;
 
-export function steamSelection(rows,links={}) {
+// Exact, unambiguous VNDB title aliases are suggestions only. Never infer a link or
+// use title-only matches in playtime sync, game selection or edition archiving.
+function suggestedNovel(title) {
+  const key = title.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  if (key.length < 10) return;
+  releaseNames ??= releaseIndex('aliases');
+  return releaseNames[createHash('sha256').update(key).digest('hex').slice(0,24)];
+}
+
+export function steamSelection(rows,links={},review=false) {
   return rows.flatMap(row=>{
     const id=links[row.appId]?.stringValue || releases[row.appId];
     if (/^v[1-9]\d*$/.test(id)) return [{...row,novelId:id}];
-    return animeGame(row)?[row]:[];
+    if (animeGame(row)) return [row];
+    const suggestedVnId = review && suggestedNovel(row.title);
+    return suggestedVnId ? [{...row, suggestedVnId}] : [];
   });
 }
 
@@ -197,7 +213,7 @@ export function createSteamHandler({ origin, projectId, appId, connectionDoc = '
         res.setHeader('Set-Cookie', `anilog_steam_proof=; Max-Age=0; ${cookieOptions}`);
         return jsonResponse(res, 200, { steamId: proof.steamId, link: seal({ purpose: 'link', uid, steamId: proof.steamId, nonce: proof.nonce, origin }) });
       }
-      const { link, appId: gameId } = await readJson(req) || {};
+      const { link, appId: gameId, review } = await readJson(req) || {};
       const connection = unseal(link, 'link');
       if (connection?.uid !== uid || !/^\d{17}$/.test(connection.steamId)) throw new RequestError(403, 'Reconnect your Steam account to refresh playtime.');
       if (path === 'achievements' && (!Number.isInteger(gameId) || gameId <= 0 || gameId > 4294967295)) throw new RequestError(400, 'Select a Steam game.');
@@ -226,7 +242,9 @@ export function createSteamHandler({ origin, projectId, appId, connectionDoc = '
       const owned = await fetcher(endpoint, { signal: AbortSignal.timeout(12000), redirect: 'error' });
       if (owned.status === 429) throw new RequestError(429, 'Steam is busy. Try again later.');
       if (!owned.ok) throw new RequestError(502, 'Steam couldn’t load your games. Try again later.');
-      return jsonResponse(res, 200, { games: steamSelection(steamGames(await owned.json()),fields.novelLinks?.mapValue?.fields) });
+      const rows = steamGames(await owned.json());
+      const games = steamSelection(rows, fields.novelLinks?.mapValue?.fields, review === true);
+      return jsonResponse(res, 200, { games, skipped: rows.length - games.length });
     } catch (error) {
       return jsonResponse(res, error instanceof RequestError ? error.status : 502, { error: error instanceof RequestError ? error.message : 'Steam is temporarily unavailable.' });
     }

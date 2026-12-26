@@ -1,5 +1,5 @@
-import { analyticsMedia, entryId, statusOf, validCompletionDate, timeFor, type LibraryEntry, type analyze } from './analytics';
-import { mediaKey, relationKind, type Catalogue } from './franchises';
+import { analyticsMedia, entryId, statusOf, validCompletionDate, remainingMinutes, type LibraryEntry, type analyze } from './analytics';
+import { catalogueAliases, mediaKey, relationKind, type Catalogue } from './franchises';
 import { readVnJournal } from './vn-journal';
 import type { SteamObservation } from './steam-history';
 
@@ -52,7 +52,9 @@ export function timeline(entries: LibraryEntry[], owner: boolean, observations: 
 }
 
 export function patterns(entries: LibraryEntry[], stats: StatsData, catalogue: Catalogue) {
-  const nodes = new Map(Object.values(catalogue).flatMap(n=>[n.key,...(n.aliases || [])].map(k=>[k,n] as const)));
+  const aliases = catalogueAliases(catalogue);
+  const nodes = new Map(Object.values(catalogue).map(node => [node.key, node]));
+  for (const [key,target] of aliases) nodes.set(key,nodes.get(target));
   const eras = new Map<number,LibraryEntry[]>();
   const media = new Map<string,LibraryEntry[]>();
   const pairs = new Map<string,[LibraryEntry,LibraryEntry]>();
@@ -74,12 +76,8 @@ export function patterns(entries: LibraryEntry[], stats: StatsData, catalogue: C
     media.get(medium).push(item);
     if (statusOf(item)==='planned') {
       plans++;
-      const runtime = stats.times[entryId(item)];
-      if (medium==='anime' && runtime.fullMinutes && !['RELEASING','NOT_YET_RELEASED','current','upcoming'].includes(runtime.status)) {
-        const full = timeFor({...item,status:'completed'},false,catalogue).minutes;
-        backlog+=Math.max(0,full-minutes(item));
-        estimated++;
-      }
+      const left=remainingMinutes(item,catalogue,aliases);
+      if(left!==null) { backlog+=left; estimated++; }
     }
     if (!rating(item) || !node) continue;
     if (node.averageScore>0 && node.averageScore<=100 && node.key.startsWith('anilist:')) {

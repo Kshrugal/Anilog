@@ -1,9 +1,19 @@
+export function trackingDay(date = new Date()) {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return [date.getFullYear(), pad(date.getMonth() + 1), pad(date.getDate())].join('-');
+}
+
+export function progressLimit(entry: any) {
+  if (entry.mediaType === 'vn' || entry.showType === 'Visual Novel' || /^v[1-9]\d*$/.test(entry.kitsuId || entry.id)) return 100;
+  const total = Number(entry.totalEpisodes || entry.chapterCount || entry.episodeCount || entry.attributes?.chapterCount || entry.attributes?.episodeCount);
+  return Number.isSafeInteger(total) && total > 0 ? total : 0;
+}
+
 export function nextProgress(entry: any, now = Date.now()) {
   const isVn = entry.mediaType === 'vn' || entry.showType === 'Visual Novel';
   const watched = Number(entry.watchedEpisodes);
-  const total = Number(entry.totalEpisodes || entry.chapterCount || entry.episodeCount || entry.attributes?.chapterCount || entry.attributes?.episodeCount);
   const current = Number.isFinite(watched) ? Math.max(0, watched) : 0;
-  const limit = isVn ? 100 : Number.isFinite(total) ? Math.max(0, total) : 0;
+  const limit = progressLimit(entry);
   if (limit && current >= limit) return null;
   const progress = limit ? Math.min(limit, current + (isVn ? 5 : 1)) : current + 1;
   const completed = limit > 0 && progress >= limit;
@@ -13,8 +23,8 @@ export function nextProgress(entry: any, now = Date.now()) {
       watchedEpisodes: progress,
       updatedAt: now,
       ...(!current && !entry.startedAt && !entry.completedAt && !entry.repeatCount
-        ? { startedAt: new Date(now).toISOString().slice(0, 10) } : {}),
-      ...(completed ? { status: 'completed', completedAt: entry.completedAt || new Date(now).toISOString().slice(0, 10) } : {}),
+        ? { startedAt: trackingDay(new Date(now)) } : {}),
+      ...(completed ? { status: 'completed', completedAt: entry.completedAt || trackingDay(new Date(now)) } : {}),
     },
   };
 }
@@ -41,7 +51,9 @@ export function scoreSummary(entries: any[]) {
 }
 
 export function planImport(entries: any[], existing: any[], overwrite: boolean, normalize: (title: string) => string) {
-  const ids = new Set(existing.map(entry => String(entry.id || entry.kitsuId)));
+  const ids = new Map(existing.map(entry => [String(entry.id || entry.kitsuId),entry]));
+  const aliases = new Set(existing.filter(e=>e.anilistId && !String(e.id || e.kitsuId).startsWith('manga:') && e.mediaType!=='manga')
+    .map(e=>'anilist:'+e.anilistId));
   const titleKey = (entry: any) => {
     const title = normalize(entry.title || '');
     if (!title) return '';
@@ -57,8 +69,12 @@ export function planImport(entries: any[], existing: any[], overwrite: boolean, 
     const exact = ids.has(id);
     const duplicate = seen.has(id);
     seen.add(id);
-    const reason = duplicate ? 'Duplicate source entry' : exact ? (overwrite ? 'Update exact ID' : 'Keep AniLog') : title && titles.has(title) ? 'Skip title-only match' : 'Add';
-    return { entry, reason, importable: !duplicate && (exact ? overwrite : !(title && titles.has(title))) };
+    const previous=ids.get(id);
+    const changes=importChanges(entry,previous);
+    const start=entry.startedAt || previous?.startedAt, end=entry.completedAt || previous?.completedAt;
+    const reason = duplicate ? 'Duplicate source entry' : start && end && start>end ? 'Check dates' : exact ? (!overwrite ? 'Keep AniLog' : changes.length ? 'Update exact ID' : 'Unchanged')
+      : aliases.has(id) ? 'Already linked' : title && titles.has(title) ? 'Skip title-only match' : 'Add';
+    return {entry,reason,changes,importable:reason==='Add' || reason==='Update exact ID'};
   });
 }
 
@@ -67,8 +83,22 @@ export function importPayload(entry: any, existing?: any) {
   if (existing) {
     // Overwrite imported tracking fields, never local journal notes or settings.
     delete payload.notes;
+    if (existing.imageUrl) delete payload.imageUrl;
+    for (const field of ['startedAt', 'completedAt']) {
+      if (existing[field] && !payload[field]) delete payload[field];
+    }
+    if (typeof existing.updatedAt === 'number' && typeof payload.updatedAt === 'number') {
+      payload.updatedAt = Math.max(existing.updatedAt + 1, payload.updatedAt);
+    }
   }
   return payload;
+}
+
+// Audit user-facing changes, ignoring sync timestamps and preserving local-only fields.
+export function importChanges(entry:any,previous?:any) {
+  return Object.entries(importPayload(entry,previous))
+    .filter(([key,value])=>key!=='updatedAt' && JSON.stringify(previous?.[key])!==JSON.stringify(value))
+    .map(([key,value])=>({key,before:previous?.[key],after:value}));
 }
 
 export function resetBackup(username: string, animeList: any[], activity: any[], exportedAt = new Date().toISOString()) {

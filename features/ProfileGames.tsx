@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Firestore } from 'firebase/firestore';
-import { publishExistingGames } from '../services/game-library';
+import { canPublishExistingGame, publishExistingGames } from '../services/game-library';
 import type { GameEntry } from './useGameLogs';
 
 // Preview shares the real library, so require a deliberate action there.
@@ -9,7 +9,7 @@ const preview = import.meta.env.VITE_DEPLOY_ENV === 'preview' || import.meta.env
 export function ProfileGames({db,appId,uid,games}:{
   db:Firestore;appId:string;uid:string;games:GameEntry[];
 }) {
-  const ids=useMemo(()=>games.filter(game=>!game.hiddenFromStats && !game.linkedVnId && !game.shareOnProfile)
+  const ids=useMemo(()=>games.filter(game=>canPublishExistingGame(game.id,game))
     .map(game=>game.id),[games]);
   const running=useRef(false);
   const attempted=useRef(new Set<string>());

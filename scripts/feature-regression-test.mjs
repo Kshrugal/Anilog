@@ -23,7 +23,7 @@ assert.match(pages, /feedHistory.current\?\.loadMore\(\)/, 'the activity feed ca
 assert.match(pages, /setFollowing\(db, appId, currentUserId/, 'profile and inbox share the follow action');
 assert.doesNotMatch(pages, /batch\.update\(theirRef/, 'following must never attempt to write another user profile');
 assert.match(pages, /Stale 14d/, 'library attention filters must remain available');
-assert.match(pages, /Review .* existing/, 'AniList import conflicts must remain visible before import');
+assert.match(await readFile(new URL('../features/AniListImportPanel.tsx', import.meta.url),'utf8'), /Review .* existing/, 'AniList import conflicts must remain visible before import');
 assert.match(rules, /allow read: if isOwner\(userId\) \|\| canViewLibrary\(appId, userId\)/, 'library visibility must be enforced by Firestore');
 assert.match(rules, /match \/interactions\//, 'social interaction ownership rules must be deployed with the feature');
 assert.match(rules, /request\.resource\.data\.type == 'deck'/, 'deck writes must be validated by Firestore');
@@ -48,7 +48,7 @@ function visit(localStorage = { getItem: key => saved.get(key), setItem: (key, v
 const first = visit();
 const { sequence, title, changes } = first.latestRelease;
 assert.ok(Number.isSafeInteger(sequence) && sequence > 0 && title && changes.length > 0);
-const previousRelease = 2026121501;
+const previousRelease = 2026122001;
 assert.ok(sequence > previousRelease);
 first.markReleaseSeen('returning', previousRelease);
 assert.equal(visit().hasSeenRelease('returning', sequence), false);

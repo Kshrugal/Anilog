@@ -94,9 +94,11 @@ function boundary(overrides = {}) {
     doc: (_db, path) => path, collection: (_db, path) => path, query: path => path, where: () => {}, orderBy: () => {}, limit: () => {},
     getDoc: async path => { reads.push(path); return snapshot({ libraryPublic: true }); },
     getDocs: async path => { reads.push(path); if (path.endsWith('/activity')) throw new Error('Missing composite index'); return { docs: [{ id: 'v1', data: () => ({ title: 'Saved', status: 'reading' }) }] }; },
-    onSnapshot: (path, _options, receive) => {
-      reads.push(path);
-      receive({ metadata: { fromCache: false, hasPendingWrites: false }, docs: [{ id: 'v1', data: () => ({ title: 'Saved', status: 'reading' }) }] });
+    onSnapshot: (path, _options, receive, fail) => {
+      const load = path.endsWith('/publicLibrary')
+        ? overrides.getDocsFromServer ?? overrides.getDocs ?? bindings.getDocs
+        : overrides.getDoc ?? bindings.getDoc;
+      load(path).then(value=>receive({...value,metadata:{fromCache:false,hasPendingWrites:false}}),fail);
       return () => {};
     },
     console: { error() {} }, showToast() {},
@@ -157,7 +159,7 @@ test('private profile never requests library, guests never request own profile o
   assert.equal(privateState.reads.some(path => path.endsWith('/animeList')), false);
   const guest = boundary({ readOnly: true, tab: 'compare' });
   evaluate(effects[0].expression.arguments[0], guest.bindings)();
-  evaluate(effects[1].expression.arguments[0], guest.bindings)();
+  assert.equal(handler('canCompare',guest.bindings),false);
   await handler('handleFriendAction', guest.bindings)();
   await flush();
   assert.equal(guest.reads.some(path => path.includes('/me')), false);
@@ -177,14 +179,23 @@ test('friends-only library relies on server authorization and never loads for gu
   assert.equal(guest.reads.some(path => path.endsWith('/publicLibrary')), false);
 });
 
-test('comparison loads own library only when requested; canceled target fetch cannot repopulate state', async () => {
-  const compare = boundary({ tab: 'compare' });
-  evaluate(effects[1].expression.arguments[0], compare.bindings)();
+test('comparison reuses the owner snapshot only when requested; canceled target fetch cannot repopulate state', async () => {
+  const compare = boundary({ tab:'compare', ownerLibrary:entries, useMemo:fn=>fn() });
+  assert.equal(handler('myList',{...compare.bindings,compareOpen:false}),null);
+  assert.equal(handler('myList',{...compare.bindings,compareOpen:true})[0].kitsuId,'1');
+  evaluate(effects[0].expression.arguments[0],compare.bindings)();
   await flush();
-  assert.ok(compare.reads.some(path => path.endsWith('/me/animeList')));
+  assert.ok(compare.reads.some(path => path.endsWith('/friend/publicLibrary')));
+  assert.ok(!compare.reads.some(path => path.endsWith('/animeList')));
+  const owner = boundary({ visitor:false, targetUid:'me', ownerLibrary:entries, useMemo:fn=>fn(), previewFiller:null, libraryEntries:[] });
+  evaluate(effects[0].expression.arguments[0],owner.bindings)();
+  await flush();
+  assert.equal(handler('list',owner.bindings)[0].kitsuId,'1');
+  assert.ok(!owner.reads.some(path => /\/(animeList|publicLibrary)$/.test(path)));
   let resolve;
   const stale = boundary({ getDoc: () => new Promise(done => { resolve = done; }), readOnly: true });
   const cleanup = evaluate(effects[0].expression.arguments[0], stale.bindings)();
+  evaluate(effects[1].expression.arguments[0], stale.bindings)();
   cleanup();
   resolve(snapshot({}));
   await flush();
@@ -305,4 +316,64 @@ test('recommendations require a visible, unmatched high score and keep adaptatio
   assert.deepEqual(result.picks.map(e=>e.id),['game:steam:410','manga:20']);
   assert.equal(result.titles.length,1);
   assert.equal(result.meanGap,null);
+});
+
+test('live visitor library rejects cached updates and clears rows on revocation', () => {
+  const streams = [];
+  const {state, bindings} = boundary({readOnly:true, onSnapshot:(path, _options, next, fail) => {
+    const sub = {path, next, fail, closed:false};
+    streams.push(sub);
+    return () => { sub.closed = true; };
+  }});
+  const stop = evaluate(effects[0].expression.arguments[0], bindings)();
+  const profile = (libraryVisibility, fromCache=false) =>
+    streams[0].next({...snapshot({libraryVisibility}), metadata:{fromCache}});
+  const rows = (score, fromCache=false) => ({
+    metadata:{fromCache}, docs:[{id:'v1', data:()=>({title:'Book',score})}], docChanges:()=>[{type:'modified',doc:{id:'v1',data:()=>({title:'Book',score})}}],
+  });
+  profile('public', true);
+  assert.equal(streams.length, 1);
+  profile('public');
+  profile('public');
+  assert.equal(streams.length, 2);
+  const first = streams[1];
+  first.next(rows(6,true));
+  assert.deepEqual(state.setList, []);
+  first.next(rows(6));
+  let decoded = 0;
+  const docs = Array.from({length:1000}, (_,i)=>({id:'v'+i, data:()=>{decoded++;return {title:'Book '+i,score:6};}}));
+  first.next({metadata:{fromCache:true},docs});
+  first.next({metadata:{}, docs, docChanges:()=>[]});
+  assert.equal(decoded,1000);
+  const unchanged = state.setList[2];
+  docs[1]={id:'v1',data:()=>{decoded++;return {title:'Book',score:9};}};
+  const removed=docs.pop();
+  first.next({metadata:{},docs,docChanges:()=>[{type:'modified',doc:docs[1]},{type:'removed',doc:removed}]});
+  assert.equal(decoded,1001);
+  assert.equal(state.setList.length,999);
+  assert.equal(state.setList[2],unchanged);
+  assert.equal(state.setList[1].score,9);
+  first.next(rows(9,true));
+  first.next(rows(9));
+  assert.equal(state.setList[0].score, 9);
+  profile('private');
+  assert.ok(first.closed);
+  first.next(rows(4));
+  assert.equal(state.setLibraryPrivate, true);
+  assert.deepEqual(state.setList, []);
+  profile('public');
+  streams[2].next(rows(7));
+  streams[2].fail({code:'permission-denied'});
+  assert.deepEqual(state.setList, []);
+  stop();
+  assert.ok(streams.every(s=>s.closed));
+});
+
+test('compatibility waits for three pairs and grows more responsive with evidence',()=>{
+  assert.equal(helpers.scoreAgreement(null,0),null);
+  assert.equal(helpers.scoreAgreement(0,2),null);
+  assert.equal(helpers.scoreAgreement(0,5),75);
+  assert.ok(helpers.scoreAgreement(0,100)>helpers.scoreAgreement(0,5));
+  assert.ok(helpers.scoreAgreement(9,100)<helpers.scoreAgreement(9,5));
+  assert.equal(helpers.scoreAgreement(5,20),50);
 });

@@ -31,3 +31,26 @@
 @media(prefers-reduced-motion:no-preference) {
   :root:not([data-anilog-reduce-motion]) :is(.social-chips,.compare-lenses) button { transition:background .16s ease,border-color .16s ease }
 }
+
+.social-chips .feed-medium {
+  width:auto;
+  max-width:100%;
+  margin-inline-start:auto;
+  min-height:36px;
+  height:36px;
+  padding-block:0;
+  border-radius:20px;
+  font-size:12px;
+}
+[data-social-target=true] {
+  border-radius:12px;
+  scroll-margin-block:6rem;
+  animation:social-arrival 2.4s ease-out both;
+}
+@keyframes social-arrival {
+  from,20% { box-shadow:0 0 0 2px var(--scene-accent,#67e8f9); }
+  to { box-shadow:0 0 0 2px transparent; }
+}
+@media (prefers-reduced-motion:reduce) {
+  [data-social-target=true] { animation:none; outline:1px solid var(--scene-accent,#67e8f9); }
+}

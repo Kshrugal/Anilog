@@ -5,10 +5,10 @@ import ts from 'typescript';
 
 const trackingSource = await readFile(new URL('../services/tracking.ts', import.meta.url), 'utf8');
 const compiled = ts.transpileModule(trackingSource, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
-const { nextProgress, progressActivityContext, scoreSummary, planImport, importPayload, resetBackup } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`);
+const { nextProgress, progressActivityContext, scoreSummary, importChanges, planImport, importPayload, resetBackup } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`);
 const profileSource = await readFile(new URL('../services/profile.ts', import.meta.url), 'utf8');
 const profile = await import(`data:text/javascript;base64,${Buffer.from(ts.transpileModule(profileSource, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText).toString('base64')}`);
-const pages = ts.createSourceFile('Pages.tsx', await readFile(new URL('../features/Pages.tsx', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const pages = ts.createSourceFile('Pages.tsx', (await readFile(new URL('../features/AniListImportPanel.tsx', import.meta.url), 'utf8'))+'\n'+ await readFile(new URL('../features/Pages.tsx', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 
 // Execute the real handler bodies with a small in-memory Firestore boundary.
 function handler(component, name, bindings) {
@@ -31,7 +31,7 @@ const snapshot = (value, id = 'entry') => ({ id, ref: id, exists: () => value !=
 const querySnapshot = entries => ({ docs: entries.map(([id, value]) => snapshot(value, id)), size: entries.length });
 
 test('progress caps, completes once, keeps dates, and handles unknown episode totals', () => {
-  const now = Date.parse('2026-11-16T12:00:00Z');
+  const now = new Date(2026, 10, 16, 12).getTime();
   const next = nextProgress({ watchedEpisodes: 11, totalEpisodes: 12 }, now);
   assert.equal(next.progress, 12);
   assert.equal(next.changes.status, 'completed');
@@ -120,7 +120,7 @@ test('undo reverses completion, preserves legacy dates, and rejects newer edits'
   const result = await fixture.save('v11');
   assert.equal(result.completed, true);
   assert.equal(fixture.entry().status, 'completed');
-  assert.equal(fixture.activities()[0].context, 'read 100% of');
+  assert.equal(fixture.activities()[0].context, 'completed');
   assert.equal(await result.undo(), true);
   assert.equal(fixture.entry().watchedEpisodes, '98');
   assert.equal(fixture.entry().completedAt, '2020-01-01');
@@ -214,7 +214,7 @@ test('decimal scores use integer buckets and exact values for mean and median', 
 
 test('title-only conflicts stay skipped with overwrite; source IDs are deduplicated', () => {
   const existing = [{ kitsuId: '123', title: 'Same Title' }, { kitsuId: 'anilist:2', title: 'Other' }];
-  const entries = [{ kitsuId: 'anilist:1', title: 'Same Title' }, { kitsuId: 'anilist:2', title: 'Other' }, { kitsuId: 'anilist:3', title: 'New' }, { kitsuId: 'anilist:3', title: 'New' }];
+  const entries = [{ kitsuId: 'anilist:1', title: 'Same Title' }, { kitsuId: 'anilist:2', title: 'Other', score:8.5 }, { kitsuId: 'anilist:3', title: 'New' }, { kitsuId: 'anilist:3', title: 'New' }];
   const plan = planImport(entries, existing, true, normalize);
   assert.deepEqual(plan.map(item => item.importable), [false, true, true, false]);
   assert.equal(plan[0].reason, 'Skip title-only match');
@@ -235,8 +235,10 @@ test('actual import handler replans from server and writes anime and manga only 
   let imported;
   const manga = { kitsuId: 'manga:3', title: 'Same', mediaType: 'manga', watchedEpisodes: 24 };
   const entries = [{ kitsuId: 'anilist:1', title: 'Same' }, { kitsuId: 'anilist:2', title: 'Exact', notes: 'public', score: 9 }, manga];
-  const existing = { notes: 'private', shareNoteActivity: false, score: 4 };
+  const existing = { title:'Exact', notes: 'private', shareNoteActivity: false, score: 4 };
   const run = handler('AniListImportPanel', 'importList', {
+    progressRef:{current:false}, setProcessed:quiet, checkpoint:quiet, scope:'both', auth:{currentUser:{uid:'me'}},importChanges,
+    importPlan:planImport(entries,[{id:'kitsu:1',title:'Same'},{id:'anilist:2',title:'Exact',...existing}],true,normalize),
     preview: { entries, user: { name: 'Source' } }, importing: false, importableEntries: entries,
     updateExisting: true, db: {}, userId: 'me', appId: 'app',
     setImporting: quiet, setError: quiet, setFreshList: quiet, setLastImport: quiet, setPreview: quiet, setAniListUsername: quiet,
@@ -259,6 +261,8 @@ test('actual import handler protects an exact ID created after preview when over
   let imported;
   const entries = [{ kitsuId: 'anilist:1', title: 'New' }];
   const run = handler('AniListImportPanel', 'importList', {
+    progressRef:{current:false}, setProcessed:quiet, checkpoint:quiet, scope:'both', auth:{currentUser:{uid:'me'}},importChanges,
+    importPlan:planImport(entries,[],false,normalize),
     preview: { entries, user: { name: 'Source' } }, importing: false, importableEntries: entries, updateExisting: false,
     db: {}, userId: 'me', appId: 'app', setImporting: quiet, setError: quiet, setFreshList: quiet, setLastImport: quiet, setPreview: quiet, setAniListUsername: quiet,
     collection: quiet, doc: () => ({ id: 'anilist:1' }), getDocsFromServer: async () => querySnapshot([]),
@@ -343,4 +347,106 @@ test('quick progress adds a start only on first progress and undo removes it',as
   assert.equal(fixture.entry().startedAt,undefined);
   assert.equal(nextProgress({watchedEpisodes:3,totalEpisodes:4}).changes.startedAt,undefined);
   assert.equal(nextProgress({watchedEpisodes:0,startedAt:'2020-02-01'}).changes.startedAt,undefined);
+});
+
+test('last episode, chapter and VN increment publish just one completion, reversible with Undo', async () => {
+  for (const [id, watchedEpisodes, totalEpisodes] of [['anilist:45',11,12],['manga:45',11,12],['v45',95,0]]) {
+    const fixture = quickProgressFixture({ status:'watching', watchedEpisodes, totalEpisodes });
+    const saved = await fixture.save(id);
+    assert.equal(fixture.entry().status, 'completed');
+    assert.deepEqual(fixture.activities().map(e=>[e.type,e.context,e.audience]), [['status_change','completed','followers']]);
+    assert.equal(await saved.undo(), true);
+    assert.equal(fixture.entry().watchedEpisodes, watchedEpisodes);
+    assert.equal(fixture.activities().length, 0);
+  }
+});
+
+test('reimports preserve artwork, missing dates and notes while updating progress', () => {
+  const previous = { imageUrl:'custom.jpg', completedAt:'2025-12-31', notes:'private', updatedAt:55 };
+  const incoming = { imageUrl:'default.jpg', completedAt:null, notes:'source', watchedEpisodes:7, updatedAt:45 };
+  assert.deepEqual({...previous,...importPayload(incoming,previous)}, {...previous,watchedEpisodes:7,updatedAt:56});
+  assert.equal(importPayload(incoming).imageUrl,'default.jpg');
+});
+
+test('bulk completion respects local dates and known totals, Undo is atomic and rejects later edits', async () => {
+  const bulk = await readFile(new URL('../services/bulk-library.ts', import.meta.url),'utf8');
+  const code = ts.transpile(bulk.replace(/^import .*$/gm,'').replace(/^export /gm,''), {target:ts.ScriptTarget.ES2022});
+  const rows = new Map([['1',{watchedEpisodes:2,totalEpisodes:12}],['manga:1',{watchedEpisodes:5}],['v1',{watchedEpisodes:20}]]);
+  const erase = Symbol();
+  const tx = {
+    get: ref => snapshot(rows.get(ref.id)),
+    update: (ref,patch) => rows.set(ref.id,Object.fromEntries(Object.entries({...rows.get(ref.id),...patch}).filter(([,v])=>v!==erase))),
+  };
+  const module = await import('data:text/javascript;base64,'+Buffer.from(compiled).toString('base64'));
+  const {bulkPatch,updateSelection} = new Function('trackingDay','progressLimit','runTransaction','doc','deleteField','isGameId',code+';return {bulkPatch,updateSelection}')(
+    module.trackingDay,module.progressLimit,(_,cb)=>cb(tx),(_db,_path,id)=>({id}),()=>erase,profile.isGameId);
+  for (const hour of [0,23]) {
+    const date = new Date(2026,11,31,hour,30);
+    assert.equal(bulkPatch('completed',false,{},date).completedAt,'2026-12-31');
+    assert.equal(nextProgress({totalEpisodes:1},+date).changes.completedAt,'2026-12-31');
+  }
+  const complete = () => updateSelection({},'app','owner',[...rows].map(([id,r])=>({id,updatedAt:r.updatedAt})),'completed');
+  const undo = await complete();
+  const progress = () => [...rows.values()].map(r=>r.watchedEpisodes);
+  assert.deepEqual(progress(),[12,5,100]);
+  assert.equal(await undo(),true);
+  assert.deepEqual(progress(),[2,5,20]);
+  const stale = await complete();
+  rows.get('1').updatedAt++;
+  assert.equal(await stale(),false);
+  assert.deepEqual(progress(),[12,5,100]);
+});
+
+test('AniList retry skips confirmed rows and preserves local artwork even when source dates change',()=>{
+  const entry={title:'Example',kitsuId:'anilist:50',score:8.5,imageUrl:'default',updatedAt:100,notes:'external'};
+  const old={...entry,id:entry.kitsuId,imageUrl:'chosen',updatedAt:110,notes:'private'};
+  const [row]=planImport([entry],[old],true,normalize);
+  assert.equal(row.reason,'Unchanged');
+  assert.equal(row.importable,false);
+  assert.deepEqual(importChanges({...entry,score:7},old),[{key:'score',before:8.5,after:7}]);
+  assert.equal(planImport([entry],[{id:'kitsu:44',anilistId:50,title:'Japanese title'}],true,normalize)[0].importable,false);
+});
+
+test('AniList import stops when the exact reviewed values changed, including during a transaction',async()=>{
+  const entries=[{kitsuId:'anilist:50',score:9,title:'Local'}];
+  for(const stale of ['before','during']) {
+    let writes=0,message='',reads=0;
+    const old={title:'Local',score:7};
+    const run=handler('AniListImportPanel','importList',{
+      progressRef:{current:false},setProcessed:quiet,checkpoint:quiet,scope:'anime',auth:{currentUser:{uid:'me'}},importChanges,
+      importPlan:planImport(entries,[{id:'anilist:50',...old}],true,normalize),preview:{entries,user:{name:'Test'}},
+      importing:false,importableEntries:entries,updateExisting:true,db:{},appId:'a',userId:'me',setImporting:quiet,
+      setError:s=>{message=s;},setFreshList:quiet,setLastImport:quiet,setPreview:quiet,collection:quiet,doc:()=>({id:'anilist:50'}),
+      getDocsFromServer:async()=>querySnapshot([['anilist:50',{...old,score:stale==='before'?6:7}]]),
+      runTransaction:async (_db,fn)=>fn({get:async()=>{reads++;return snapshot({...old,score:6});},set:()=>writes++}),
+      planImport,normalizeTitle:normalize,importPayload,onImported:quiet,showToast:quiet,
+    });
+    await run();
+    assert.equal(writes,0);
+    assert.equal(reads,stale==='before'?0:1);
+    assert.match(message,/changed|paused/);
+  }
+});
+
+test('pause or session switch blocks an in-flight AniList write and leaves the recovery checkpoint',async()=>{
+  for(const action of ['pause','switch']) {
+    const auth={currentUser:{uid:'me'}}, progressRef={current:false};
+    const entries=[{kitsuId:'anilist:7',title:'Saved'}];
+    let writes=0,pending,notice;
+    const run=handler('AniListImportPanel','importList',{
+      auth,progressRef,scope:'anime',importChanges,importPlan:planImport(entries,[],false,normalize),
+      preview:{entries,user:{name:'Account'}},importing:false,importableEntries:entries,updateExisting:false,
+      db:{},appId:'a',userId:'me',setImporting:quiet,setProcessed:quiet,checkpoint:v=>{pending=v;},
+      setError:v=>{notice=v;},setFreshList:quiet,setLastImport:quiet,setPreview:quiet,collection:quiet,doc:()=>({id:'anilist:7'}),
+      getDocsFromServer:async()=>querySnapshot([]),runTransaction:async (_db,fn)=>fn({get:async()=>{
+        if(action==='pause') progressRef.current=false;
+        else auth.currentUser={uid:'other'};
+        return snapshot(undefined);
+      },set:()=>writes++}),planImport,normalizeTitle:normalize,importPayload,onImported:quiet,showToast:quiet,
+    });
+    await run();
+    assert.equal(writes,0);
+    assert.match(notice,/paused/);
+    assert.deepEqual(pending,{name:'Account',scope:'anime',count:0,updateExisting:false});
+  }
 });

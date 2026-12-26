@@ -7,7 +7,7 @@ import { sharedGames, sharedGameFields, type GameLog } from './game-library';
 import { mergeSteamPlaytime, totalSteamPlaytime } from './steam-playtime';
 import { readVnJournal, vnJournalFields, vnTotals, vnTrackedMinutes } from './vn-journal';
 
-export type SteamGame = { novelId?: string; appId: number; title: string; minutes: number };
+export type SteamGame = { suggestedVnId?: string; novelId?: string; appId: number; title: string; minutes: number };
 export type SteamConnection = {
   steamId: string;
   link: string;
@@ -101,7 +101,7 @@ const steamVisualNovelIds: Partial<Record<number, string>> = {
 export const steamVisualNovelId = (appId: number, connection?: SteamConnection) =>
   connection?.novelLinks?.[appId] || steamVisualNovelIds[appId];
 export const steamImportGames = (games: SteamGame[], connection?: SteamConnection) =>
-  games.filter(game => !game.novelId && !steamVisualNovelId(game.appId, connection) && animeGame(game));
+  games.filter(game => !game.suggestedVnId && !game.novelId && !steamVisualNovelId(game.appId, connection) && animeGame(game));
 const steamNovelRef = (db: Firestore, appId: string, uid: string, id: string) => doc(db, `artifacts/${appId}/public/data/users/${uid}/animeList`, id);
 
 export type NovelChoice = { id: string; title: string; minutes: number; revision: number; steamApp?: number; steamId?: string; override?: boolean };
@@ -126,7 +126,7 @@ export function suggestNovels(rows: SteamGame[], choices: NovelChoice[], connect
   }
   const suggestions = new Map<number, string>();
   for (const row of rows) {
-    const id = existing.get(row.appId) || steamVisualNovelId(row.appId, connection) || row.novelId || catalogue[row.appId] || names.get(key(row.title));
+    const id = existing.get(row.appId) || steamVisualNovelId(row.appId, connection) || row.novelId || catalogue[row.appId] || row.suggestedVnId || names.get(key(row.title));
     if (id) suggestions.set(row.appId, id);
   }
   return suggestions;
@@ -259,7 +259,7 @@ export async function syncSteamGames(db: Firestore, appId: string, uid: string, 
   const activeLease = await runTransaction(db, async transaction => {
     const current = (await transaction.get(connectionRef)).data() as SteamConnection | undefined;
     const now = Date.now();
-    if (current?.link !== connection.link || (current.lease?.expires || 0) > now) {
+    if (!current || current.link !== connection.link || current.steamId !== connection.steamId || (current.lease?.expires || 0) > now) {
       if (mode === 'manual') throw new Error('Steam is already syncing or the connection changed. Try again shortly.');
       return false;
     }
@@ -310,7 +310,7 @@ export async function syncSteamGames(db: Firestore, appId: string, uid: string, 
           const updatedAt = Math.max(Date.now(), (currentLog?.updatedAt || 0) + 1);
           const playtimeMinutes = totalSteamPlaytime(source);
           const log: Partial<GameLog> = currentLog ? {} : {
-            mediaType: 'game', shareOnProfile: true, title: gameTitle(id, row.title).title, status: row.minutes ? 'paused' : 'planned',
+            mediaType: 'game', shareOnProfile: true, profileShareSource: 'automatic', title: gameTitle(id, row.title).title, status: row.minutes ? 'paused' : 'planned',
             score: 0, platform: 'Steam', notes: '',
           };
           transaction.set(snapshot.ref, { ...log, steamPlaytime: source, playtimeMinutes, updatedAt }, { merge: true });
@@ -344,10 +344,12 @@ export async function syncSteamGames(db: Firestore, appId: string, uid: string, 
           const journal = readVnJournal(entry);
           const existing = journal.steamPlaytime;
           if (existing?.steamId !== connection.steamId || existing.appId !== row.appId || existing.minutes > row.minutes || vnSteamIsCurrent(entry, journal, row)) return;
-          if (existing.include && !entry.hiddenFromStats && row.minutes > existing.minutes) {
-            deltas.push({ id: steamVisualNovelId(row.appId, activeLease), minutes: row.minutes - existing.minutes });
+          const fields = steamNovelFields(entry, connection.steamId, row);
+          const increase = Math.round(fields.vnPlaytimeHours * 60) - vnTrackedMinutes(journal);
+          if (!entry.hiddenFromStats && increase > 0) {
+            deltas.push({ id: steamVisualNovelId(row.appId, activeLease), minutes: increase });
           }
-          transaction.update(snapshot.ref, steamNovelFields(entry, connection.steamId, row));
+          transaction.update(snapshot.ref, fields);
         });
         return deltas;
       });
@@ -383,20 +385,28 @@ export async function reviewOldImports(db:Firestore, appId:string, uid:string, c
     .sort((a,b)=>a.title.localeCompare(b.title));
 }
 
-export function untouchedImport(row:OldImport) {
+export function standardSteamLog(row:OldImport) {
   const source=row.steamPlaytime;
   return source?.mode==='steam' && source.manualMinutes===0 && source.minutes===row.playtimeMinutes &&
     row.status===(source.minutes ? 'paused' : 'planned') && row.platform==='Steam' && !row.score && !row.notes &&
-    !row.moments?.length && !row.completedAt && !row.franchiseName && !row.shareOnProfile && !row.hiddenFromStats;
+    !row.moments?.length && !row.completedAt && !row.franchiseName && row.profileShareSource !== 'manual';
 }
 
-export async function removeOldImports(db:Firestore, appId:string, uid:string, connection:SteamConnection,
-  selected:OldImport[], releases:Record<string,string>) {
+// Old versions didn't record whether sharing was automatic. Unknown stays opt-in.
+export function untouchedImport(row:OldImport) {
+  return standardSteamLog(row) && !row.steamCleanupKept && !row.hiddenFromStats &&
+    (!row.shareOnProfile || row.profileShareSource === 'automatic');
+}
+
+export type CleanupAction = 'keep' | 'hide' | 'remove';
+export async function applySteamCleanup(db:Firestore, appId:string, uid:string, connection:SteamConnection,
+  selected:OldImport[], releases:Record<string,string>, action: CleanupAction) {
   const journal=collection(db,root(appId,uid));
-  let removed=0;
+  if (!['keep','hide','remove'].includes(action)) throw new Error('Choose a cleanup action.');
+  let changed=0;
   for (let i=0;i<selected.length;i+=30) {
     const batch=selected.slice(i,i+30);
-    removed+=await runTransaction(db,async tx=>{
+    changed+=await runTransaction(db,async tx=>{
       const current=(await tx.get(steamConnectionRef(db,appId,uid))).data() as SteamConnection | undefined;
       if (!current || current.link!==connection.link || current.steamId!==connection.steamId || (current.lease?.expires || 0)>Date.now())
         throw new Error('Steam changed or is syncing. Review older imports again.');
@@ -407,12 +417,30 @@ export async function removeOldImports(db:Firestore, appId:string, uid:string, c
         const reviewed=batch[index];
         if (!data || data.updatedAt!==reviewed.updatedAt || data.title!==reviewed.title ||
           !outdatedImport({...data,id:snapshot.id},current,releases)) return;
-        tx.delete(snapshot.ref);
+        // Older clients can update individual fields without advancing updatedAt.
+        const fields = ['steamCleanupKept','shareOnProfile','hiddenFromStats','profileShareSource',
+          'status','platform','score','playtimeMinutes','notes','franchiseName','completedAt'] as const;
+        if (fields.some(key => data[key] !== reviewed[key]) ||
+            data.steamPlaytime?.minutes !== reviewed.steamPlaytime?.minutes ||
+            data.steamPlaytime?.mode !== reviewed.steamPlaytime?.mode ||
+            data.steamPlaytime?.manualMinutes !== reviewed.steamPlaytime?.manualMinutes ||
+            JSON.stringify(data.moments) !== JSON.stringify(reviewed.moments)) return;
+        if (action === 'keep') {
+          if (data.steamCleanupKept) return;
+          tx.update(snapshot.ref, { steamCleanupKept:true });
+          count++;
+          return;
+        }
+        if (action === 'hide') {
+          if (data.hiddenFromStats && !data.shareOnProfile) return;
+          tx.update(snapshot.ref, { hiddenFromStats:true, shareOnProfile:false, steamCleanupKept:false,
+            updatedAt:Math.max(Date.now(),(data.updatedAt || 0)+1) });
+        } else tx.delete(snapshot.ref);
         if (data.shareOnProfile) tx.delete(doc(sharedGames(db,appId,uid),snapshot.id));
         count++;
       });
       return count;
     });
   }
-  return removed;
+  return changed;
 }

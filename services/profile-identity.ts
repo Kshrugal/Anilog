@@ -40,8 +40,8 @@ export function showcaseUrl(item: ShowcaseItem) {
   return item.source === 'vndb' ? `https://vndb.org/${id}` : item.source === 'kitsu' ? `https://kitsu.app/anime/${id}` : `https://anilist.co/${item.kind === 'characters' ? 'character' : 'anime'}/${id}`;
 }
 // Explicit public projection: never spread a private library document.
-export const PUBLIC_LIBRARY_FIELDS = ['kitsuId', 'title', 'imageUrl', 'totalEpisodes', 'status', 'watchedEpisodes', 'score', 'favorite', 'repeatCount', 'startedAt', 'completedAt', 'genres', 'mediaType', 'showType', 'provider', 'anilistId', 'durationMinutes', 'updatedAt', 'vnPlaytimeHours', 'skippedAnimeFiller', 'skipFillerOnRewatches', 'franchiseName'];
-export type SharedFillerSelection = { skippedAnimeFiller: string; skipFillerOnRewatches?: true };
+export const PUBLIC_LIBRARY_FIELDS = ['kitsuId', 'title', 'imageUrl', 'totalEpisodes', 'status', 'watchedEpisodes', 'score', 'favorite', 'repeatCount', 'startedAt', 'completedAt', 'genres', 'mediaType', 'showType', 'provider', 'anilistId', 'durationMinutes', 'updatedAt', 'vnPlaytimeHours', 'readingTimeHours', 'skippedAnimeFiller', 'skipFillerOnRewatches', 'franchiseName'];
+export type SharedFillerSelection = { readingTimeHours?: number; skippedAnimeFiller?: string; skipFillerOnRewatches?: true };
 export function publicLibraryEntry(entry: Record<string, any>, includeFiller = true) {
   const result: Record<string, any> = {};
   for (const key of ['kitsuId', 'title', 'imageUrl', 'status', 'startedAt', 'completedAt', 'mediaType', 'showType', 'provider']) {
@@ -49,6 +49,9 @@ export function publicLibraryEntry(entry: Record<string, any>, includeFiller = t
   }
   for (const key of ['totalEpisodes', 'watchedEpisodes', 'score', 'repeatCount', 'anilistId', 'durationMinutes', 'vnPlaytimeHours']) {
     if (typeof entry[key] === 'number' && Number.isFinite(entry[key])) result[key] = Math.max(0, entry[key]);
+  }
+  if (entry.mediaType === 'manga' && typeof entry.readingTimeHours === 'number' && entry.readingTimeHours > 0 && entry.readingTimeHours <= 100000) {
+    result.readingTimeHours = entry.readingTimeHours;
   }
   if (typeof entry.franchiseName === 'string' && entry.franchiseName.trim()) result.franchiseName = entry.franchiseName.trim().slice(0, 120);
   if (typeof entry.favorite === 'boolean') result.favorite = entry.favorite;

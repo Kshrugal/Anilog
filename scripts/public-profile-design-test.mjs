@@ -91,7 +91,7 @@ const component = ast.statements.find(n => ts.isFunctionDeclaration(n) && n.name
 function renderProfile(state, props = {}) {
   const names = component.body.statements.filter(ts.isVariableStatement).flatMap(s => [...s.declarationList.declarations]).filter(n => ts.isArrayBindingPattern(n.name) && n.initializer?.expression?.getText(ast) === 'useState').map(n => n.name.elements[0].name.text);
   let index = 0;
-  const values = { loadedTarget: { targetUid: 'friend', currentUserId: 'me', readOnly: false }, libraryEntries: entries, loading: false, activityLoading: false, ...state };
+  const values = { loadedTarget: { targetUid: 'friend', currentUserId: 'me', readOnly: false }, libraryEntries: entries, fetching: false, activityLoading: false, ...state };
   const bound = { useLibraryBatch:()=>({limit:48}), MoreTitles:()=>null, ProfileGames:()=>null, useGameLogs: (_db,_app,uid,shared) => ({ entries: uid && shared ? state.sharedGameEntries || [] : [], unavailable:state.gamesError, loading:state.gamesLoading }), React, ...profile, ...analytics, ...identity, ...ui, ProfileCompare, appId: 'test', IdentityShowcase: () => null, ProfileBio, useProfileIdentity: () => ({ identity: state.identity || identity.defaultIdentity(), revision: 0, loading: false, error: '' }), useState: initial => { const name = names[index++]; return [Object.hasOwn(values, name) ? values[name] : typeof initial === 'function' ? initial() : initial, () => {}]; }, useMemo: callback => callback(), useEffect() {}, useContext: () => ({ theme: {} }), ThemeContext: {},
     useFranchiseCatalogue: () => ({ catalogue: {}, state: { loading: false } }),
     AnalyticsDashboard: props => React.createElement('div', { 'data-public-statistics': props.title, 'data-editable': String(props.editableGroups), 'data-counted-minutes': analytics.analyze(props.entries).minutes }),
@@ -100,7 +100,7 @@ function renderProfile(state, props = {}) {
     TitleStack: props => React.createElement('div', { 'data-log-owner': props.ownerId, 'data-log-read-only': String(props.readOnly), 'data-shared-progress': props.sharedProgress?.username, 'data-preview-filler': props.visitorPreviewLog?.skippedAnimeFiller, 'data-log-title': props.anime.kitsuId }),
   };
   const Page = new Function(...Object.keys(bound), `${compile(component.getText(ast).replace(/^export /, ''))};return UserProfilePage;`)(...Object.values(bound));
-  return renderToStaticMarkup(React.createElement(Page, { db: {}, currentUserId: 'me', targetUser: { uid: 'friend', username: 'Friend' }, readOnly: false, ...props }));
+  return renderToStaticMarkup(React.createElement(Page, { db: {}, ownerLibrary:state.myList || [], currentUserId: 'me', targetUser: { uid: 'friend', username: 'Friend' }, readOnly: false, ...props }));
 }
 test('account controls appear only on the signed-in owner profile', () => {
   const state = { loadedTarget: { targetUid: 'me', currentUserId: 'me', readOnly: false } };
@@ -197,7 +197,7 @@ test('each comparison collection handles rated, planned and unmatched titles',()
     const bindings={...compareBindings,useState:value=>React.useState(index++===1?focus:value)};
     const View=new Function(...Object.keys(bindings),compile(compareBody)+';return ProfileCompare;')(...Object.values(bindings));
     const html=renderToStaticMarkup(React.createElement(View,{comparison,friendName:'Friend',checking:false,onSelect(){}}));
-    assert.match(html,/90%/);
+    assert.match(html,/at least 3 shared titles/);
     if(focus==='picks') assert.match(html,/Suggested/);
     if(['favorites','together'].includes(focus)) assert.match(html,/8\/10/);
     if(['split','next','backlog'].includes(focus)) assert.match(html,/No titles match/);
@@ -215,4 +215,44 @@ test('visitor preview and friend profile count the same shared game minutes with
   assert.match(renderProfile({...preview,tab:'stats',targetLibraryPublic:false},props),/data-counted-minutes="0"/);
   assert.match(renderProfile({...state,tab:'stats',gamesLoading:true}),/Loading statistics/);
   assert.match(renderProfile({...state,tab:'stats',gamesError:true}),/Retry games/);
+});
+
+test('visitor profile, owner preview and header count the same verified anime once and include manga time',()=>{
+  const anime=profile.profileEntry({id:'anilist:60122',title:'Test',status:'completed',updatedAt:7,totalEpisodes:12,durationMinutes:24});
+  const older=profile.profileEntry({...anime,id:'123',kitsuId:'123',anilistId:60122,updatedAt:1});
+  const manga=profile.profileEntry({id:'manga:123',title:'Test',status:'completed',mediaType:'manga',readingTimeHours:1.25});
+  const libraryEntries=[anime,older,manga];
+  assert.match(renderProfile({libraryEntries,tab:'stats'}),/data-counted-minutes="363"/);
+  assert.match(renderProfile({libraryEntries,tab:'overview'}),/6h 3m/);
+  const preview=renderProfile({libraryEntries:[anime,older,{...manga,readingTimeHours:undefined}],tab:'stats',visitorPreview:true,
+    loadedTarget:{targetUid:'me',currentUserId:'me',readOnly:false,visitorPreview:true}},
+    {targetUser:{uid:'me',username:'Me'},ownFillerPreview:new Map([[manga.id,{readingTimeHours:1.25}]])});
+  assert.match(preview,/data-counted-minutes="363"/);
+  assert.match(preview,/Visitors will see it once sharing is enabled/);
+});
+
+test('View all keeps the in-progress medium selected on a profile', () => {
+  for (const media of ['all','anime','manga','vn','game']) {
+    const calls = [];
+    const tree = ui.PublicProfileOverview({entries, stats, media, onLibrary:(...args)=>calls.push(args)});
+    const button = walk(tree).find(n=>n.type==='button' && String(n.props.children?.[0]).includes('View all'));
+    button.props.onClick();
+    assert.deepEqual(calls, [[media,'watching']]);
+  }
+});
+
+test('You might like includes fresh plans and skips already started, mirrored or hidden entries',()=>{
+  const mine=[{id:'v1',status:'planned'},{id:'v2',status:'planned',watchedEpisodes:10},
+    {id:'v3',status:'planned',completedAt:'2025-12-01'},{id:'v4',hiddenFromStats:true},
+    {id:'game:steam:5',linkedVnId:'v4'}].map(profile.profileEntry);
+  const theirs=[...mine.map(({id})=>({id})),{id:'v6'}].map(({id})=>profile.profileEntry({id,status:'completed',title:'Pick '+id,score:9}));
+  const comparison=profile.compareProfileLibraries(mine,theirs);
+  let index=0;
+  const bindings={...compareBindings,useState:value=>React.useState(index++===1?'picks':value)};
+  const View=new Function(...Object.keys(bindings),compile(compareBody)+';return ProfileCompare;')(...Object.values(bindings));
+  const html=renderToStaticMarkup(React.createElement(View,{comparison,friendName:'Friend',checking:false,onSelect(){}}));
+  assert.match(html,/Pick v1/);
+  assert.match(html,/On your planned list/);
+  assert.match(html,/Pick v6/);
+  assert.doesNotMatch(html,/Pick (v[234]|game)/);
 });

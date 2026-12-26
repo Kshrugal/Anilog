@@ -11,12 +11,15 @@ export function useGameLogs(db: Firestore, appId: string, uid: string | null, sh
   const retry = () => { setResult(null); setAttempt(value => value + 1); };
   const [result, setResult] = useState<{ uid: string; shared: boolean; entries: GameEntry[]; unavailable?: boolean } | null>(null);
   useEffect(() => {
-    if (!db || !uid) return;
+    if (!db || !uid) { setResult(null); return; }
     const ref = shared ? sharedGames(db, appId, uid) : gameLibraryQuery(db, appId, uid);
     let loaded = false;
     return onSnapshot(ref, { includeMetadataChanges: true }, snapshot => {
       // Acknowledgements can be metadata-only after a local write.
-      if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) { loaded=false; return; }
+      if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) {
+        if (shared && snapshot.metadata.fromCache) setResult(null);
+        loaded=false; return;
+      }
       if (loaded && !snapshot.docChanges().length) return;
       loaded = true;
       const entries = snapshot.docs.filter(item => !item.data().linkedVnId).map(item => {

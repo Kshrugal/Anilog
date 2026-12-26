@@ -198,3 +198,16 @@ test('distinctive subtitle stems group without merging generic first words', () 
   assert.equal(matches['game:steam:1'].franchise, 'Northern Lights');
   assert.equal(new Set(Object.values(matches).map(row => row.franchiseKey)).size, 4);
 });
+
+test('localized sequels and bracketed editions need a unique base',()=>{
+  const base=entry('anilist:23451','Beyond the Mountain');
+  const sequel=entry('anilist:23452','Yama no Mukou Season 2');
+  const remaster=entry('anilist:23453','Beyond the Mountain (HD Remaster)');
+  const catalogue={[base.kitsuId]:{key:base.kitsuId,title:base.title,titles:['Yama no Mukou'],fetchedAt:1}};
+  const data=resolveMemberships([base,sequel,remaster],catalogue);
+  assert.equal(new Set(Object.values(data).map(row=>row.franchiseKey)).size,1);
+  const rival=entry('anilist:23454','Across the Mountain');
+  catalogue[rival.kitsuId]={...catalogue[base.kitsuId],key:rival.kitsuId,title:rival.title};
+  const contested=resolveMemberships([base,sequel,rival],catalogue);
+  assert.equal(new Set(Object.values(contested).map(row=>row.franchiseKey)).size,3);
+});

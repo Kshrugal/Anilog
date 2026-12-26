@@ -47,12 +47,14 @@ export function HomeActivity({ initialFollowing = false, db, appId, userId, acce
       subscribe([userId]);
       return () => stopActivity?.();
     }
-    if (filter === 'all') subscribe([userId]);
     const stopProfile = onSnapshot(doc(db, `artifacts/${appId}/public/data/users/${userId}`), snapshot => {
       const profile = snapshot.data();
       const following = followedIds(profile?.followingIds || profile?.friends || []).filter(id => id !== userId);
       subscribe((filter === 'all' ? [userId, ...following] : following).sort());
-    }, () => setStatus('error'));
+    }, () => {
+      if (filter === 'all') subscribe([userId]);
+      else setStatus('error');
+    });
     return () => { stopProfile(); stopActivity?.(); };
   }, [db, appId, userId, filter]);
 

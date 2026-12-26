@@ -104,7 +104,7 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
       if (!remove && moments.some(m=>!m.text.trim())) throw Error('Enter text for each journal entry or remove empty entries.');
       const data = remove ? null : gameLog(custom ? form.title : game.title, form.status, form.hours, form.score, form.platform, form.notes);
       if (data && form.completedAt && !validCompletionDate(form.completedAt)) throw new Error('Enter a valid completion date.');
-      const source = data && saved?.steamPlaytime ? { ...saved.steamPlaytime, mode: steamMode, manualMinutes: data.playtimeMinutes } : null;
+      const source = data && saved?.steamPlaytime ? { ...saved.steamPlaytime, mode: steamMode, manualMinutes: steamMode === 'steam' ? saved.steamPlaytime.manualMinutes : data.playtimeMinutes } : null;
       if (source) data.playtimeMinutes = totalSteamPlaytime(source);
       await saveGameLog(db, appId, uid, game.id, saved, data ? {
         ...data, ...(moments.length ? {moments} : {}), franchiseName: franchiseName.trim(), hiddenFromStats: hidden, ...(source ? { steamPlaytime: source } : {}), ...(form.completedAt ? { completedAt: form.completedAt } : {}),
@@ -189,15 +189,16 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
                   </select>
                 </label>
                 {!steam && <label className="grid gap-1.5 text-sm">Playtime (hours)
-                  <input type="number" min="0" max="100000" step="0.01" placeholder="0" className="anilog-control w-full" value={form.hours} onChange={event => update('hours', event.target.value)} />
+                  <input type="number" inputMode="decimal" min="0" max="100000" step="0.01" placeholder="0" className="anilog-control w-full" value={form.hours} onChange={event => update('hours', event.target.value)} />
                 </label>}
                 {steam && <div className="anilog-surface grid gap-2 rounded-xl p-3 text-sm sm:col-span-2">
                   <p className="text-gray-300">Steam {gameTime(steam.minutes)} · Total {gameTime(effectiveMinutes)}</p>
+                  <p className="text-xs text-gray-400">{steamMode === 'manual' ? 'Your manual total stays fixed when Steam syncs.' : steamMode === 'additional' ? 'Only add time played outside Steam.' : 'Stats use the latest synced Steam hours.'}</p>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <label className="grid gap-1.5">Playtime source
                       <select className="anilog-control w-full" value={steamMode} onChange={event => {
                         const mode = event.target.value as SteamPlaytimeMode;
-                        if (mode === 'manual') update('hours', hoursText(effectiveMinutes));
+                        if (mode === 'manual') update('hours', hoursText(steam.mode === 'manual' ? steam.manualMinutes : effectiveMinutes));
                         if (mode === 'additional') update('hours', hoursText(steam.manualMinutes && steam.mode === 'additional' ? steam.manualMinutes : 0));
                         setSteamMode(mode);
                       }}>
@@ -205,7 +206,7 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
                       </select>
                     </label>
                     {steamMode !== 'steam' && <label className="grid gap-1.5">{steamMode === 'additional' ? 'Extra hours' : 'Manual total (hours)'}
-                      <input type="number" min="0" max="100000" step="0.01" placeholder="0" className="anilog-control w-full" value={form.hours} onChange={event => update('hours', event.target.value)} />
+                      <input type="number" inputMode="decimal" min="0" max="100000" step="0.01" placeholder="0" className="anilog-control w-full" value={form.hours} onChange={event => update('hours', event.target.value)} />
                     </label>}
                   </div>
                 </div>}
@@ -228,8 +229,8 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
                   <label className="flex items-center gap-2 text-sm">
                     <input type="checkbox" checked={hidden} onChange={event => setHidden(event.target.checked)} /> Hide from Stats and profile
                   </label>
-                  <p className="text-xs text-gray-400">{hidden ? 'Only you can see this game in your library.' : 'This game follows your library visibility and counts in profile Stats. Notes and moments stay private.'}</p>
-                  {!hidden && hasActivity && <label className="flex items-center gap-2 text-sm">
+                  <p className="text-xs text-gray-400">{hidden ? 'New updates stay private. Previous Social posts stay visible.' : 'This game follows your library visibility and counts in profile Stats. Notes and moments stay private.'}</p>
+                  {!hidden && !saved?.hiddenFromStats && hasActivity && <label className="flex items-center gap-2 text-sm">
                     <input type="checkbox" disabled={!defaultReady} checked={postActivity} onChange={event => setPostActivity(event.target.checked)} /> Post this update to followers
                   </label>}
                 </div>

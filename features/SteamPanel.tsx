@@ -1,6 +1,6 @@
 import { steamVnIds } from '../services/steam-vns';
-import { reviewOldImports, untouchedImport, removeOldImports, type OldImport } from '../services/steam-sync';
-import { animeGame } from '../server/steam-media.mjs';
+import { reviewOldImports, untouchedImport, standardSteamLog, applySteamCleanup, type CleanupAction, type OldImport } from '../services/steam-sync';
+import { animeGame, steamGameReason } from '../server/steam-media.mjs';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Gamepad2, RefreshCw } from 'lucide-react';
 import { deleteDoc, getDocFromServer, updateDoc, type Firestore } from 'firebase/firestore';
@@ -12,17 +12,17 @@ import { nextSteamSync, restoreSteamConnection, steamPreferencesRef, keepSteamGa
 import { titleLinkPath } from '../services/title-links';
 import type { useSteamConnection } from './useSteamConnection';
 
-type Props = { requestLibrary: () => void; libraryReady: boolean; libraryError: string; entries: Record<string, any>[]; db: Firestore; appId: string; uid: string; status: ReturnType<typeof useSteamConnection> };
+type Props = { onPending?:(count:number)=>void; libraryReady: boolean; libraryError: string; entries: Record<string, any>[]; db: Firestore; appId: string; uid: string; status: ReturnType<typeof useSteamConnection> };
 const actionClass = 'anilog-control w-fit';
 
-export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries, db, appId, uid, status }: Props) {
+export function SteamPanel({ onPending, libraryReady, libraryError, entries, db, appId, uid, status }: Props) {
   const [params, setParams] = useSearchParams();
   const callback = params.get('steam');
   const handled = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [library, setLibrary] = useState<{ games: SteamGame[]; catalogue: Record<string, string>; link: string; expires: number } | null>(null);
+  const [library, setLibrary] = useState<{ games: SteamGame[]; skipped: number; catalogue: Record<string, string>; link: string; expires: number } | null>(null);
   const [unplayed, setUnplayed] = useState(false);
   const [novelQuery, setNovelQuery] = useState('');
   const [query, setQuery] = useState('');
@@ -34,24 +34,34 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
   const leaseActive = (linked?.lease?.expires || 0) > Date.now();
   const [cleanup,setCleanup]=useState<{link:string; rows:OldImport[]; releases:Record<string,string>} | null>(null);
   const [picked,setPicked]=useState(new Set<string>());
-  const [confirmRemoval,setConfirmRemoval]=useState(false);
+  const [decision,setDecision]=useState<CleanupAction | null>(null);
+  const [includeReviewed,setIncludeReviewed]=useState(false);
   const older=cleanup && linked?.link===cleanup.link ? cleanup : null;
+  const visibleOlder = older?.rows.filter(row=>includeReviewed || (!row.steamCleanupKept && !row.hiddenFromStats)) || [];
+  const selectedOlder = visibleOlder.filter(row=>picked.has(row.id));
+  const customized = selectedOlder.filter(row=>!standardSteamLog(row)).length;
+  const selectedMinutes = selectedOlder.reduce((sum,row)=>sum+row.playtimeMinutes,0);
   async function reviewOlder() {
     const releases=await steamVnIds();
     const rows=await reviewOldImports(db,appId,uid,linked,releases);
     setLibrary(null);
-    setConfirmRemoval(false);
-    setPicked(new Set(rows.filter(untouchedImport).map(row=>row.id)));
+    setDecision(null);
+    setIncludeReviewed(false);
+    setPicked(new Set());
     setCleanup({link:linked.link,rows,releases});
   }
-  async function removeSelected() {
-    const selected=older.rows.filter(row=>picked.has(row.id));
-    setCleanup(null);
+  async function commitCleanup() {
+    if (!decision || !older || !selectedOlder.length) return;
+    const verb = {keep:'Kept',hide:'Hid',remove:'Removed'}[decision];
     try {
-      const count=await removeOldImports(db,appId,uid,linked,selected,older.releases);
-      setNotice(`Removed ${count} of ${selected.length} selected games. Changed entries were skipped.`);
+      const count=await applySteamCleanup(db,appId,uid,linked,selectedOlder,older.releases,decision);
+      setNotice(`${verb} ${count} of ${selectedOlder.length} selected. Changed or already handled entries were skipped.`);
     } catch {
-      throw new Error('Cleanup stopped. Some games may already be removed. Review older imports again.');
+      throw new Error('Cleanup stopped. Some changes may have been saved. Review older imports again.');
+    } finally {
+      setCleanup(null);
+      setDecision(null);
+      setPicked(new Set());
     }
   }
   const review = library && library.link === linked?.link ? library : null;
@@ -63,9 +73,14 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
   const candidates = useMemo(() => suggestNovels(review?.games || [], choices, linked, review?.catalogue), [review, choices, linked]);
   const suggestions = useMemo(() => {
     const matches = new Map(candidates);
-    for (const id of asGames) if (!steamVisualNovelId(id, linked) && !choices.some(vn => vn.steamApp === id)) matches.delete(id);
+    for (const id of asGames) if (!review?.games.some(row=>row.appId===id && row.suggestedVnId) && !steamVisualNovelId(id, linked) && !choices.some(vn => vn.steamApp === id)) matches.delete(id);
     return matches;
-  }, [candidates, choices, linked, asGames]);
+  }, [candidates, choices, linked, asGames, review]);
+  useEffect(()=>{
+    if(!onPending) return;
+    const linkedIds=new Set(choices.filter(c=>c.steamId===linked?.steamId && c.override && linked?.novelLinks?.[c.steamApp]===c.id).map(c=>c.steamApp));
+    onPending(libraryReady && review ? review.games.filter(row=>suggestions.has(row.appId) && !linkedIds.has(row.appId)).length : 0);
+  },[onPending,libraryReady,linked,review,suggestions,choices]);
   const release = review?.games.find(row => row.appId === pair?.app);
   const selectedNovel = choices.find(item => item.id === pair?.vn);
   const creating = conversion && conversion.app === release?.appId && conversion.id === pair?.vn && !selectedNovel ? conversion : null;
@@ -124,17 +139,16 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
 
   async function preview() {
     setCleanup(null);
-    requestLibrary();
     const [response, preferences] = await Promise.all([
-      steamRequest<{ games: SteamGame[] }>(db, uid, 'library', { link: linked.link }),
+      steamRequest<{ games: SteamGame[]; skipped?: number }>(db, uid, 'library', { link: linked.link, review:true }),
       getDocFromServer(steamPreferencesRef(db, appId, uid, linked.steamId)),
     ]);
     setPair(null);
-    const games=response.games.filter(row=>row.novelId || steamVisualNovelId(row.appId,linked) || animeGame(row));
+    const games=response.games.filter(row=>row.novelId || row.suggestedVnId || steamVisualNovelId(row.appId,linked) || animeGame(row));
     const catalogue=Object.fromEntries(games.filter(row=>row.novelId).map(row=>[row.appId,row.novelId]));
     setAsGames(new Set<number>((preferences.data()?.games || []).filter(id=>!catalogue[id])));
     setConversion(null);
-    setLibrary({ catalogue, games: games.sort((a, b) => b.minutes - a.minutes || a.title.localeCompare(b.title)),
+    setLibrary({ catalogue, skipped: response.skipped || 0, games: games.sort((a, b) => b.minutes - a.minutes || a.title.localeCompare(b.title)),
       link: linked.link, expires: Date.now() + 15 * 60_000 });
     setExcluded(new Set());
     setUnplayed(false);
@@ -215,7 +229,7 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-300">
           <span className="font-semibold text-white">Connected</span>
           <a href={`https://steamcommunity.com/profiles/${linked.steamId}`} target="_blank" rel="noreferrer" className="underline underline-offset-2">View Steam profile</a>
-          {linked.lastSyncAt && <span>Last synced {new Date(linked.lastSyncAt).toLocaleString()}</span>}
+          {linked.lastSyncAt && <span>Last successful sync {new Date(linked.lastSyncAt).toLocaleString()}</span>}
           {linked.autoSync && linked.imported && <span>Auto-sync every 6 hours while AniLog is open and online. {nextSteamSync(linked) > Date.now() ? 'Next check ' + new Date(nextSteamSync(linked)).toLocaleString() : 'Check due now.'}</span>}
         </div>
         <label className="flex items-center gap-2 text-sm text-gray-200">
@@ -235,27 +249,57 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
           <button type="button" className={actionClass} disabled={busy} onClick={() => setConfirmDisconnect(value => !value)}>Disconnect</button>
         </div>
         {older && <section className="anilog-surface space-y-3 rounded-xl p-4 text-sm">
-          <h4 className="font-semibold">Older Steam imports · {older.rows.length} unmatched</h4>
-          {older.rows.length ? <>
-            <p className="text-gray-300">These games no longer match the import filter. Only standard Steam logs are preselected. Uncheck any you want to keep.</p>
-            <fieldset disabled={busy || confirmRemoval} className="max-h-64 overflow-y-auto divide-y divide-white/10">
-              {older.rows.map(row=><label key={row.id} className="flex min-h-11 items-center gap-3 py-2">
-                <input type="checkbox" checked={picked.has(row.id)} onChange={event=>{
-                  const next=new Set(picked);
-                  if(event.target.checked) next.add(row.id); else next.delete(row.id);
-                  setPicked(next);
-                }}/>
-                <span className="flex-1 break-words">{row.title}{!untouchedImport(row) && <small className="block text-amber-200">Customized or shared</small>}</span>
-                <span className="text-xs text-gray-300">{gameTime(row.playtimeMinutes)}</span>
-              </label>)}
-            </fieldset>
-            {confirmRemoval && <p role="alert" className="text-amber-200">Permanently remove {picked.size} games, including their hours, notes, ratings and shared profile entries? This affects your AniLog account across Preview and main. Your Steam account is unchanged.</p>}
-          </> : <p>No unmatched Steam imports found.</p>}
-          <div className="flex flex-wrap gap-2">
-            {older.rows.length>0 && <button type="button" className={actionClass} disabled={busy || leaseActive || !picked.size}
-              onClick={()=>confirmRemoval ? void run(removeSelected) : setConfirmRemoval(true)}>{confirmRemoval?'Confirm removal':`Remove selected (${picked.size})`}</button>}
-            <button type="button" className={actionClass} disabled={busy} onClick={()=>confirmRemoval ? setConfirmRemoval(false) : setCleanup(null)}>{confirmRemoval?'Back':'Close'}</button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="font-semibold">Older Steam imports · {visibleOlder.length}</h4>
+            <button type="button" className={actionClass} disabled={busy} onClick={()=>setCleanup(null)}>Close</button>
           </div>
+          <p className="text-xs leading-relaxed text-gray-300">These games have no current anime or VN match. Keep leaves a log as it is. Hide keeps the log private and excludes it from Stats, profiles and Compare. Past posts stay visible.</p>
+          {older.rows.some(row=>row.steamCleanupKept || row.hiddenFromStats) &&
+            <label className="flex items-center gap-2"><input type="checkbox" disabled={busy || !!decision} checked={includeReviewed}
+              onChange={e=>{setIncludeReviewed(e.target.checked);setPicked(new Set());}}/>Include kept and hidden games</label>}
+          {visibleOlder.length ? <>
+            <fieldset disabled={busy || !!decision} className="min-w-0 space-y-2">
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className={actionClass} disabled={!visibleOlder.some(untouchedImport)}
+                  onClick={()=>setPicked(new Set(visibleOlder.filter(untouchedImport).map(row=>row.id)))}>Select untouched</button>
+                <button type="button" className={actionClass} disabled={!picked.size} onClick={()=>setPicked(new Set())}>Clear selection</button>
+              </div>
+              <div className="max-h-64 overflow-y-auto divide-y divide-white/10">
+                {visibleOlder.map(row=><label key={row.id} className="flex min-h-11 cursor-pointer items-center gap-3 py-2">
+                  <input type="checkbox" checked={picked.has(row.id)} onChange={event=>{
+                    const next=new Set(picked);
+                    if(event.target.checked) next.add(row.id); else next.delete(row.id);
+                    setPicked(next);
+                  }}/>
+                  <span className="min-w-0 flex-1 break-words">{row.title}
+                    <small className="block text-gray-400">{[
+                      row.hiddenFromStats ? 'Hidden' : row.shareOnProfile ? row.profileShareSource==='automatic' ? 'Shared automatically' : 'Shared' : 'Unshared',
+                      row.steamCleanupKept && 'Kept', !standardSteamLog(row) && 'Edited',
+                      row.steamPlaytime.mode==='manual' ? 'Manual total' : row.steamPlaytime.mode==='additional' ? 'Steam + extra' : 'Steam',
+                    ].filter(Boolean).join(' · ')}</small>
+                  </span>
+                  <span className="text-xs tabular-nums text-gray-300">{gameTime(row.playtimeMinutes)}</span>
+                </label>)}
+              </div>
+            </fieldset>
+            {picked.size>0 && <p className="text-xs text-gray-300">{picked.size} selected · {gameTime(selectedMinutes)} logged{customized>0 && ' · '+customized+' edited'}</p>}
+            {!decision ? <div className="flex flex-wrap gap-2">
+              {(['keep','hide','remove'] as const).map(action=><button key={action} type="button"
+                disabled={busy || leaseActive || !picked.size} className={actionClass+(action==='remove'?' text-rose-300':'')}
+                onClick={()=>setDecision(action)}>{{keep:'Keep',hide:'Hide',remove:'Remove'}[action]} selected</button>)}
+            </div> : <div className="space-y-2">
+              <p role="alert" className={decision==='remove'?'text-rose-300':'text-gray-200'}>
+                {decision==='remove' ? 'Permanently delete the selected AniLog entries, hours, ratings, notes and journal moments? This cannot be undone.' :
+                  decision==='hide' ? 'Hide the selection? Restore it anytime in Stats → Franchises.' : 'Keep the selection with its current visibility and skip it in future reviews?'}
+                {' '}Changes apply to your account on both preview and main. Steam is unchanged.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className={actionClass} disabled={busy || leaseActive}
+                  onClick={()=>void run(commitCleanup)}>{decision==='remove'?'Confirm removal':decision==='hide'?'Confirm hide':'Confirm keep'}</button>
+                <button type="button" className={actionClass} disabled={busy} onClick={()=>setDecision(null)}>Back</button>
+              </div>
+            </div>}
+          </> : <p>No more unmatched games to review.</p>}
         </section>}
         {leaseActive && <p role="status" className="text-xs text-gray-300">Syncing Steam games…</p>}
         {confirmDisconnect && <div className="anilog-surface space-y-2 rounded-xl p-3 text-sm">
@@ -274,7 +318,7 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
         <h4 className="font-semibold">Review Steam import</h4>
         <button type="button" onClick={() => setLibrary(null)} className={actionClass} disabled={busy}>Close review</button>
       </div>
-      <section className="space-y-3 border-t border-white/10 pt-3" aria-label="Visual novel playtime">
+      <section id="steam-matches" className="space-y-3 border-t border-white/10 pt-3" aria-label="Visual novel playtime">
         <h4 className="font-semibold">Visual novel playtime</h4>
         <p className="text-xs text-gray-300">Choose one release per VN. Review a match to convert a previous game import or add a new VN. Suggestions stay out of game imports.</p>
         <p className="text-xs text-gray-400">Release matches from <a className="underline" href="https://vndb.org/">VNDB</a> under <a className="underline" href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL</a> · <a className="underline" href="/steam-vn-ids.json" download>Steam IDs</a> · <a className="underline" href="/steam-vn-aliases.json" download>Search index</a></p>
@@ -287,12 +331,12 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
             return <li className="flex flex-wrap items-center justify-between gap-2 py-2" key={row.appId}>
               <div className="min-w-0">
                 <Link to={titleLinkPath(id)} className="break-words text-sm font-medium hover:underline">{row.title}</Link>
-                <p className="text-xs text-gray-400">{gameTime(row.minutes)} on Steam{choice ? ` · ${gameTime(choice.minutes)} in journal` : ' · Visual novel'}</p>
+                <p className="text-xs text-gray-400">{gameTime(row.minutes)} on Steam{choice ? ` · ${gameTime(choice.minutes)} in journal` : ' · Visual novel'} · {active ? 'Using Steam time' : linked.novelLinks?.[row.appId] ? 'Saved link' : row.novelId ? 'VNDB release' : 'Title match · verify before linking'}</p>
               </div>
               <div className="flex flex-wrap gap-2">
                 {!choice && !linked.visualNovels?.includes(row.appId) ? <button type="button" className={actionClass} disabled={busy} onClick={() => void run(() => reviewNew(row.appId, id))}>Review as VN</button> :
                   <button type="button" className={actionClass} disabled={busy} onClick={() => selectPair(row.appId, id)}>{active ? 'Manage link' : 'Review match'}</button>}
-                {!row.novelId && !steamVisualNovelId(row.appId, linked) && !choice?.steamApp &&
+                {!row.novelId && !row.suggestedVnId && !steamVisualNovelId(row.appId, linked) && !choice?.steamApp &&
                   <button type="button" className={actionClass} disabled={busy} onClick={() => void run(() => classify(row.appId, true))}>Keep as game</button>}
               </div>
             </li>;
@@ -351,6 +395,7 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
         </div>}
       </section>
       <h4 className="border-t border-white/10 pt-3 font-semibold">Anime-related games</h4>
+      <p className="text-xs text-gray-400">{review.skipped.toLocaleString()} titles skipped without a recognized anime or VN match. Only checked games will import. Existing manual totals stay in place.</p>
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" checked={unplayed} onChange={event => { setUnplayed(event.target.checked); setLimit(30); }} disabled={busy} /> Include unplayed games
       </label>
@@ -369,7 +414,7 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
             const include = event.target.checked;
             setExcluded(current => { const next = new Set(current); if (include) next.delete(game.appId); else next.add(game.appId); return next; });
           }} />
-          <span className="min-w-0 flex-1 break-words">{game.title}</span><span className="shrink-0 text-xs text-gray-300">{gameTime(game.minutes)}</span>
+          <span className="min-w-0 flex-1 break-words">{game.title}<small className="block text-gray-400">{steamGameReason(game)}</small></span><span className="shrink-0 text-xs text-gray-300">{gameTime(game.minutes)}</span>
         </label>)}
         {!matching.length && <p className="py-3 text-sm text-gray-400">No Steam games match this view.</p>}
       </div>

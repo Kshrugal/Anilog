@@ -1,3 +1,4 @@
+import { trackingDay } from './tracking';
 // Browser-only observations. Never use them to calculate library totals.
 export type SteamObservation = { id: string; day: string; minutes: number };
 const keyFor = (uid: string) => 'anilog:steam-history:v1:' + uid;
@@ -19,7 +20,7 @@ export function recordHistory(uid: string, changes: { id: string; minutes: numbe
   try {
     const rows = readHistory(uid);
     if (!rows) return;
-    const day = new Date().toISOString().slice(0,10);
+    const day = trackingDay();
     const index = new Map(rows.map(row=>[row.day + ':' + row.id,row]));
     for (const {id, minutes} of changes) {
       if (!Number.isSafeInteger(minutes) || minutes <= 0) continue;

@@ -1,3 +1,4 @@
+import { animeGame } from '../server/steam-media.mjs';
 import type { Moment } from './moments';
 import type { SteamPlaytime } from './steam-playtime';
 import { gameTime } from './profile';
@@ -22,6 +23,8 @@ export type GameLog = {
   updatedAt: number;
   completedAt?: string;
   shareOnProfile?: boolean;
+  profileShareSource?: 'automatic' | 'manual';
+  steamCleanupKept?: boolean;
   linkedVnId?: string;
   hiddenFromStats?: boolean;
   franchiseName?: string;
@@ -49,6 +52,7 @@ export async function loadGameLog(db: Firestore, appId: string, uid: string, id:
 }
 
 export function gameActivity(previous: GameLog | null, next: GameLog) {
+  if (!previous && next.status === 'completed') return { type: 'add', context: 'completed' };
   if (!previous) return { type: 'add', context: `added ${next.status === 'planned' ? 'to planned games' : 'to their games'}` };
   if (next.status === 'completed' && previous.status !== 'completed') return { type: 'status_change', context: 'completed' };
   const addedMinutes = next.playtimeMinutes - previous.playtimeMinutes;
@@ -76,14 +80,17 @@ export async function saveGameLog(db: Firestore, appId: string, uid: string, id:
     }
     const updatedAt = Math.max(Date.now(), (baseline?.updatedAt || 0) + 1);
     const visible = Boolean(next && !next.hiddenFromStats && !next.linkedVnId);
-    if (next) transaction.set(ref, { ...next, shareOnProfile:visible, updatedAt });
+    if (next) transaction.set(ref, {
+      ...next, shareOnProfile: visible, profileShareSource: 'manual',
+      ...(current?.steamCleanupKept ? { steamCleanupKept: true } : {}), updatedAt,
+    });
     else transaction.delete(ref);
 
     if (next && visible) {
       transaction.set(published, sharedGameFields(next,updatedAt));
     } else if (current?.shareOnProfile) transaction.delete(published);
 
-    if (activityRef) transaction.set(activityRef, {
+    if (activityRef && visible && !current?.hiddenFromStats) transaction.set(activityRef, {
       ...activity, userId: uid, username: options.username || 'AniLog member',
       animeTitle: next!.title, animeKitsuId: id, animeImageUrl: options.imageUrl || '',
       audience: FOLLOWER_ACTIVITY_AUDIENCE, sharedBy: uid, timestamp: serverTimestamp(),
@@ -98,6 +105,13 @@ export function sharedGameFields(log: GameLog, updatedAt: number) {
     ...(franchiseName ? { franchiseName } : {}), ...(completedAt ? { completedAt } : {}) };
 }
 
+// Never expand visibility for a legacy Steam import that the current filter rejects.
+export function canPublishExistingGame(id: string, game: GameLog) {
+  if (game.mediaType !== 'game' || game.hiddenFromStats || game.linkedVnId || game.shareOnProfile) return false;
+  if (!game.steamPlaytime || !id.startsWith('game:steam:')) return true;
+  return animeGame({ appId: Number(id.slice(11)), title: game.title });
+}
+
 // Read the current journal row inside the transaction so a hide, deletion or
 // VN conversion during a migration always wins. Keep the original log date.
 export async function publishExistingGames(db: Firestore, appId: string, uid: string, ids: string[]) {
@@ -109,9 +123,9 @@ export async function publishExistingGames(db: Firestore, appId: string, uid: st
       const records = await Promise.all(batch.map(id=>tx.get(doc(source,id))));
       for (const record of records) {
         const log = record.data() as GameLog | undefined;
-        if (!log || log.mediaType!=='game' || log.hiddenFromStats || log.linkedVnId || log.shareOnProfile) continue;
+        if (!log || !canPublishExistingGame(record.id, log)) continue;
         tx.set(doc(published,record.id),sharedGameFields(log,log.updatedAt));
-        tx.update(record.ref,{shareOnProfile:true});
+        tx.update(record.ref,{shareOnProfile:true, profileShareSource:'automatic'});
       }
     });
   }

@@ -66,3 +66,34 @@
   .public-profile-header nav { gap:0; padding-inline:0; }
   .public-profile-header nav button { flex:1 0 auto; padding:14px 5px; font-size:12px; }
 }
+
+.profile-library-tools {
+  display:grid;
+  grid-template-columns:auto minmax(12rem,1fr) auto auto;
+  align-items:center;
+  gap:10px;
+}
+.profile-library-tools .anilog-segments { flex-wrap:nowrap; }
+.profile-library-tools .anilog-search-field { min-width:0; }
+.profile-library-tools > :last-child button { width:38px; padding:0; }
+.profile-statuses button { font-variant-numeric:tabular-nums; }
+.profile-progress-media button[aria-pressed=false],.profile-progress-media button span,.public-profile-metrics { color:#a8b1bf; }
+.profile-progress-media button[aria-pressed=true] { border-color:var(--profile-accent,#fff); }
+@media(max-width:1023px) {
+  .profile-library-tools { grid-template-columns:minmax(0,1fr) auto auto; }
+  .profile-library-tools > :first-child { grid-column:1/-1; width:100%; }
+  .profile-library-tools > :first-child button { flex:1 1 auto; }
+}
+@media(max-width:639px) {
+  .profile-library-tools { grid-template-columns:minmax(0,1fr) auto; gap:8px; }
+  .profile-library-tools > .anilog-search-field { grid-column:1/-1; }
+  .profile-library-tools select { width:100%; }
+  .profile-library-tools > :last-child button { width:44px; }
+  .profile-library-tools > :first-child { flex-wrap:wrap; }
+  .profile-library-tools > :first-child button,.profile-progress-media button { padding-inline:6px; flex:1 1 auto; }
+  .profile-statuses button { flex:1 1 28%; padding-inline:3px; white-space:normal; }
+}
+@media(max-width:420px) {
+  .profile-library-tools > :first-child button,.profile-progress-media button { flex-basis:28%; white-space:normal; }
+  .profile-owner-tools { gap:5px; }
+}

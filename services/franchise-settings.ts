@@ -29,7 +29,7 @@ export async function updateFranchise(db: Firestore, appId: string, uid: string,
         transaction.update(ref, { ...change, shareOnProfile: false, updatedAt });
         if (data.shareOnProfile) transaction.delete(published);
       } else if ('hiddenFromStats' in change) {
-        transaction.update(ref, { ...change, shareOnProfile:true, updatedAt });
+        transaction.update(ref, { ...change, shareOnProfile:true, profileShareSource:'manual', updatedAt });
         transaction.set(published, sharedGameFields(data as GameLog,updatedAt));
       } else {
         transaction.update(ref, { ...change, updatedAt });

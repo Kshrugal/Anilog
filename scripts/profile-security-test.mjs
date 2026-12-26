@@ -75,6 +75,7 @@ try {
   const serviceSource = name => readFile(new URL('../services/' + name + '.ts', import.meta.url), 'utf8');
   const loadService = async name => import(moduleUrl((await serviceSource(name))
     .replace("'firebase/firestore'", JSON.stringify(import.meta.resolve('firebase/firestore')))
+    .replace("'./tracking'", JSON.stringify(moduleUrl(await serviceSource('tracking'))))
     .replace("'./profile'", JSON.stringify(moduleUrl(await serviceSource('profile'))))
     .replace('import.meta.env.VITE_DEPLOY_ENV', "'preview'")));
   const { updateSelection } = await loadService('bulk-library');
@@ -86,6 +87,20 @@ try {
   await allowed(saveOptions(...args, { seen: 5 }));
   assert.deepEqual(await readOptions(...args), { postGames: true, seen: 5 });
   await denied(readOptions(stranger.firestore(), 'demo-anilog', 'owner'));
+  const {restoreMissing}=await loadService('restore-library');
+  const recovery=Array.from({length:26},(_,n)=>({
+    id:n===25?'game:steam:125':'anilist:'+(10000+n),game:n===25,
+    data:{mediaType:n===25?'game':'anime',title:'Saved '+n,status:'planned',hiddenFromStats:true}
+  }));
+  let interrupted=false;
+  await assert.rejects(restoreMissing(...args,recovery,()=>{if(interrupted) throw new Error('Interrupted');},()=>{interrupted=true;}),/Interrupted/);
+  const first=doc(db,userPath+'/animeList/anilist:10000');
+  await allowed(updateDoc(first,{title:'More recent edit'}));
+  assert.equal(await restoreMissing(...args,recovery,()=>{},()=>{}),1);
+  assert.equal((await getDoc(first)).data().title,'More recent edit');
+  assert.equal((await getDoc(doc(db,gameJournal,'game:steam:125'))).data().hiddenFromStats,true);
+  assert.equal((await getDoc(doc(db,userPath+'/sharedGames/game:steam:125'))).exists(),false);
+  await denied(restoreMissing(stranger.firestore(),'demo-anilog','owner',recovery.slice(0,1),()=>{},()=>{}));
   const privateGame = doc(db, gameJournal, gameId);
   const publicGame = doc(db, projectionPath);
   await allowed(setDoc(publicGame, sharedGame));
@@ -105,6 +120,13 @@ try {
   await allowed(editGame('watching'));
   assert.equal((await getDoc(publicGame)).data().status, 'playing');
   assert.equal((await getDoc(publicGame)).data().completedAt, undefined);
+  const undoPause=await editGame('paused');
+  assert.equal((await getDoc(publicGame)).data().status,'paused');
+  assert.equal(await undoPause(),true);
+  assert.equal((await getDoc(publicGame)).data().status,'playing');
+  const undoDrop=await editGame('dropped');
+  assert.equal((await getDoc(privateGame)).data().status,'dropped');
+  assert.equal(await undoDrop(),true);
   await allowed(editGame('hide'));
   assert.equal((await getDoc(publicGame)).exists(), false);
   assert.equal((await getDoc(privateGame)).data().shareOnProfile, false);
@@ -138,6 +160,12 @@ try {
     { skippedAnimeFiller: '26, '.repeat(1000) + '27' }, { skippedAnimeFiller: '26', skipFillerOnRewatches: 'yes' },
     { skippedAnimeFiller: '26', mediaType: 'manga' }, { skippedAnimeFiller: '26', showType: 'MoViE' },
   ]) await denied(updateDoc(narutoPublic(owner), patch));
+  const mangaLog = doc(owner.firestore(), userPath + '/publicLibrary/manga:1');
+  await allowed(setDoc(mangaLog, {kitsuId:'manga:1',title:'Book',mediaType:'manga',status:'watching',readingTimeHours:1.75}));
+  assert.equal((await allowed(getDoc(doc(guest.firestore(), userPath+'/publicLibrary/manga:1')))).get('readingTimeHours'),1.75);
+  for (const value of [-1, 100001, '2']) await denied(updateDoc(mangaLog,{readingTimeHours:value}));
+  await denied(updateDoc(narutoPublic(owner),{readingTimeHours:2}));
+  await allowed(deleteDoc(mangaLog));
   const filler = { skippedAnimeFiller: '26, 97, 101–106', skipFillerOnRewatches: true };
   await allowed(updateDoc(narutoPublic(owner), filler));
   assert.equal((await allowed(getDoc(narutoPublic(guest)))).get('skippedAnimeFiller'), filler.skippedAnimeFiller);
@@ -358,7 +386,8 @@ try {
   // Exercise quick planning using the real private journal, activity and projection rules.
   async function buildService(name) {
     let source = (await serviceSource(name)).replace("'firebase/firestore'", JSON.stringify(import.meta.resolve('firebase/firestore')));
-    for (const dep of ['profile','community-activity','game-library']) {
+    source=source.replace("'../server/steam-media.mjs'",JSON.stringify(new URL('../server/steam-media.mjs',import.meta.url).href));
+    for (const dep of ['profile','community-activity','game-library','tracking']) {
       if (source.includes("'./" + dep + "'")) source = source.replace("'./" + dep + "'", JSON.stringify(await buildService(dep)));
     }
     return moduleUrl(source);
@@ -377,7 +406,16 @@ try {
     assert.equal((await getDoc(target)).data().notes, 'Do not overwrite');
     assert.equal((await getDoc(target)).data().watchedEpisodes, 4);
   }
-  const plannedGame = {id:'game:steam:90123',title:'Example Game',mediaType:'game'};
+  const {saveQuickProgress} = await import(await buildService('quick-progress'));
+  for (const id of ['anilist:91','manga:91','v91']) {
+    const target=doc(db,userPath+'/animeList/'+id);
+    await updateDoc(target,{status:'watching',hiddenFromStats:true});
+    const changed=await allowed(saveQuickProgress(...planArgs,id));
+    assert.equal(changed.activityId,null);
+    assert.equal(await allowed(changed.undo()),true);
+    assert.equal((await getDoc(target)).data().watchedEpisodes,4);
+  }
+  const plannedGame = {id:'game:steam:1372280',title:'Example Game',mediaType:'game'};
   assert.equal(await allowed(planTitle(...planArgs, plannedGame)),true);
   const plannedLog = doc(db, gameJournal, plannedGame.id);
   assert.equal((await getDoc(plannedLog)).data().status,'planned');
@@ -389,6 +427,10 @@ try {
   const migrate=()=>publishExistingGames(...args,[plannedGame.id,'game:steam:99998']);
   await deleteDoc(sharedPlan);
   await updateDoc(plannedLog,{shareOnProfile:false,notes:'private note',steamPlaytime:{steamId:'private-id'},playtimeMinutes:125});
+  const obsoleteId='game:steam:412020';
+  await setDoc(doc(db,gameJournal,obsoleteId),{...(await getDoc(plannedLog)).data(),title:'Metro Exodus'});
+  await allowed(publishExistingGames(...args,[obsoleteId]));
+  assert.equal((await getDoc(doc(db,userPath+'/sharedGames/'+obsoleteId))).exists(),false);
   const revision=(await getDoc(plannedLog)).data().updatedAt;
   await allowed(migrate());
   const publishedPlan=(await getDoc(sharedPlan)).data();
@@ -399,11 +441,13 @@ try {
   await allowed(migrate());
   const visible=(await getDoc(plannedLog)).data();
   assert.equal(visible.shareOnProfile,true);
-  await allowed(saveGameLog(...args,plannedGame.id,visible,{...visible,hiddenFromStats:true}));
+  assert.equal(visible.profileShareSource,'automatic');
+  assert.equal(publishedPlan.profileShareSource,undefined);
+  await allowed(saveGameLog(...args,plannedGame.id,visible,{...visible,hiddenFromStats:true,playtimeMinutes:180},{postActivity:true}));
   await allowed(migrate());
   assert.equal((await getDoc(sharedPlan)).exists(),false);
   const hidden=(await getDoc(plannedLog)).data();
-  await allowed(saveGameLog(...args,plannedGame.id,hidden,{...hidden,hiddenFromStats:false}));
+  await allowed(saveGameLog(...args,plannedGame.id,hidden,{...hidden,hiddenFromStats:false,playtimeMinutes:125},{postActivity:true}));
   assert.equal((await getDoc(sharedPlan)).data().playtimeMinutes,125);
   await deleteDoc(sharedPlan);
   await updateDoc(plannedLog,{shareOnProfile:false,linkedVnId:'v99'});

@@ -110,7 +110,7 @@ function render(tab, format = 'all', data = entries, { editableGroups = true, pr
   let index = 0;
   const state = { 1: tab, ...(format ? { 3: format } : {}) };
   const iconBindings = Object.fromEntries(dashboardSource.match(/import \{([^}]+)\} from 'lucide-react'/)[1].split(',').map(name => name.trim()).map(name => [name, icons[name]]));
-  const binding = { React, FranchiseMap: ({groups})=>React.createElement("div",{"data-franchise-map":groups.length}), ...helpers, ...iconBindings, useFranchiseCatalogue: () => ({ catalogue: {}, state: { loading: false, done: 0, total: data.length }, retry() {} }), useEffect() {}, useMemo: callback => callback(), useState: initial => [Object.hasOwn(state, index) ? state[index++] : (index++, typeof initial === 'function' ? initial() : initial), () => {}], localStorage: { getItem: key => key === 'anilog:stats-view:test' ? JSON.stringify(preferences) : '{}' } };
+  const binding = { React, ...insights, FranchiseMap: ({groups})=>React.createElement("div",{"data-franchise-map":groups.length}), ...helpers, ...iconBindings, useFranchiseCatalogue: () => ({ catalogue: {}, state: { loading: false, done: 0, total: data.length }, retry() {} }), useEffect() {}, useMemo: callback => callback(), useState: initial => [Object.hasOwn(state, index) ? state[index++] : (index++, typeof initial === 'function' ? initial() : initial), () => {}], localStorage: { getItem: key => key === 'anilog:stats-view:test' ? JSON.stringify(preferences) : '{}' } };
   const js = compile(body).replace(/export \{\};?/, '');
   Object.assign(binding, insightViews, historyViews);
   const Dashboard = new Function(...Object.keys(binding), `${js}\nreturn AnalyticsDashboard;`)(...Object.values(binding));
@@ -239,7 +239,8 @@ test('linked Steam VNs use the same single total for owners and visitors', () =>
 
 const explorerCode = compile(await readFile(new URL('../services/franchise-explorer.ts', import.meta.url), 'utf8'))
   .replace("from './analytics'", `from '${analyticsUrl}'`).replace("from './franchises'", `from '${franchiseUrl}'`);
-const { exploreGroup, mapGroups } = await import('data:text/javascript;base64,' + Buffer.from(explorerCode).toString('base64'));
+const explorer = await import('data:text/javascript;base64,' + Buffer.from(explorerCode).toString('base64'));
+const { exploreGroup, mapGroups, franchiseHistory, timeOrigin }=explorer;
 
 test('explorer uses saved identities, reversible links and only confirmed catalogue discoveries', () => {
   const catalogue = Object.fromEntries(Array.from({ length: 7 }, (_,i) => {
@@ -377,4 +378,107 @@ test('Wrapped awards dated milestones once, carries progress forward and honors 
   assert.equal(result.groups[0].time,17*90);
   assert.equal(result.now.rated,0);
   assert.equal(result.now.best,undefined);
+});
+
+test('verified copies count once across time, scores, groups, timeline and Wrapped', () => {
+  const old = {id:'71', title:'Skyline',status:'completed',completedAt:'2024-03-01',score:4,updatedAt:1,totalEpisodes:12,durationMinutes:24};
+  const current = {...old,id:'anilist:60122',title:'Skyline',score:8.5,updatedAt:2,completedAt:'2026-03-01'};
+  const catalogue = {'anilist:60122':{key:current.id,type:'ANIME',title:current.title,aliases:['kitsu:71']}};
+  for (const rows of [[old,current],[current,old]]) {
+    const data=analyze(rows,{},false,{catalogue});
+    assert.deepEqual(data.entries,[current]);
+    assert.deepEqual([data.completedAnime,data.episodes,data.minutes,data.mean,data.rated],[1,12,288,8.5,1]);
+    assert.equal(data.groups[0].minutes,288);
+    assert.deepEqual(Object.keys(data.years),['2026']);
+    assert.equal(wrappedLogic.datedLibrary(data.entries,[],'2026-12-31').events.length,1);
+    assert.equal(data.statuses.completed,1);
+  }
+  const mixed=analyze([old,{...current,mediaType:'manga',id:'manga:60122',readingTimeHours:1.25}],{},false,{catalogue});
+  assert.equal(mixed.minutes,363);
+  assert.equal(mixed.completedManga,1);
+  assert.equal(mixed.duplicates.length,0);
+  assert.equal(analyze([old,{...current,hiddenFromStats:true}],{},false,{catalogue}).mean,4);
+  assert.equal(analyze([old,current],{},false,{catalogue:{...catalogue,'anilist:7':{key:'anilist:7',title:'Other',aliases:['kitsu:71']}}}).rated,2);
+  assert.equal(analyze([{...old,anilistId:60122},current]).minutes,288);
+  assert.equal(analyze([{...old,anilistId:60122}, {...current,repeatCount:1,skippedAnimeFiller:'1–2',skipFillerOnRewatches:true}],{},true).minutes,480);
+});
+
+test('ambiguous copies stay separate and review controls stay private',()=>{
+  const rows=[{id:'11',title:'Lost Train',score:6},{id:'anilist:22',title:'Lost Train',score:9}];
+  const stats=analyze(rows);
+  assert.equal(stats.groups.length,2);
+  assert.equal(stats.rated,2);
+  assert.match(render('overview','all',rows), /Similar names/);
+  assert.doesNotMatch(render('overview','all',rows,{editableGroups:false}),/Review catalogue matches|Hide copy/);
+  const verified=[{...rows[0],anilistId:22},rows[1]];
+  assert.match(render('overview','all',verified), /Same release/);
+  assert.match(render('ratings','all',verified), /1 rated/);
+});
+
+test('Steam-backed VN plus a linked game and manga time contribute only their effective minutes',()=>{
+  const rows=[{id:'v11',title:'Fate/stay night',vnPlaytimeHours:79/60,mediaType:'vn'},
+    {id:'game:steam:101',linkedVnId:'v11',mediaType:'game',playtimeMinutes:79},
+    {id:'manga:501',mediaType:'manga',title:'Fate/stay night',readingTimeHours:45/60,watchedEpisodes:30}];
+  const data=analyze(rows);
+  assert.equal(data.minutes,124);
+  assert.equal(data.chaptersRead,30);
+  assert.equal(data.groups.length,1);
+  assert.deepEqual(data.groups[0].minutesByMedia,{vn:79,manga:45});
+});
+
+test('exact score bars preserve imports, tied modes, valid completion years and low outliers',()=>{
+  const data=[7.5,8,7.5,8,9.3,0,11,1].map((score,i)=>({id:'anilist:'+(40+i),title:'Drama '+i,score,
+    status:'completed',completedAt:i<2?'2025-12-01':i===2?'2025-02-30':'2026-10-01'}));
+  const result=insights.scorePatterns(data);
+  assert.equal(result.count,6);
+  assert.deepEqual(result.modes,[7.5,8]);
+  assert.deepEqual(result.bins.map(([value,items])=>[value,items.length]),[[1,1],[7.5,2],[8,2],[9.3,1]]);
+  assert.deepEqual(result.trend.map(row=>[row.year,row.count]),[['2026',3],['2025',2]]);
+  assert.equal(result.trend[1].mean,7.75);
+  assert.match(render('overview','all',data),/Score 7.5: 2 titles/);
+  assert.match(render('ratings','all',data),/Ratings by completion year/);
+  assert.equal(insights.consistentGroups([{scores:[9,9]},{scores:[10,7,10]},{scores:[8,9,10]}]).length,1);
+});
+
+const explorerUI=await readFile(new URL('../features/FranchiseExplorer.tsx',import.meta.url),'utf8');
+const fxBindings={React,...Object.fromEntries(['ArrowLeft','ArrowUpRight','GitBranch','Pencil'].map(name=>[name,icons[name]])),...helpers,...explorer,useState:React.useState,useMemo:React.useMemo,useRef:React.useRef};
+const Explorer=new Function(...Object.keys(fxBindings),compile(explorerUI.replace(/^import .*$/gm,'').replace(/^export /gm,''))+';return FranchiseExplorer;')(...Object.values(fxBindings));
+const mixed=[
+  {id:'anilist:20',title:'Opening title',status:'completed',totalEpisodes:12,durationMinutes:24,skippedAnimeFiller:'2,4',startedAt:'2020-01-01',score:8},
+  {id:'v22',title:'Next story',status:'planned',estimatedLengthMinutes:300,watchedEpisodes:20},
+  {id:'game:steam:23',title:'Game',status:'playing',playtimeMinutes:200,steamPlaytime:{mode:'additional',minutes:160,manualMinutes:40},updatedAt:Date.UTC(2026,1,1)},
+  {id:'manga:24',title:'Book',status:'reading',readingTimeHours:1.5,startedAt:'2021-02-01'},
+  {id:'game:steam:25',title:'Duplicate',linkedVnId:'v22',playtimeMinutes:999},
+  {id:'manga:26',title:'Hidden',hiddenFromStats:true,readingTimeHours:500}
+].map(e=>({...e,franchiseName:'Mixed'}));
+function renderExplorer(library) {
+  const stats=analyze(library);
+  return renderToStaticMarkup(React.createElement(Explorer,{group:stats.groups[0],stats,library,catalogue:{},context:'All media',select(){},open(){},back(){}}));
+}
+test('franchise detail separates estimated backlog, mixed time sources and private data',()=>{
+  const stats=analyze(mixed);
+  const summary=franchiseHistory(stats.groups[0],{});
+  assert.equal(summary.first.title,'Opening title');
+  assert.equal(summary.last.title,'Game');
+  assert.equal(summary.remaining,240);
+  assert.equal(stats.minutes,530);
+  const html=renderExplorer(mixed);
+  assert.match(html,/Steam 2h 40m \+ manual 40m/);
+  assert.match(html,/2 filler skipped/);
+  assert.doesNotMatch(html,/Hidden|Duplicate|NaN/);
+  assert.doesNotMatch(renderExplorer(mixed.map(e=>({...e,steamPlaytime:undefined}))),/Steam/);
+  const vn={id:'v22',vnPlaytimeHours:3,vnJournal:{steamPlaytime:{include:true,minutes:180,override:true}}};
+  assert.equal(timeOrigin(vn,helpers.timeFor(vn)),'Steam');
+  assert.equal(timeOrigin({...vn,vnJournal:undefined},helpers.timeFor(vn)),'Logged playtime');
+});
+
+test('shared universes respect hidden records, confirmed aliases and unrelated custom names',()=>{
+  const a={id:'anilist:1200',title:'Story',status:'completed',durationMinutes:25,totalEpisodes:4};
+  const b={...a,id:'kitsu:99',anilistId:1200,totalEpisodes:2};
+  const groups=helpers.sharedUniverses([a],[b]);
+  assert.equal(groups.length,1);
+  assert.equal(groups[0].mine.anime,100);
+  assert.equal(groups[0].theirs.anime,50);
+  assert.deepEqual(helpers.sharedUniverses([a],[{...b,hiddenFromStats:true}]),[]);
+  assert.deepEqual(helpers.sharedUniverses(mixed,mixed),[]);
 });

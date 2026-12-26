@@ -1,6 +1,8 @@
+import { libraryIssues } from '../services/library-care';
+import { TitleLibraryContext } from './TitleLibraryContext';
 import { TileArtwork } from './TileArtwork';
 import { Backlog } from './Backlog';
-import { cataloguePicks } from '../services/backlog';
+import { cataloguePicks, savedIndex, titleConnections } from '../services/backlog';
 import { JournalView, MomentEditor } from './Moments';
 import { readMoments, reviewFields, type Moment } from '../services/moments';
 import { FeedControls, PostTools, ReplyBody, spoilerPrefix } from './SocialTools';
@@ -33,8 +35,6 @@ import {
   limit,
   serverTimestamp,
   orderBy,
-  addDoc,
-  deleteDoc,
   runTransaction,
   getDocsFromServer,
   getDocFromServer,
@@ -52,7 +52,6 @@ import {
   Search as SearchIcon, 
   X as CloseIcon, 
   Star as StarIcon,
-  Play as PlayIcon,
   LayoutGrid as ViewGridIcon,
   List as ViewListIcon,
   Calendar as CalendarIcon,
@@ -77,10 +76,10 @@ import {
   StarField, ThemeContext, appId, auth,
   AnimeCard, AnimeCardSkeleton, AnimeCarouselSkeleton,
   DeciderModal, exportUserData,
-  fetchMediaDetails, logActivity, normalizeTitle,
+  fetchMediaDetails,
 } from "../App";
-import { getAniListAiringSchedule, getAniListDiscovery, getAniListPersonalized, getAniListSeasonal, getAniListUserLists, getPopularAniListTitles, searchAniListTitles, type AniListImportScope } from "../services/anilist";
-import { planImport, importPayload, progressActivityContext, resetBackup } from "../services/tracking";
+import { getAniListAiringSchedule, getAniListDiscovery, getAniListPersonalized, getAniListSeasonal, getPopularAniListTitles, searchAniListTitles } from "../services/anilist";
+import { trackingDay, progressLimit, resetBackup } from "../services/tracking";
 import { progressActivityData, saveQuickProgress } from '../services/quick-progress';
 import { MediaFollowing } from './MediaFollowing';
 import { activityTitle, mediaFollowingId } from '../services/media-following';
@@ -109,11 +108,11 @@ import { findSimilarTitles, rankTitles } from '../services/title-search';
 import { ActivityMediaBadge } from './ActivityMediaBadge';
 import { LibraryGrid } from './LibraryGrid';
 import { AccountAppearance } from './AccountAppearance';
-import { resumeQueue, libraryStatusCounts, homeStatusLabel, normalizeSavedViews } from '../services/home-library';
+import { airingHint, resumeQueue, libraryStatusCounts, homeStatusLabel, normalizeSavedViews } from '../services/home-library';
 import { PublicProfileHeader, PublicProfileOverview, ProfileOwnerTools } from './PublicProfile';
 import { ProfileCompare } from './ProfileCompare';
 import { updateFranchise } from '../services/franchise-settings';
-import { analyze, runtimeFor, timeFor, exactTime } from '../services/analytics';
+import { sharedUniverses, analyze, statsLibrary, runtimeFor, timeFor, exactTime } from '../services/analytics';
 import { formatFillerEpisodes, parseFillerEpisodes } from '../services/anime-filler';
 import { AnimeFillerEditor } from './AnimeFillerEditor';
 import { useFranchiseCatalogue } from './useFranchiseCatalogue';
@@ -123,7 +122,10 @@ import { ProfileBio } from './ProfileBio';
 import { ACCENTS, type SharedFillerSelection } from '../services/profile-identity';
 import { PROFILE_STATUSES, compareProfileLibraries, gameTime, isGameId, isLegacyCompareAnime, profileEntry, profileLibrary, profileMediaId, profileMediaType, profileIsVn, profileProgress } from '../services/profile';
 import { IdentityShowcase } from './ProfileShowcases';
-import { SteamPanel } from './SteamPanel';
+const AniListImportPanel = React.lazy(() => import('./AniListImportPanel').then(m => ({ default: m.AniListImportPanel })));
+const LibraryHealth = React.lazy(() => import('./LibraryCare').then(m => ({ default: m.LibraryHealth })));
+const RestoreBackup = React.lazy(() => import('./LibraryCare').then(m => ({ default: m.RestoreBackup })));
+const SteamPanel = React.lazy(() => import('./SteamPanel').then(m => ({ default: m.SteamPanel })));
 import type { useSteamConnection } from './useSteamConnection';
 import { GameDetails } from './GameDetails';
 import { GameLibrary, gameGrid } from './GameLibrary';
@@ -359,8 +361,20 @@ export function HomePage({ library, libraryError, gamesReady, db, userId, userna
     if (globalThis.navigator?.onLine===false) { showToast('Offline. Reconnect before updating titles.', 'error'); return; }
     setBulkBusy(true);
     try {
-      await updateSelection(db, appId, userId, selected, action);
-      showToast(`Updated ${selected.length} ${selected.length === 1 ? 'title' : 'titles'}.`);
+      const undo = await updateSelection(db, appId, userId, selected, action);
+      showToast(`Updated ${selected.length} ${selected.length === 1 ? 'title' : 'titles'}.`, 'success', undo ? {
+        label: 'Undo', userId,
+        run: async () => {
+          try {
+            const restored = await undo();
+            showToast(restored ? 'Changes undone.' : 'A title changed since then. Nothing was undone.', restored ? 'success' : 'error');
+            return true;
+          } catch {
+            showToast('Could not restore your selection. Try Undo again.', 'error');
+            return false;
+          }
+        },
+      } : undefined);
       setSelectedIds([]); setSelectionMode(false);
     } catch (error) {
       console.error(error);
@@ -389,7 +403,19 @@ export function HomePage({ library, libraryError, gamesReady, db, userId, userna
     const hour = new Date().getHours();
     return hour < 12 ? "Good Morning" : hour < 18 ? "Good Afternoon" : "Good Evening";
   }, []);
-  const resumeEntries = useMemo(() => resumeQueue(personalLibrary, mediaFilter), [personalLibrary, mediaFilter]);
+  const [airings, setAirings] = useState<Record<string,any>>({});
+
+  const resumeEntries = useMemo(() => resumeQueue(personalLibrary, mediaFilter).map(entry => {
+    const key = profileMediaId(entry);
+    const slot = Object.hasOwn(airings,key) ? airings[key] : entry.nextAiringEpisode ?? entry.attributes?.nextAiringEpisode;
+    return {...entry, airingHint:airingHint(entry, Date.now(), slot), expiresAt:Number(slot?.airingAt)*1000};
+  }), [personalLibrary, mediaFilter, airings]);
+  useEffect(() => {
+    const times = resumeEntries.filter(e=>e.airingHint).map(e=>e.expiresAt);
+    if (!times.length) return;
+    const timer = setTimeout(()=>setAirings(slots=>({...slots})), Math.min(86400000, Math.max(1, Math.min(...times)-Date.now()+50)));
+    return ()=>clearTimeout(timer);
+  }, [resumeEntries]);
   const heroAnime = resumeEntries.find(entry => String(entry.id) === resumeId) || resumeEntries[0];
   const openActivityTitle = (media: NonNullable<ReturnType<typeof activityTitle>>) => {
     setSelectedAnimeData(personalLibrary.find(entry => profileMediaId(entry) === media.kitsuId) || media);
@@ -412,7 +438,7 @@ export function HomePage({ library, libraryError, gamesReady, db, userId, userna
         </div>
       </div>
 
-      <Dashboard layout={dashboard.layout} library={personalLibrary} queue={resumeEntries} open={setSelectedAnimeData}
+      <Dashboard layout={dashboard.layout} library={personalLibrary} queue={resumeEntries} onAirings={setAirings} open={setSelectedAnimeData}
         increment={handleQuickIncrement} pending={pendingProgress} go={setPage}
         resume={heroAnime && !loading && !error && <HomeResume entries={resumeEntries} selected={heroAnime} theme={theme} pending={pendingProgress.includes(String(heroAnime.id))} onSelect={setResumeId} onOpen={entry => setSelectedAnimeKitsuId(entry.kitsuId || entry.id)} onIncrement={handleQuickIncrement} />}
         activity={db && userId && <HomeActivity key={userId + String(dashboard.layout.following)} initialFollowing={dashboard.layout.following} db={db} appId={appId} userId={userId} accentText={theme.accentText} onOpen={() => setPage('social')} onSelectTitle={openActivityTitle} />} />
@@ -529,9 +555,9 @@ export function HomePage({ library, libraryError, gamesReady, db, userId, userna
 
         {selectionMode && <fieldset disabled={bulkBusy || !selected.length || selected.length > 100} className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-white/5 p-3">
           <span className="mr-auto text-xs font-bold text-gray-200" role="status">{bulkBusy ? 'Saving…' : selected.length > 100 ? 'Select up to 100 titles' : selected.length + ' visible titles selected'}</span>
-          {(['watching', 'completed', 'planned', ...(!gameCount ? ['favorite'] : gameCount === selected.length ? ['hide'] : [])] as BulkAction[]).map(action =>
+          {(['watching', 'completed', 'planned', 'paused', 'dropped', ...(!gameCount ? [selected.length && selected.every(entry=>entry.favorite) ? 'unfavorite' : 'favorite'] : gameCount === selected.length ? ['hide'] : [])] as BulkAction[]).map(action =>
             <button key={action} className="anilog-control text-xs disabled:opacity-40" onClick={() => runBulkUpdate(action)}>
-              {{ watching: 'In progress', completed: 'Completed', planned: 'Planned', favorite: 'Favorite', hide: 'Hide from Stats & profile' }[action]}
+              {{ watching: 'In progress', completed: 'Completed', planned: 'Planned', paused: 'Pause', dropped: 'Drop', favorite: 'Favorite', unfavorite: 'Remove favorite', hide: 'Hide from Stats & profile' }[action]}
             </button>)}
         </fieldset>}
 
@@ -554,7 +580,7 @@ export function HomePage({ library, libraryError, gamesReady, db, userId, userna
                 variants={gridVariants}
                 className={viewMode === 'grid' ? "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4 sm:gap-6" : "flex flex-col gap-3"}
             >
-                {loading && Array.from({ length: 10 }).map((_, index) => <AnimeCardSkeleton key={index} />)}
+                {loading && Array.from({ length: 10 }).map((_, index) => <AnimeCardSkeleton key={index} list={viewMode==="list"} />)}
                 {error && <p className="text-red-400 col-span-full text-center py-8 bg-red-900/20 rounded-xl border border-red-900/50">{error}</p>}
                 
                 {!loading && !error && filteredList.length === 0 && (
@@ -649,7 +675,7 @@ export function SearchPage({ library, gameState, openUserProfile, db, userId, us
     const [pending, setPending] = useState<string[]>([]);
     const [steamName, setSteamName] = useState('');
     const personal = useMemo(() => readOnly ? [] : [...(library || []).map(profileEntry), ...gameState.entries], [readOnly,library,gameState.entries]);
-    const saved = useMemo(() => new Map<string,any>(personal.map(item => [profileMediaId(item),item])), [personal]);
+    const saved = useMemo(() => savedIndex(personal), [personal]);
     const plan = async (entry:any) => {
       const id=profileMediaId(entry);
       if (!userId || readOnly || saved.has(id) || pending.includes(id)) return;
@@ -736,9 +762,9 @@ export function SearchPage({ library, gameState, openUserProfile, db, userId, us
       return [...new Map([...searchGames(term), ...imported].map(game=>[game.id,game])).values()];
     }, [ready,term,gameState.entries,steamApp,checkedSteamGame,steamName,saved]);
     const allTitles = useMemo(() => {
-        const ranked = rankTitles(term, [...(current?.titles || []), ...catalogueGames]).map(match => match.title);
+        const ranked = rankTitles(term, [...(current?.titles || []), ...catalogueGames], saved).map(match => match.title);
         return steamVn ? [steamVn, ...ranked.filter(item => item.id !== steamVn.id)] : ranked;
-    }, [current, term, catalogueGames, steamVn]);
+    }, [current, term, catalogueGames, steamVn, saved]);
     const filtered = filterResults(allTitles, filters, saved);
     const counts = { all: filtered.length, anime: 0, manga: 0, vn: 0, game: 0 };
     for (const title of filtered) counts[title.mediaType]++;
@@ -781,7 +807,7 @@ export function SearchPage({ library, gameState, openUserProfile, db, userId, us
             if (controller.signal.aborted) return;
             setResult({
                 key,
-                titles: rankTitles(term, settled.flatMap(item => item.status === 'fulfilled' ? item.value : [])).map(match => match.title),
+                titles: settled.flatMap(item => item.status === 'fulfilled' ? item.value : []),
                 failures: settled.flatMap((item, index) => item.status === 'rejected' ? [requests[index][0]] : []),
             });
         }, 350);
@@ -809,7 +835,10 @@ export function SearchPage({ library, gameState, openUserProfile, db, userId, us
     }
     function openResult(media: CatalogueSearchTitle | GameTitle) {
         if (media.mediaType === 'game') setGameSelection(gameTitle(media.id, 'title' in media ? media.title : ''));
-        else setSelected(media);
+        else {
+            const existing=saved.get(media.id);
+            setSelected(existing && existing.kitsuId!==media.id ? existing : media);
+        }
         if (!term || scope !== 'titles') return;
         const next = [term, ...recentSearches.filter(value => value.toLowerCase() !== term.toLowerCase())].slice(0, 5);
         setRecentSearches(next);
@@ -894,6 +923,7 @@ export function SearchPage({ library, gameState, openUserProfile, db, userId, us
             {visible.map(media => {
                 const rating = 'averageRating' in media ? Number(media.averageRating) : 0;
                 const meta = media.mediaType === 'vn' ? vnCatalogueMeta(media) : {
+                    subtitle: 'showType' in media ? [media.showType?.replaceAll('_',' '), 'seasonYear' in media && media.seasonYear].filter(Boolean).join(' · ') : 'Game',
                     communityScore: rating > 0 ? `${(rating / 10).toFixed(1)}/10` : '',
                 };
                 return <div key={media.id} className="min-w-0 discover-tile">
@@ -964,12 +994,16 @@ function compareInteractionTime(a: QueryDocumentSnapshot, b: QueryDocumentSnapsh
         || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
-function SocialActions({ db, activityId, userId, username, readOnly, openUserProfile, initiallyOpen = false }) {
+function SocialActions({ db, activityId, userId, username, readOnly, openUserProfile, initiallyOpen = false, targetReply = "" }) {
     const [interactions, setInteractions] = useState<QueryDocumentSnapshot[]>([]);
     const [inView, setInView] = useState(false);
     const [showComments, setShowComments] = useState(initiallyOpen);
     const [loaded, setLoaded] = useState(false);
     const [replyError, setReplyError] = useState(false);
+    const [retry, setRetry] = useState(0);
+    const [jumpStatus, setJumpStatus] = useState('');
+    const replyTarget = useRef<HTMLLIElement>(null);
+    const jumped = useRef(false);
     const [olderReplies, setOlderReplies] = useState<QueryDocumentSnapshot[]>([]);
     const [olderStatus, setOlderStatus] = useState<'idle' | 'loading' | 'empty-page' | 'end' | 'error'>('idle');
     const olderCursor = useRef<QueryDocumentSnapshot | null>(null);
@@ -1017,6 +1051,8 @@ function SocialActions({ db, activityId, userId, username, readOnly, openUserPro
         const thread = query(collection(db, interactionPath), orderBy('timestamp', 'desc'), limit(recentInteractionLimit));
         return onSnapshot(thread, { includeMetadataChanges: true }, snapshot => {
             if (snapshot.metadata.fromCache) {
+                lastLivePage.current = [];
+                resetOlderReplies();
                 setInteractions([]);
                 setLoaded(false);
                 return;
@@ -1037,7 +1073,7 @@ function SocialActions({ db, activityId, userId, username, readOnly, openUserPro
             setReplyError(true);
             resetOlderReplies();
         });
-    }, [db, activityId, interactionPath, listen, resetOlderReplies]);
+    }, [db, activityId, interactionPath, listen, resetOlderReplies, retry]);
 
     async function loadOlderReplies() {
         const cursor = olderCursor.current || interactions.at(-1);
@@ -1074,6 +1110,31 @@ function SocialActions({ db, activityId, userId, username, readOnly, openUserPro
         : [];
     const replyPortraits = useCommunityPortraits(db, appId, showComments ? [...comments.map(comment => comment.data().userId), userId] : []);
     const capped = interactions.length === recentInteractionLimit;
+    const hasTarget = !!targetReply && comments.some(comment => comment.id === targetReply);
+    useEffect(() => {
+        if (!showComments || !loaded || !targetReply || jumped.current) return;
+        if (hasTarget && replyTarget.current) {
+            const target = replyTarget.current;
+            const frame = requestAnimationFrame(() => {
+                target.focus({preventScroll:true});
+                target.scrollIntoView({block:'center'});
+                jumped.current = true;
+                setJumpStatus('');
+            });
+            return () => cancelAnimationFrame(frame);
+        }
+        if (!capped) { setJumpStatus('missing'); return; }
+        // One authorized lookup for an older notification instead of scanning every reply page.
+        let active = true;
+        setJumpStatus('loading');
+        getDocFromServer(doc(db,interactionPath,targetReply)).then(snapshot=>{
+            if (!active) return;
+            if (!snapshot.exists() || snapshot.data().type !== 'comment') { setJumpStatus('missing'); return; }
+            setOlderReplies(previous => [...previous, snapshot]);
+        }).catch(() => { if (active) setJumpStatus('error'); });
+        return () => { active=false; };
+    },[db,interactionPath,targetReply,loaded,showComments,hasTarget,capped,retry]);
+
     const [olderLike, setOlderLike] = useState(false);
     const hasVisibleLike = likes.some(item => item.id === `like_${userId}`);
     useEffect(() => {
@@ -1112,8 +1173,11 @@ function SocialActions({ db, activityId, userId, username, readOnly, openUserPro
             </button>
         </div>
         {actionError && <p role="alert" className="mt-2 text-xs text-rose-200">{actionError}</p>}
+        {replyError && <p role="alert" className="text-xs text-rose-200">Reactions couldn’t load. <button className="underline" onClick={()=>setRetry(n=>n+1)}>Retry</button></p>}
         {showComments && <section aria-label="Activity replies" className="activity-replies mt-3 space-y-3 p-3 sm:p-4">
-            {replyError && <p role="alert" className="text-xs text-gray-400">Replies could not be loaded.</p>}
+            {!hasTarget && jumpStatus==='missing' && <p role="status" className="text-xs text-gray-400">This reply is no longer available.</p>}
+            {!hasTarget && jumpStatus==='error' && <button className="text-xs underline" onClick={()=>setRetry(n=>n+1)}>Retry opening this reply</button>}
+            {!hasTarget && jumpStatus==='loading' && <p role="status" className="text-xs text-gray-400">Finding this reply…</p>}
             {!replyError && !loaded && <p role="status" className="text-xs text-gray-400">Loading replies…</p>}
             {loaded && capped && olderStatus !== 'end' && <button type="button" disabled={olderStatus === 'loading'} onClick={loadOlderReplies} className="min-h-9 rounded px-2 text-xs font-semibold text-white/80 hover:bg-white/10 disabled:opacity-60">{olderStatus === 'loading' ? 'Loading older replies…' : 'Load older replies'}</button>}
             {olderStatus === 'error' && <p role="alert" className="text-xs text-rose-200">Older replies could not be loaded. Try again.</p>}
@@ -1122,7 +1186,8 @@ function SocialActions({ db, activityId, userId, username, readOnly, openUserPro
             {comments.length > 0 && <ol className="space-y-3">{comments.map(comment => {
                 const reply = comment.data();
                 const name = reply.username || 'AniLog member';
-                return <li key={comment.id} className="flex min-w-0 items-start gap-2.5">
+                return <li key={comment.id} ref={comment.id===targetReply?replyTarget:null} tabIndex={comment.id===targetReply?-1:undefined}
+                  data-social-target={comment.id===targetReply || undefined} className="flex min-w-0 items-start gap-2.5">
                     <CommunityAvatar name={name} portrait={replyPortraits[reply.userId]} />
                     <div className="activity-reply-bubble min-w-0 flex-1 rounded-xl px-3 py-2">
                         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
@@ -1154,18 +1219,34 @@ function SocialActions({ db, activityId, userId, username, readOnly, openUserPro
     </div>;
 }
 
-export function SocialPage({ library, db, userId, username, showToast, openUserProfile, readOnly = false }) {
+export function SocialPage({ library, db, userId, username, showToast, openUserProfile, readOnly = false, returnPoint = undefined, remember = undefined }) {
+    // Only navigation coordinates and filters survive a profile visit. Never cache a private feed.
+    const [initial] = useState(() => returnPoint && returnPoint.uid === userId ? returnPoint : null);
+    const restoring = useRef(initial && {...initial});
+    const [titlePosition, setTitlePosition] = useState<number | null>(null);
+    const showTitle = media => {
+        setTitlePosition(window.scrollY);
+        setSelectedTitle(media);
+    };
     const [feed, setFeed] = useState([]);
     const prefs = useSocialPreferences(userId);
-    const [filter,setFilter] = useState('All');
-    const filteredView = filter!=='All' || prefs.value.muted.length>0 || prefs.value.quiet.length>0;
+    const [filter,setFilter] = useState(initial?.filter || 'All');
+    const [medium,setMedium] = useState(initial?.medium || 'all');
+    const [feedError,setFeedError] = useState(false);
+    const [feedRetry,setFeedRetry] = useState(0);
+    const [postError,setPostError] = useState(false);
+    const filteredView = medium!=='all' || filter!=='All' || prefs.value.muted.length>0 || prefs.value.quiet.length>0;
     const [searchParams, setSearchParams] = useSearchParams();
     const requestedActivity = searchParams.get('activity') || '';
     const activityId = /^[^/]{1,128}$/.test(requestedActivity) ? requestedActivity : '';
+    const requestedReply = searchParams.get('reply') || '';
+    const targetReply = activityId && /^[\w-]{1,128}$/.test(requestedReply) ? requestedReply : '';
     const [focusedActivity, setFocusedActivity] = useState<{ id: string; item: any } | null>(null);
     const [selectedTitle, setSelectedTitle] = useState<ReturnType<typeof activityTitle>>(null);
     const [users, setUsers] = useState([]);
     const [friends, setFriends] = useState([]);
+    const [friendsReady,setFriendsReady] = useState(false);
+    const [friendsError,setFriendsError] = useState(false);
     const [searchQuery, setSearchQuery] = useState("");
     const [peopleStatus, setPeopleStatus] = useState('idle');
     const [view, setView] = useState("feed");
@@ -1193,25 +1274,27 @@ export function SocialPage({ library, db, userId, username, showToast, openUserP
         return onSnapshot(ref, { includeMetadataChanges: true }, snapshot => {
             setFocusedActivity(snapshot.metadata.fromCache ? null : { id: activityId, item: snapshot.exists() ? { ...snapshot.data(), id: snapshot.id } : null });
         }, () => setFocusedActivity({ id: activityId, item: null }));
-    }, [db, userId, readOnly, activityId]);
+    }, [db, userId, readOnly, activityId, feedRetry]);
 
     useEffect(() => {
         if (!db || !userId || readOnly) return;
         const unsubscribe = onSnapshot(doc(db, `artifacts/${appId}/public/data/users/${userId}`), snapshot => {
+            setFriendsError(false);
             setFriends(followingPeople(snapshot.data()));
-        });
+            setFriendsReady(true);
+        }, () => { setFriendsError(true); setFriends([]); setFriendsReady(true); });
         return () => unsubscribe();
-    }, [db, userId, readOnly]);
+    }, [db, userId, readOnly, feedRetry]);
 
     useEffect(() => {
-        if (!db || !userId || readOnly || view !== 'feed' || activityId) return;
-        setFeed([]); setFeedStatus('loading'); setHistoryStatus('end');
+        if (!db || !userId || readOnly || !friendsReady || view !== 'feed' || activityId) return;
+        setFeedError(false); setFeed([]); setFeedStatus('loading'); setHistoryStatus('end');
         const subscription = subscribeCommunityActivity(db, appId, userId, JSON.parse(authorKey), 32, items => {
             setFeed(items); setFeedStatus('ready');
-        }, () => setFeedStatus('error'), setHistoryStatus);
+        }, () => { setFeedError(true); setFeedStatus('ready'); }, setHistoryStatus);
         feedHistory.current = subscription;
         return () => { feedHistory.current = null; subscription(); };
-    }, [db, userId, readOnly, view, authorKey, activityId]);
+    }, [db, userId, readOnly, view, friendsReady, authorKey, activityId, feedRetry]);
 
     useEffect(() => {
         setUsers([]);
@@ -1231,6 +1314,7 @@ export function SocialPage({ library, db, userId, username, showToast, openUserP
         const linkedMedia = composerType === 'review' ? reviewLibrary.find(item => String(item.kitsuId || item.id) === reviewTitle) : null;
         const linkedMediaId = linkedMedia ? mediaFollowingId(linkedMedia) : '';
         if (composerType === 'review' && !linkedMediaId) { showToast('Choose a title from your library.', 'error'); return; }
+        setPostError(false);
         setPosting(true);
         try {
             const activity = collection(db, `artifacts/${appId}/public/data/activity`);
@@ -1245,7 +1329,7 @@ export function SocialPage({ library, db, userId, username, showToast, openUserP
             });
             setPostText(''); setReviewQuery(''); setReviewTitle(''); setReviewScore(0); setSpoiler(false);
             showToast(composerType === 'review' ? 'Review published!' : 'Post published!', 'success');
-        } catch (error) { console.error(error); showToast('Could not publish.', 'error'); }
+        } catch { setPostError(true); }
         setPosting(false);
     };
 
@@ -1255,14 +1339,77 @@ export function SocialPage({ library, db, userId, username, showToast, openUserP
     });
     const focusedItem = focusedActivity?.id === activityId ? focusedActivity.item : null;
     const visibleFeed = useMemo(()=>activityId ? (focusedItem ? [focusedItem] : []) : feed.filter(item=>{
+      if (medium !== 'all') {
+        const media = activityTitle(item);
+        if (!media || profileMediaType(media) !== medium) return false;
+      }
       if (item.userId!==userId && muted(item,prefs.value)) return false;
-      if (filter==='Ratings') return item.userId!==userId && (item.type==='rate'||item.reviewScore>0||item.sessionRating);
+      if (filter==='Ratings') return (item.type==='rate'||item.reviewScore>0||item.sessionRating);
       if (filter==='Reviews') return item.type==='micro_review';
       if (filter==='Posts') return ['text_post','micro_review','note'].includes(item.type);
-      if (filter==='Saved') return prefs.value.saved.some(x=>x.id===item.id);
+      if (filter==='Saved') return prefs.value.saved.some(x=>x.id===item.id ||
+        item.progressUpdates?.some(update=>update.id===x.id) || item.sessionThreads?.some(thread=>thread.id===x.id));
       if (filter==='Watching') {const topic=topicFor(item); return prefs.value.watching.some(x=>x.id===topic?.id);}
       return true;
-    }),[activityId,focusedItem,feed,userId,prefs.value,filter]);
+    }),[activityId,focusedItem,feed,userId,prefs.value,filter,medium]);
+    const visitProfile = (person, id:string) => {
+        if (remember && !activityId) {
+            const row = document.getElementById('social-'+id);
+            remember({uid:userId, id, top:row?.getBoundingClientRect().top || 0,
+                y:window.scrollY, medium, filter, pages:Math.ceil(Math.max(0,feed.length-32)/25)});
+        }
+        openUserProfile(person);
+    };
+    useEffect(() => {
+        remember?.(null);
+        const cancel = () => { restoring.current=null; };
+        window.addEventListener('wheel',cancel);
+        window.addEventListener('touchstart',cancel);
+        window.addEventListener('pointerdown',cancel);
+        return () => {
+            window.removeEventListener('wheel',cancel);
+            window.removeEventListener('touchstart',cancel);
+            window.removeEventListener('pointerdown',cancel);
+        };
+    }, [remember]);
+    useEffect(() => {
+        if (selectedTitle) return;
+        if (titlePosition !== null) {
+            window.scrollTo(0,titlePosition);
+            setTitlePosition(null);
+            return;
+        }
+    },[selectedTitle,titlePosition]);
+    useEffect(() => {
+        if (activityId) {
+            restoring.current = null;
+            const focusCard = document.getElementById("social-"+activityId);
+            if (focusCard) {
+                focusCard.focus({preventScroll:true});
+                focusCard.scrollIntoView({block:'center'});
+            }
+            return;
+        }
+    },[activityId,focusedItem?.id,targetReply]);
+    useEffect(() => {
+        if (!restoring.current || feedStatus !== 'ready' || !prefs.ready || historyStatus === 'loading') return;
+        const timer = window.setTimeout(() => {
+            const point = restoring.current;
+            if (!point) return;
+            const anchor = document.getElementById('social-'+point.id);
+            if (!anchor && historyStatus==='idle' && point.pages>0) {
+                point.pages--;
+                void feedHistory.current?.loadMore();
+                return;
+            }
+            restoring.current = null;
+            if (anchor) {
+                anchor.scrollIntoView({block:'start'});
+                window.scrollBy(0,anchor.getBoundingClientRect().top-point.top);
+            } else window.scrollTo(0,point.y);
+        },120);
+        return () => window.clearTimeout(timer);
+    },[visibleFeed,feedStatus,historyStatus,prefs.ready]);
     // Never walk the whole history to fill a sparse filter or a muted page.
     const manualHistory = filteredView && visibleFeed.length < 8;
     useEffect(() => {
@@ -1284,32 +1431,38 @@ export function SocialPage({ library, db, userId, username, showToast, openUserP
                 {[['feed', 'Activity'], ...(!readOnly ? [['friends', 'Following']] : []), ['search', 'Find people']].map(([id, label]) => <button type="button" key={id} aria-pressed={view === id} onClick={() => { if (activityId) setSearchParams({}, { replace: true }); setView(id); }} className={`border-b-2 px-3 py-3 text-sm font-semibold ${view === id ? 'border-white text-white' : 'border-transparent text-gray-400 hover:text-white'}`}>{label}{id === 'friends' && <span className="ml-2 text-xs opacity-60">{friends.length}</span>}</button>)}
             </nav>
 
+            {friendsError && !activityId && <p role="alert" className="text-sm text-amber-200">Following couldn’t load. <button className="underline" onClick={()=>setFeedRetry(n=>n+1)}>Retry</button></p>}
             {view === 'feed' && (
                 <div className="space-y-4">
                     {activityId && <button type="button" onClick={() => setSearchParams({}, { replace: true })} className={`rounded-md px-2 py-1 text-sm font-semibold hover:underline ${theme.accentText}`}>Back to activity feed</button>}
-                    {!readOnly && !activityId && <div className="anilog-surface rounded-2xl p-5">
+                    {!readOnly && !activityId && <fieldset disabled={posting} className="anilog-surface min-w-0 rounded-2xl p-5">
                         <p className="mb-3 text-xs text-gray-400">Followers can see new tracking updates, posts, and reviews. Personal notes are private.</p>
                         <div className="mb-4 flex gap-2">{[{ id: 'post', label: 'Post' }, { id: 'review', label: 'Micro-review' }].map(option => <button key={option.id} onClick={() => setComposerType(option.id)} className={`rounded-xl px-4 py-2 text-xs font-black ${composerType === option.id ? 'bg-white text-black' : 'bg-white/5 text-gray-500'}`}>{option.label}</button>)}</div>
                         {composerType === 'review' && <div className="mb-3 grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
                           <input className="anilog-control w-full sm:col-span-2" type="search" aria-label="Filter review titles" placeholder="Search your library…" value={reviewQuery} onChange={e=>{setReviewQuery(e.target.value);setReviewTitle('');}}/>
                           <select aria-label="Review title" value={reviewTitle} onChange={event => setReviewTitle(event.target.value)} className="anilog-control min-w-0 w-full"><option value="">Choose from your library…</option>{reviewLibrary.filter(item=>String(item.title).toLocaleLowerCase().includes(reviewQuery.trim().toLocaleLowerCase())).map(item => <option key={item.id} value={String(item.kitsuId || item.id)}>{item.mediaType === 'vn' ? 'VN · ' : item.mediaType === 'manga' ? 'Manga · ' : ''}{item.title}</option>)}</select><select aria-label="Review score" value={reviewScore} onChange={event => setReviewScore(Number(event.target.value))} className="anilog-control"><option value="0">No score</option>{reviewScores.map(value => <option key={value} value={value}>{value}/10</option>)}</select></div>}
-                        <textarea value={postText} onChange={event => setPostText(event.target.value)} maxLength={composerType === 'review' ? 1000 : 500} placeholder={composerType === 'review' ? 'Your spoiler-free quick take…' : 'Share what you are watching or thinking…'} className="h-24 w-full resize-none rounded-xl border border-white/10 bg-black/30 p-4 text-sm text-white placeholder-gray-600" />
+                        {postError && <p role="alert" className="mb-2 text-sm text-rose-200">Couldn’t publish. Your draft is still here. Try again when connected.</p>}
+                        <textarea disabled={posting} value={postText} onChange={event => setPostText(event.target.value)} maxLength={composerType === 'review' ? 1000 : 500} placeholder={composerType === 'review' ? 'Your spoiler-free quick take…' : 'Share what you are watching or thinking…'} className="h-24 w-full resize-none rounded-xl border border-white/10 bg-black/30 p-4 text-sm text-white placeholder-gray-600" />
                         <div className="mt-3 flex items-center gap-3"><label className="flex items-center gap-2 text-[10px] font-bold text-gray-500"><input type="checkbox" checked={spoiler} onChange={event => setSpoiler(event.target.checked)} className="accent-red-500" /> Contains spoilers</label><span className="ml-auto text-[10px] text-gray-600">{postText.length}/{composerType === 'review' ? 1000 : 500}</span><button onClick={publishPost} disabled={!postText.trim() || posting || postText.length>(composerType==='review'?1000:500) || (composerType === 'review' && !reviewTitle)} className={`rounded-xl px-5 py-2 text-xs font-black text-white disabled:opacity-40 ${theme.button}`}>{posting ? 'Publishing…' : 'Publish'}</button></div>
-                    </div>}
-                    {!activityId && <FeedControls prefs={prefs} filter={filter} setFilter={setFilter} openSaved={id=>setSearchParams({activity:id})}/>}
+                    </fieldset>}
+                    {!activityId && <FeedControls medium={medium} setMedium={setMedium} prefs={prefs} filter={filter} setFilter={setFilter} openSaved={id=>setSearchParams({activity:id})}/>}
                     {!activityId && feed.length>0 && !visibleFeed.length && <p role="status" className="text-sm text-gray-400">No matches in loaded activity. Try another filter or load older posts.</p>}
                     {visibleFeed.map(item => {
                         const media = activityTitle(item);
-                        const openTitle = media ? () => setSelectedTitle(media) : undefined;
+                        const openTitle = media ? () => showTitle(media) : undefined;
                         return (
                             <div
-                                key={activityId ? `focused-${item.id}` : item.id}
+                                style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 140px' }}
+                                tabIndex={activityId ? -1 : undefined}
+                                id={'social-'+item.id}
+                                data-social-target={!!activityId && !targetReply || undefined}
+                                key={activityId ? `focused-${item.id}-${targetReply}` : item.id}
                                 className="bg-white/[0.035] border border-white/10 p-4 rounded-lg flex gap-3 items-start hover:bg-white/5 transition-colors group"
                             >
                                 <CommunityAvatar name={item.username} portrait={portraits[item.userId]} />
                                 <div className="min-w-0 flex-grow break-words">
                                     <p className="text-gray-300 text-sm leading-relaxed">
-                                        <button type="button" className="font-semibold text-white hover:underline" onClick={() => openUserProfile({ uid: item.userId, username: item.username })}>{item.username || 'AniLog member'}</button>{' '}
+                                        <button type="button" className="font-semibold text-white hover:underline" onClick={() => visitProfile({ uid: item.userId, username: item.username },item.id)}>{item.username || 'AniLog member'}</button>{' '}
                                         <span className="opacity-60 mr-1">{item.context}</span>{' '}
                                         <ActivityMediaBadge mediaId={media?.kitsuId} />
                                         {openTitle && item.animeTitle ? (
@@ -1324,19 +1477,19 @@ export function SocialPage({ library, db, userId, username, showToast, openUserP
                                       <ActivityTime timestamp={item.timestamp} />
                                       {!readOnly && <PostTools item={item} prefs={prefs} own={item.userId===userId}/>}
                                     </div>
-                                    <SocialActions db={db} activityId={item.id} userId={userId} username={username} readOnly={readOnly} openUserProfile={openUserProfile} initiallyOpen={Boolean(activityId)} />
+                                    <SocialActions db={db} activityId={item.id} userId={userId} username={username} readOnly={readOnly} openUserProfile={person=>visitProfile(person,item.id)} targetReply={targetReply} initiallyOpen={Boolean(activityId)} />
                                     {item.sessionThreads && <details className="mt-2 text-xs text-gray-400">
                                       <summary>Other updates in this session</summary>
                                       {item.sessionThreads.map(thread=><div key={thread.id} className="mt-2 border-l border-white/10 pl-3">
                                         <p>{thread.context} {thread.animeTitle}</p>
-                                        <SocialActions db={db} activityId={thread.id} userId={userId} username={username} readOnly={readOnly} openUserProfile={openUserProfile}/>
+                                        <SocialActions db={db} activityId={thread.id} userId={userId} username={username} readOnly={readOnly} openUserProfile={person=>visitProfile(person,item.id)}/>
                                       </div>)}
                                     </details>}
                                     {item.progressUpdates && <details className="mt-2 text-xs text-gray-400">
                                         <summary className="cursor-pointer hover:text-white">{item.progressKind === 'game' ? 'Individual playtime updates' : item.progressKind === 'reading' ? 'Individual reading updates' : item.progressKind === 'chapter' ? 'Individual chapter updates' : 'Individual episode activity'}</summary>
                                         {item.progressUpdates.slice(1).map(update => <div key={update.id} className="mt-2 border-l border-white/10 pl-3">
                                             <p>{item.progressKind === 'game' ? `${gameTime(update.value)} played` : item.progressKind === 'reading' ? `${update.value}% read` : item.progressKind === 'chapter' ? (update.start < update.value ? `Chapters ${update.start}–${update.value}` : `Chapter ${update.value}`) : `Episode ${update.value}`}</p>
-                                            <SocialActions db={db} activityId={update.id} userId={userId} username={username} readOnly={readOnly} openUserProfile={openUserProfile} />
+                                            <SocialActions db={db} activityId={update.id} userId={userId} username={username} readOnly={readOnly} openUserProfile={person=>visitProfile(person,item.id)} />
                                         </div>)}
                                     </details>}
                                 </div>
@@ -1349,8 +1502,8 @@ export function SocialPage({ library, db, userId, username, showToast, openUserP
                         );
                     })}
                     {(activityId ? focusedActivity?.id !== activityId : feedStatus === 'loading') && <p role="status" className="py-8 text-sm text-gray-400">Loading activity…</p>}
-                    {(activityId ? focusedActivity?.id === activityId && !focusedItem : feedStatus === 'error') && <p role="alert" className="py-8 text-sm text-gray-400">Activity could not be loaded.</p>}
-                    {!activityId && feedStatus === 'ready' && !feed.length && <div className="text-center py-20 text-gray-500 font-medium">No recent activity from you or the people you follow.</div>}
+                    {(activityId ? focusedActivity?.id === activityId && !focusedItem : feedError) && <p role="alert" className="py-8 text-sm text-gray-400">Activity is unavailable. <button className="underline" onClick={()=>setFeedRetry(n=>n+1)}>Retry</button></p>}
+                    {!activityId && !feedError && !friendsError && feedStatus === 'ready' && !feed.length && <div className="text-center py-20 text-gray-500 font-medium">No recent activity from you or the people you follow.</div>}
                     {!activityId && feed.length > 0 && <div ref={feedEnd} className="flex justify-center py-6">
                         {historyStatus === 'end' ? <p className="text-xs text-gray-400">You’ve reached the start of the feed.</p>
                             : historyStatus === 'loading' ? <p role="status" className="text-sm text-gray-300">Loading older activity…</p>
@@ -1434,20 +1587,34 @@ function DetailBanner({ src }: { src: string }) {
 function TitleStack(props: React.ComponentProps<typeof AnimeDetailsModal>) {
     const [trail, setTrail] = useState<any[]>([]);
     const current = trail.at(-1);
+    const library = useContext(TitleLibraryContext);
+    const title = current || props.anime;
+    const connections = useMemo(()=>props.hideFollowing || props.readOnly ? undefined : titleConnections(title,library),
+      [props.hideFollowing,props.readOnly,title,library]);
+    const back = () => setTrail(history=>history.slice(0,-1));
+    if (current && isGameId(current.id)) return <GameDetails key={current.id} game={gameTitle(current.id,current.title)}
+      db={props.db} appId={appId} uid={props.userId} username={props.username} onClose={back} onSaved={back}/>;
     const open = (entry: any) => setTrail(history => [...history.slice(-11), entry]);
     return <AnimeDetailsModal {...props} key={trail.length + ":" + (current?.id || props.anime.kitsuId || props.anime.id)}
         {...(current ? { anime: current, sharedProgress: undefined, visitorPreviewLog: undefined, preloaded: false } : {})}
-        onRelated={props.hideFollowing ? undefined : open}
-        onPrevious={current ? () => setTrail(history => history.slice(0, -1)) : undefined} />;
+        connections={connections}
+        onRelated={props.hideFollowing ? undefined : media=>{
+            const existing=connections?.saved.get(media.id);
+            open(existing && profileMediaId(existing)!==media.id ? existing : media);
+        }}
+        onPrevious={current ? back : undefined} />;
 }
 
-function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onComplete = undefined, readOnly = false, hideFollowing = false, sharedProgress = undefined, visitorPreviewLog = undefined, preloaded = false, onSignIn = undefined, onRelated = undefined, onPrevious = undefined }) {
+function AnimeDetailsModal({ connections = undefined as ReturnType<typeof titleConnections> | undefined, anime, onClose, db, userId, ownerId, username, onComplete = undefined, readOnly = false, hideFollowing = false, sharedProgress = undefined, visitorPreviewLog = undefined, preloaded = false, onSignIn = undefined, onRelated = undefined, onPrevious = undefined }) {
     const { theme, reduceEffects } = useContext(ThemeContext);
     const systemReducedMotion = useReducedMotion();
     const reducedMotion = reduceEffects || systemReducedMotion;
     const [closing, setClosing] = useState(false);
     const savingRef = useRef(false);
     const [status, setStatus] = useState("watching");
+    const [readingHours, setReadingHours] = useState('');
+    const [readingMinutes, setReadingMinutes] = useState('');
+    const mangaMinutes = Number(readingHours) * 60 + Number(readingMinutes);
     const [episodes, setEpisodes] = useState(0);
     const [score, setScore] = useState(0);
     const [notes, setNotes] = useState("");
@@ -1489,6 +1656,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
     const original = existingData || {};
     const originalStatus = ({ reading: 'watching', planning: 'planned', on_hold: 'paused' })[original.status] || original.status || 'watching';
     const edited = logLoaded && !readOnly && userId === ownerId && (
+        mangaMinutes !== Math.round(Number(original.readingTimeHours || 0) * 60) ||
         Boolean(chosenArt && chosenArt !== original.imageUrl) || status !== originalStatus || episodes !== Number(original.watchedEpisodes || 0) || score !== Number(original.score || 0) ||
         JSON.stringify(moments)!==JSON.stringify(readMoments(original.moments)) || notes !== (original.notes || '') || favorite !== Boolean(original.favorite) || priority !== (original.priority || 'normal') ||
         repeatCount !== Number(original.repeatCount || 0) || startedAt !== (original.startedAt || '') || completedAt !== (original.completedAt || '') ||
@@ -1521,7 +1689,19 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
         '';
     const poster = chosenArt || existingData?.imageUrl || cataloguePoster;
     const details = hydratedMedia?.attributes || anime.attributes || anime;
-    const relatedMedia = details.relations || [];
+    const relationLabels = {PREQUEL:'Prequel',SEQUEL:'Sequel',SOURCE:'Original source',ADAPTATION:'Adaptation',SPIN_OFF:'Spin-off',SIDE_STORY:'Side story',PARENT:'Parent story'};
+    const relatedMedia = useMemo(() => {
+        const order = ['PREQUEL','SEQUEL','SOURCE','ADAPTATION','SPIN_OFF','PARENT','SIDE_STORY'];
+        const priority = edge => order.indexOf(edge.relationType) < 0 ? order.length : order.indexOf(edge.relationType);
+        const seen = new Set();
+        return (details.relations || []).filter(edge=>{
+            if (!edge.media?.id || seen.has(edge.media.id)) return false;
+            seen.add(edge.media.id);
+            return true;
+        }).sort((a,b)=>priority(a)-priority(b));
+    }, [details.relations]);
+    const connected = connections?.linked || [];
+    const [expandedRelations, setExpandedRelations] = useState(false);
     const recommendations = details.recommendations || [];
     const anilistCharacters = details.characters || [];
     const kitsuId = anime.kitsuId || anime.id || anime.attributes?.kitsuId || anime.attributes?.id;
@@ -1630,6 +1810,9 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 const snap = ownPreviewLog ? null : await getDocFromServer(docRef);
                 if (!active) return;
                 const data = ownPreviewLog || (snap?.exists() ? snap.data() : null);
+                const minutes = isManga ? Math.round(Number(data?.readingTimeHours || 0) * 60) : 0;
+                setReadingHours(String(Math.floor(minutes/60) || ''));
+                setReadingMinutes(String(minutes % 60 || ''));
                 if (isOwner && isVn) setVnJournal(readVnJournal(data));
                 if (data) {
                     setExistingData(data);
@@ -1665,7 +1848,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
         };
         fetchUserData();
         return () => { active = false; };
-    }, [db, ownerId, kitsuId, isOwner, isVn, loadAttempt, ownPreviewLog]);
+    }, [db, ownerId, kitsuId, isOwner, isVn, isManga, loadAttempt, ownPreviewLog]);
 
     const handleSave = async (journalToSave = vnJournal, keepOpen = false, session?: { progress?: number }) => {
         if (!isOwner || readOnly || !db || !kitsuId || !logLoaded || savingRef.current) return false;
@@ -1675,13 +1858,26 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
             return false;
         }
         if (session?.progress !== undefined && !validVnProgress(session.progress)) return false;
-        const today = new Date().toISOString().slice(0, 10);
-        const starting = status === 'watching' && !['watching', 'reading'].includes(existingData?.status);
-        const finishing = status === 'completed' && existingData?.status !== 'completed';
-        const resolvedStartedAt = startedAt || (starting && !completedAt && !Number(existingData?.watchedEpisodes) ? today : '');
-        const resolvedCompletedAt = completedAt || (finishing ? today : '');
+        if (isManga && (![readingHours, readingMinutes].every(value => /^\d*$/.test(value)) ||
+            Number(readingMinutes) >= 60 || mangaMinutes > 6000000)) {
+            setLogError('Use whole hours and 0–59 minutes, up to 100,000 hours.');
+            return false;
+        }
+        const today = trackingDay();
+        const previousProgress = Math.max(0, Math.floor(Number(existingData?.watchedEpisodes) || 0));
+        const limit = progressLimit({ mediaType, totalEpisodes: totalEps });
+        const sessionOnly = Boolean(session && existingData);
+        const progress = session ? session.progress ?? previousProgress : episodes;
+        const bounded = Math.max(0, Math.min(limit || Infinity, Math.floor(Number(progress) || 0)));
+        const requested = sessionOnly ? existingData.status : status;
+        const reachedEnd = limit > 0 && bounded === limit && bounded > previousProgress;
+        const nextStatus = reachedEnd && ['watching', 'reading'].includes(requested) ? 'completed' : requested;
+        const finishing = nextStatus === 'completed' && existingData?.status !== 'completed';
+        const starting = nextStatus === 'watching' && !['watching', 'reading'].includes(existingData?.status);
+        const resolvedStartedAt = sessionOnly ? existingData.startedAt : startedAt || (starting && !completedAt && !previousProgress ? today : '');
+        const resolvedCompletedAt = (sessionOnly ? existingData.completedAt : completedAt) || (finishing ? today : '');
         const datesChanged = resolvedStartedAt !== (existingData?.startedAt || '') || resolvedCompletedAt !== (existingData?.completedAt || '');
-        if ((!session || !existingData) && datesChanged && resolvedStartedAt && resolvedCompletedAt && resolvedCompletedAt < resolvedStartedAt) {
+        if ((!sessionOnly || finishing) && datesChanged && resolvedStartedAt && resolvedCompletedAt && resolvedCompletedAt < resolvedStartedAt) {
             setLogError("The finish date cannot be earlier than the start date.");
             return false;
         }
@@ -1699,14 +1895,15 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
             const docRef = doc(db, `artifacts/${appId}/public/data/users/${userId}/animeList`, String(kitsuId));
             const journalFields = isVn ? vnJournalFields(journalToSave) : {};
             const sessionProgress = session?.progress;
-            const progress = session ? sessionProgress ?? (Number(existingData?.watchedEpisodes) || 0) : episodes;
+            const revision = value => value?.toMillis?.() ?? value;
             const data = {
                 kitsuId: String(kitsuId),
                 title,
                 imageUrl: poster,
                 totalEpisodes: totalEps,
-                status,
-                watchedEpisodes: Math.max(0, Math.min(isVn ? 100 : Number(totalEps) > 0 ? Number(totalEps) : Infinity, Math.floor(Number(progress) || 0))),
+                ...(isManga && (mangaMinutes || existingData?.readingTimeHours) ? { readingTimeHours: mangaMinutes / 60 } : {}),
+                status: nextStatus,
+                watchedEpisodes: finishing && limit ? limit : bounded,
                 score: Number(score),
                 notes,
                 ...(JSON.stringify(moments)!==JSON.stringify(readMoments(existingData?.moments)) ? {moments} : {}),
@@ -1726,66 +1923,61 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                 anilistId: anime.anilistId || anime.attributes?.anilistId || null,
                 durationMinutes: Number(details.episodeLength || anime.durationMinutes || 0),
                 nextAiringEpisode: details.nextAiringEpisode || anime.nextAiringEpisode || null,
-                updatedAt: Date.now(),
+                updatedAt: Math.max(Date.now(), (Number(revision(existingData?.updatedAt)) || 0) + 1),
             };
             // Existing sessions save only journal changes and explicitly entered progress.
             const sessionFields = {
                 ...journalFields,
-                ...(sessionProgress === undefined ? {} : { watchedEpisodes: sessionProgress }),
+                ...(sessionProgress === undefined ? {} : { watchedEpisodes: bounded }),
+                ...(finishing ? { status: nextStatus, completedAt: resolvedCompletedAt } : {}),
                 updatedAt: data.updatedAt,
             };
-            const previousProgress = Math.max(0, Math.floor(Number(existingData?.watchedEpisodes) || 0));
-            const advancingTogether = sessionProgress > previousProgress || (isManga && data.watchedEpisodes > previousProgress);
-            const activities = advancingTogether ? collection(db, `artifacts/${appId}/public/data/activity`) : null;
-            const activityRef = activities ? doc(activities, recentActivityId(doc(activities).id)) : null;
-            
-            if (reading) {
-                const saved = await runTransaction(db, async tx => {
-                    const latest = await tx.get(docRef);
-                    const current = latest.exists() ? latest.data() : null;
-                    const updated = value => value?.toMillis?.() ?? value;
-                    if (Boolean(current) !== Boolean(existingData) || (current?.vnJournal?.revision || 0) !== journalToSave.revision ||
-                        !Object.is(current?.watchedEpisodes, existingData?.watchedEpisodes) ||
-                        updated(current?.updatedAt) !== updated(existingData?.updatedAt)) return false;
-                    tx.set(docRef, session && existingData ? sessionFields : data, { merge: true });
-                    if (activityRef && mediaType !== 'game') tx.set(activityRef, progressActivityData(userId, username, title, kitsuId, poster, mediaType, data.watchedEpisodes, previousProgress));
-                    return true;
-                });
-                if (!saved) {
-                    setLogError("This reading log changed in another tab or device. Reopen it to load the latest version.");
-                    return false;
-                }
-            } else await setDoc(docRef, data, { merge: true });
-
-            if (!existingData && !activityRef) {
-                const activityContext = `added to ${reading && status === 'watching' ? 'reading' : status}`;
-                await logActivity({ userId, username, type: 'add', animeTitle: title, animeKitsuId: kitsuId, animeImageUrl: poster, context: activityContext });
-            } else if (existingData && !session) {
-                if (existingData.status !== status) {
-                     const activityContext = `moved to ${reading && status === 'watching' ? 'reading' : status}`;
-                     await logActivity({ userId, username, type: 'status_change', animeTitle: title, animeKitsuId: kitsuId, animeImageUrl: poster, context: activityContext });
-                }
-                if (Number(existingData.score) !== score && score > 0) {
-                     await logActivity({ userId, username, type: 'rate', animeTitle: title, animeKitsuId: kitsuId, animeImageUrl: poster, context: `rated ${score}/10` });
-                }
-                if (existingData.notes !== notes && notes && shareNoteActivity) {
-                     await logActivity({ userId, username, type: 'note', animeTitle: title, animeKitsuId: kitsuId, animeImageUrl: poster, context: `added a note to`, noteContent: notes });
-                }
-                if (!activityRef && mediaType !== 'game' && data.watchedEpisodes > previousProgress) {
-                     const context = progressActivityContext(mediaType, data.watchedEpisodes, previousProgress);
-                     await logActivity({ userId, username, type: 'progress', animeTitle: title, animeKitsuId: kitsuId, animeImageUrl: poster, context });
-                }
+            // Allocate IDs once. Firestore may retry the transaction.
+            const activity = collection(db, `artifacts/${appId}/public/data/activity`);
+            const events: Record<string, unknown>[] = [];
+            const post = (type: string, context: string) => events.push({
+                userId, username: username || 'AniLog member', type, context, animeTitle: title || 'Title',
+                animeKitsuId: String(kitsuId), animeImageUrl: poster || '', timestamp: serverTimestamp(),
+                ...(type === 'note' ? { noteContent: notes } : { sharedBy: userId, audience: FOLLOWER_ACTIVITY_AUDIENCE }),
+            });
+            const label = reading && nextStatus === 'watching' ? 'reading' : nextStatus;
+            const advancing = data.watchedEpisodes > previousProgress;
+            if (finishing) post(existingData ? 'status_change' : 'add', 'completed');
+            else if (!existingData && !(advancing && (session || isManga))) post('add', 'added to ' + label);
+            else {
+                if (existingData && !session && existingData.status !== nextStatus) post('status_change', 'moved to ' + label);
+                if (advancing && mediaType !== 'game') events.push(progressActivityData(userId, username, title, kitsuId, poster, mediaType, data.watchedEpisodes, previousProgress));
             }
-
-            if ((!session || !existingData) && status === 'completed' && (!existingData || existingData.status !== 'completed')) {
-                if (onComplete) onComplete();
+            if (existingData && !session) {
+                if (Number(existingData.score) !== score && score > 0) post('rate', 'rated ' + score + '/10');
+                if (existingData.notes !== notes && notes && shareNoteActivity) post('note', 'added a note to');
             }
-
+            const posts = events.map(event => ({ ref: doc(activity, recentActivityId(doc(activity).id)), event }));
+            const saved = await runTransaction(db, async tx => {
+                const latest = await tx.get(docRef);
+                const current = latest.exists() ? latest.data() : null;
+                if (Boolean(current) !== Boolean(existingData) ||
+                    (isVn && (current?.vnJournal?.revision || 0) !== journalToSave.revision) ||
+                    !Object.is(current?.watchedEpisodes, existingData?.watchedEpisodes) ||
+                    revision(current?.updatedAt) !== revision(existingData?.updatedAt)) return false;
+                tx.set(docRef, sessionOnly ? sessionFields : data, { merge: true });
+                // Visibility can change in Stats while the editor is open.
+                for (const { ref, event } of posts) {
+                    if (event.type === 'note' || (!current?.hiddenFromStats && !existingData?.hiddenFromStats)) tx.set(ref, event);
+                }
+                return true;
+            });
+            if (!saved) {
+                setLogError("This log changed in another tab or device. Reopen it to load the latest version.");
+                return false;
+            }
+            if (finishing) onComplete?.();
             if (keepOpen) {
                 const savedData = session && existingData ? { ...existingData, ...sessionFields } : { ...existingData, ...data };
                 setExistingData(savedData);
                 setVnJournal(readVnJournal(savedData));
-                if (sessionProgress !== undefined) setEpisodes(sessionProgress);
+                if (sessionProgress !== undefined) setEpisodes(bounded);
+                if (finishing) { setStatus(nextStatus); setCompletedAt(resolvedCompletedAt); }
                 setJournalDirty(false);
                 setDiscardJournal(false);
             } else closeDetails();
@@ -1891,7 +2083,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                 <label htmlFor="vn-reading-progress" className="text-sm font-semibold text-gray-200">Reading progress</label>
                                 <div className="flex items-center gap-2 text-xs font-semibold text-gray-300">
                                     <button type="button" aria-label="Decrease reading progress by 5 percent" disabled={episodes <= 0} onClick={() => setEpisodes(current => Math.max(0, current - 5))} className="min-h-9 rounded-md bg-white/5 px-2 hover:bg-white/10 disabled:opacity-40">−5%</button>
-                                    <span className="flex items-center gap-1"><input id="vn-reading-progress" aria-label="Reading progress" type="number" min="0" max="100" value={episodes} onChange={event => setEpisodes(Math.min(100, Math.max(0, Math.floor(Number(event.target.value) || 0))))} className="w-16 rounded-md border border-white/10 bg-black/30 px-2 py-2 text-sm text-white" />%</span>
+                                    <span className="flex items-center gap-1"><input id="vn-reading-progress" aria-label="Reading progress" onFocus={event=>event.target.select()} type="number" step="1" inputMode="numeric" min="0" max="100" value={episodes} onChange={event => setEpisodes(Math.min(100, Math.max(0, Math.floor(Number(event.target.value) || 0))))} className="anilog-control w-20" />%</span>
                                     <button type="button" aria-label="Increase reading progress by 5 percent" disabled={episodes >= 100} onClick={() => setEpisodes(current => Math.min(100, current + 5))} className="min-h-9 rounded-md bg-white/5 px-2 hover:bg-white/10 disabled:opacity-40">+5%</button>
                                 </div>
                             </fieldset>}
@@ -1923,7 +2115,40 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                             </div>}
                         </div>
 
-                        {(isKitsu || streamingLinks.length > 0 || cast.length > 0 || anilistCharacters.length > 0 || relatedMedia.length > 0 || recommendations.length > 0) && <details onToggle={event => setExtraDetailsOpen(event.currentTarget.open)} className="rounded-2xl border border-white/10 bg-white/5 p-4"><summary className="cursor-pointer text-xs font-bold uppercase tracking-widest text-gray-400 hover:text-white">Cast, streaming & related</summary><div className="mt-5 space-y-6">
+                        {(relatedMedia.length>0 || connected.length>0) && <section aria-label="Franchise and related titles" className="space-y-2">
+                            <h4 className="text-xs font-bold uppercase tracking-widest text-gray-400">Franchise & related</h4>
+                            <div className="grid gap-2 sm:grid-cols-2">
+                              {relatedMedia.slice(0,expandedRelations?undefined:4).map(({relationType,media})=>{
+                                const saved=connections?.saved.get(media.id);
+                                const kind=media.mediaType==='manga'?'Manga':'Anime';
+                                return <a key={media.id} href={media.attributes.siteUrl} onClick={event=>{
+                                    if (!onRelated || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                                    event.preventDefault();
+                                    if (!loading) navigateTitle(()=>onRelated(media));
+                                }} target="_blank" rel="noopener noreferrer" className="flex min-w-0 items-center gap-3 rounded-xl border border-white/10 bg-white/5 p-2 hover:bg-white/10">
+                                  <img loading="lazy" decoding="async" src={media.attributes.posterImage?.medium} alt="" className="h-14 w-10 rounded-lg object-cover"/>
+                                  <span className="min-w-0">
+                                    <span className={`block text-xs font-bold ${theme.accentText}`}>{relationLabels[relationType] || String(relationType).replaceAll('_',' ')} · {kind}</span>
+                                    <span className="line-clamp-2 break-words text-xs font-semibold text-white">{media.attributes.canonicalTitle}</span>
+                                    {saved && <span className="block text-xs capitalize text-gray-300">{kind==='Manga' && saved.status==='watching'?'Reading':saved.status}</span>}
+                                  </span>
+                                </a>;
+                              })}
+                              {connected.slice(0,expandedRelations?undefined:2).map(item=><button key={item.id} type="button" disabled={loading}
+                                className="flex min-w-0 items-center gap-3 rounded-xl border border-white/10 bg-white/5 p-2 text-left hover:bg-white/10"
+                                onClick={()=>navigateTitle(()=>onRelated(item))}>
+                                {item.imageUrl && <img src={item.imageUrl} loading="lazy" alt="" className="h-14 w-10 rounded-lg object-cover"/>}
+                                <span className="min-w-0"><span className={`block text-xs font-bold ${theme.accentText}`}>Same series · {mediaNames[item.mediaType]}</span>
+                                  <span className="line-clamp-2 break-words text-xs font-semibold">{item.title}</span>
+                                  <span className="block text-xs capitalize text-gray-300">{item.status==='watching'?homeStatusLabel('watching',item.mediaType):item.status}</span>
+                                </span>
+                              </button>)}
+                            </div>
+                            {(relatedMedia.length>4 || connected.length>2) && <button className="anilog-control" type="button" aria-expanded={expandedRelations}
+                              onClick={()=>setExpandedRelations(value=>!value)}>{expandedRelations?'Show less':'All related titles ('+(relatedMedia.length+connected.length)+')'}</button>}
+                        </section>}
+
+                        {(isKitsu || streamingLinks.length > 0 || cast.length > 0 || anilistCharacters.length > 0 || recommendations.length > 0) && <details onToggle={event => setExtraDetailsOpen(event.currentTarget.open)} className="rounded-2xl border border-white/10 bg-white/5 p-4"><summary className="cursor-pointer text-xs font-bold uppercase tracking-widest text-gray-400 hover:text-white">Cast, streaming & related</summary><div className="mt-5 space-y-6">
                         {streamingLinks.length > 0 && <div><h4 className="mb-3 text-xs font-bold uppercase tracking-widest text-gray-500">Watch legally</h4><div className="flex flex-wrap gap-2">{streamingLinks.slice(0, 6).map((link, index) => <a key={`${link.url}-${index}`} href={link.url} target="_blank" rel="noopener noreferrer" className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-bold text-blue-300 hover:bg-white/10">{link.site || link.title || 'Watch'} ↗</a>)}</div></div>}
 
                         {/* Cast Section */}
@@ -1934,7 +2159,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                     {cast.map(c => (
                                         <div key={c.id} className="flex-shrink-0 w-20 text-center group cursor-pointer" onClick={() => setSelectedCharacter(c)}>
                                             <div className="relative">
-                                                <img src={c.image || "https://placehold.co/100"} className="w-16 h-16 rounded-full object-cover mx-auto border border-white/10 group-hover:border-white/50 transition-colors" referrerPolicy="no-referrer" />
+                                                <img loading="lazy" decoding="async" src={c.image || "https://placehold.co/100"} className="w-16 h-16 rounded-full object-cover mx-auto border border-white/10 group-hover:border-white/50 transition-colors" referrerPolicy="no-referrer" />
                                             </div>
                                             <p className="text-[10px] text-white mt-1 line-clamp-1 font-bold">{c.name}</p>
                                             <p className="text-[9px] text-gray-500 line-clamp-1">{c.voiceActor}</p>
@@ -1950,19 +2175,8 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                             <div>
                                 <h4 className="mb-3 text-xs font-bold uppercase tracking-widest text-gray-500">Characters & cast</h4>
                                 <div className="flex gap-3 overflow-x-auto pb-2 no-scrollbar">
-                                    {anilistCharacters.map(({ character, voiceActor, role }) => <a key={character.id} href={character.siteUrl} target="_blank" rel="noopener noreferrer" className="w-24 shrink-0 text-center"><img src={character.image?.large} alt="" className="mx-auto h-20 w-20 rounded-2xl object-cover" referrerPolicy="no-referrer" /><p className="mt-2 line-clamp-1 text-[10px] font-bold text-white">{character.name?.full}</p><p className="line-clamp-1 text-[9px] uppercase text-gray-600">{role}{voiceActor ? ` · ${voiceActor.name?.full}` : ''}</p></a>)}
+                                    {anilistCharacters.map(({ character, voiceActor, role }) => <a key={character.id} href={character.siteUrl} target="_blank" rel="noopener noreferrer" className="w-24 shrink-0 text-center"><img loading="lazy" decoding="async" src={character.image?.large} alt="" className="mx-auto h-20 w-20 rounded-2xl object-cover" referrerPolicy="no-referrer" /><p className="mt-2 line-clamp-1 text-[10px] font-bold text-white">{character.name?.full}</p><p className="line-clamp-1 text-[9px] uppercase text-gray-600">{role}{voiceActor ? ` · ${voiceActor.name?.full}` : ''}</p></a>)}
                                 </div>
-                            </div>
-                        )}
-
-                        {relatedMedia.length > 0 && (
-                            <div>
-                                <h4 className="mb-3 text-xs font-bold uppercase tracking-widest text-gray-500">Franchise & related</h4>
-                                <div className="grid gap-2 sm:grid-cols-2">{relatedMedia.slice(0, 8).map(({ relationType, media }) => <a key={`${relationType}-${media.id}`} href={media.attributes.siteUrl} onClick={event => {
-                                    if (!onRelated || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                                    event.preventDefault();
-                                    if (!loading) navigateTitle(() => onRelated(media));
-                                }} target="_blank" rel="noopener noreferrer" className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 p-2 text-left hover:bg-white/10"><img src={media.attributes.posterImage.medium} alt="" className="h-14 w-10 rounded-lg object-cover" /><span className="min-w-0"><span className="block text-[9px] font-black uppercase text-blue-400">{String(relationType).replaceAll('_', ' ')}</span><span className="block truncate text-xs font-bold text-white">{media.attributes.canonicalTitle}</span></span></a>)}</div>
                             </div>
                         )}
 
@@ -1971,7 +2185,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                 if (!onRelated || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                                 event.preventDefault();
                                 if (!loading) navigateTitle(() => onRelated(media));
-                            }}><img src={media.attributes.posterImage.medium} alt="" className="aspect-[2/3] w-full rounded-xl object-cover" referrerPolicy="no-referrer" /><p className="mt-2 line-clamp-2 text-[10px] font-bold text-white">{media.attributes.canonicalTitle}</p></a>)}</div></div>
+                            }}><img loading="lazy" decoding="async" src={media.attributes.posterImage.medium} alt="" className="aspect-[2/3] w-full rounded-xl object-cover" referrerPolicy="no-referrer" /><p className="mt-2 line-clamp-2 text-[10px] font-bold text-white">{media.attributes.canonicalTitle}</p></a>)}</div></div>
                         )}
                         </div></details>}
 
@@ -1995,6 +2209,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                 <div className="flex justify-between items-center">
                                     <label className="text-xs font-bold text-gray-300 uppercase tracking-widest">Status</label>
                                 </div>
+                                {existingData?.hiddenFromStats && <p className="text-xs text-gray-400">Hidden from Stats and profile. Updates stay private.</p>}
                                 <div className="anilog-segments log-status" role="group" aria-label="Tracking status">
                                         {['watching', 'completed', 'planned', 'paused', 'dropped'].map(s => (
                                             <button 
@@ -2015,12 +2230,19 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                     {isManga ? <div className="space-y-3">
                                         <label htmlFor="manga-chapters" className="block text-xs font-semibold text-gray-200">Chapters read</label>
                                         <div className="flex flex-wrap items-center gap-2">
-                                            <input id="manga-chapters" aria-label="Chapters read" type="number" inputMode="numeric" step="1" min={0} max={chapterLimit} value={episodes}
+                                            <input id="manga-chapters" aria-label="Chapters read" onFocus={event=>event.target.select()} type="number" inputMode="numeric" step="1" min={0} max={chapterLimit} value={episodes}
                                                 onChange={event => setEpisodes(Math.max(0, Math.min(chapterLimit, Math.floor(Number(event.target.value) || 0))))}
                                                 className="anilog-control w-24" />
                                             <button type="button" onClick={() => setEpisodes(value => Math.min(chapterLimit, value + 1))} disabled={episodes >= chapterLimit} className="anilog-control">+1 chapter</button>
                                         </div>
                                         <p className="text-xs text-gray-400">{totalEps ? `${totalEps} total chapters` : 'Total chapters unknown'}</p>
+                                        <fieldset className="space-y-2">
+                                            <legend className="text-xs font-semibold text-gray-200">Total reading time <span className="text-gray-400 font-normal">· optional</span></legend>
+                                            <div className="flex flex-wrap items-center gap-3 text-xs text-gray-300">
+                                                <label className="flex items-center gap-2"><input className="anilog-control w-24" inputMode="numeric" maxLength={6} placeholder="0" aria-label="Reading hours" value={readingHours} onChange={e=>setReadingHours(e.target.value)} />hr</label>
+                                                <label className="flex items-center gap-2"><input className="anilog-control w-16" inputMode="numeric" maxLength={2} placeholder="0" aria-label="Reading minutes" value={readingMinutes} onChange={e=>setReadingMinutes(e.target.value)} />min</label>
+                                            </div>
+                                        </fieldset>
                                     </div> : !isVn && (
                                         <div className="space-y-3">
                                             <label htmlFor="episode-number" className="block text-xs font-semibold text-gray-200">Episodes watched</label>
@@ -2064,9 +2286,9 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                 </div>
 
                                 <div className="grid gap-4 sm:grid-cols-3">
-                                    <label className="space-y-2"><span className="text-[10px] font-black uppercase tracking-wider text-gray-500">Started</span><input type="date" value={startedAt} onChange={event => setStartedAt(event.target.value)} className="w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-xs text-white" /></label>
-                                    <label className="space-y-2"><span className="text-[10px] font-black uppercase tracking-wider text-gray-500">Finished</span><input type="date" value={completedAt} onChange={event => setCompletedAt(event.target.value)} className="w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-xs text-white" /></label>
-                                    <label className="space-y-2"><span className="text-[10px] font-black uppercase tracking-wider text-gray-500">{isVn ? 'Previously logged rereads' : 'Rewatches'}</span><input type="number" min="0" max="999" value={repeatCount} onChange={event => setRepeatCount(Math.max(0, Number(event.target.value)))} className="w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-xs text-white" /></label>
+                                    <label className="space-y-2"><span className="text-[10px] font-black uppercase tracking-wider text-gray-500">Started</span><input type="date" max={completedAt || undefined} value={startedAt} onChange={event => setStartedAt(event.target.value)} className="anilog-control min-w-0 w-full" /></label>
+                                    <label className="space-y-2"><span className="text-[10px] font-black uppercase tracking-wider text-gray-500">Finished</span><input type="date" min={startedAt || undefined} value={completedAt} onChange={event => setCompletedAt(event.target.value)} className="anilog-control min-w-0 w-full" /></label>
+                                    <label className="space-y-2"><span className="text-[10px] font-black uppercase tracking-wider text-gray-500">{isVn ? 'Previously logged rereads' : 'Rewatches'}</span><input type="number" inputMode="numeric" step="1" min="0" max="999" value={repeatCount} onChange={event => setRepeatCount(Math.min(999, Math.max(0, Math.floor(Number(event.target.value)||0))))} className="anilog-control min-w-0 w-full" /></label>
                                 </div>
 
 
@@ -2370,198 +2592,6 @@ export function StatsPage({ library, libraryError, db, userId, username, gameSta
   </>;
 }
 
-const aniListImportOptions = [
-  ['anime', 'Anime only'],
-  ['manga', 'Manga only'],
-  ['both', 'Both'],
-] as const;
-
-function AniListImportPanel({ db, userId, myList, onImported, showToast }) {
-  const storageKey = `anilog:anilist-import:${userId}`;
-  const [anilistUsername, setAniListUsername] = useState(() => {
-    try { return localStorage.getItem(storageKey) || ''; } catch { return ''; }
-  });
-  const [scope, setScope] = useState<AniListImportScope>('anime');
-  const [preview, setPreview] = useState(null);
-  const [loadingPreview, setLoadingPreview] = useState(false);
-  const [importing, setImporting] = useState(false);
-  const [updateExisting, setUpdateExisting] = useState(false);
-  const [error, setError] = useState("");
-  const [lastImport, setLastImport] = useState(null);
-
-  const [freshList, setFreshList] = useState(null);
-  const importPlan = useMemo(() => planImport(preview?.entries || [], freshList || myList, updateExisting, normalizeTitle), [preview, freshList, myList, updateExisting]);
-  const importableEntries = importPlan.filter(item => item.importable).map(item => item.entry);
-  const conflictingEntries = importPlan.filter(item => item.reason !== 'Add');
-  const mangaCount = preview?.entries.filter(entry => entry.mediaType === 'manga').length || 0;
-
-  const statusCounts = useMemo(() => {
-    if (!preview) return {};
-    return preview.entries.reduce((counts, entry) => {
-      counts[entry.status] = (counts[entry.status] || 0) + 1;
-      return counts;
-    }, {});
-  }, [preview]);
-
-  const loadPreview = async (event) => {
-    event.preventDefault();
-    const cleanName = anilistUsername.trim();
-    if (!cleanName) return;
-    setLoadingPreview(true);
-    setError("");
-    setPreview(null);
-    setLastImport(null);
-    try {
-      const result = await getAniListUserLists(cleanName, scope);
-      if (!result.user) throw new Error("AniList user not found or the selected lists are private.");
-      const current = await getDocsFromServer(collection(db, `artifacts/${appId}/public/data/users/${userId}/animeList`));
-      setFreshList(current.docs.map(entry => ({ ...entry.data(), id: entry.id })));
-      setPreview(result);
-      try { localStorage.setItem(storageKey, cleanName); } catch { /* Import still works without browser storage. */ }
-    } catch (importError) {
-      console.error("AniList preview failed", importError);
-      setError(importError.message || "Could not load that AniList account. Make sure the username and list are public.");
-    } finally {
-      setLoadingPreview(false);
-    }
-  };
-
-  const importList = async () => {
-    if (!preview || importing || importableEntries.length === 0) return;
-    setImporting(true);
-    setError("");
-    try {
-      const current = await getDocsFromServer(collection(db, `artifacts/${appId}/public/data/users/${userId}/animeList`));
-      const currentList = current.docs.map(entry => ({ ...entry.data(), id: entry.id }));
-      setFreshList(currentList);
-      const plan = planImport(preview.entries, currentList, updateExisting, normalizeTitle);
-      const imported = [];
-      for (const { entry, importable } of plan) {
-        if (!importable) continue;
-        const entryRef = doc(db, `artifacts/${appId}/public/data/users/${userId}/animeList`, String(entry.kitsuId));
-        // Imports write directly to the library, without publishing tracking activity.
-        const saved = await runTransaction(db, async transaction => {
-          const snapshot = await transaction.get(entryRef);
-          if (snapshot.exists() && !updateExisting) return null;
-          const existing = snapshot.exists() ? snapshot.data() : undefined;
-          const payload = importPayload(entry, existing);
-          transaction.set(entryRef, payload, { merge: true });
-          return { ...existing, ...payload, id: entryRef.id };
-        });
-        if (saved) imported.push(saved);
-      }
-      onImported(imported);
-      setLastImport({ username: preview.user.name, imported: imported.length, skipped: preview.entries.length - imported.length });
-      showToast(`Imported ${imported.length} AniList ${imported.length === 1 ? 'entry' : 'entries'}!`, 'success');
-      setPreview(null);
-    } catch (importError) {
-      console.error("AniList import failed", importError);
-      setPreview(null);
-      setError("The import stopped before completion. Entries already written are safe; you can run it again to continue.");
-      showToast("AniList import could not finish.", 'error');
-    } finally {
-      setImporting(false);
-    }
-  };
-
-  return (
-    <section className="account-panel">
-      <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <h3>Import from AniList</h3>
-          <p className="mt-2 max-w-xl text-sm leading-relaxed text-gray-400">Review your public AniList lists before importing. Your existing entries are preserved by default, and imports don’t create activity posts.</p>
-        </div>
-      </div>
-
-      <div role="group" aria-label="AniList lists to import" className="anilog-segments max-w-full">
-        {aniListImportOptions.map(([value, label]) => (
-          <button key={value} type="button" aria-pressed={scope === value} disabled={loadingPreview || importing} className="disabled:opacity-60"
-            onClick={() => {
-              if (scope === value) return;
-              setScope(value);
-              setPreview(null);
-              setLastImport(null);
-              setError('');
-            }}>{label}</button>
-        ))}
-      </div>
-
-      <form onSubmit={loadPreview} className="account-form">
-        <input
-          type="text"
-          aria-label="AniList username"
-          value={anilistUsername}
-          disabled={loadingPreview || importing}
-          onChange={event => { setAniListUsername(event.target.value); setPreview(null); setLastImport(null); setError(''); }}
-          placeholder="AniList username"
-          className="anilog-control"
-        />
-        <button type="submit" disabled={importing || loadingPreview || !anilistUsername.trim()} className="anilog-control">
-          {loadingPreview ? "Checking…" : "Review Import"}
-        </button>
-      </form>
-
-      {error && <p role="alert" className="mt-4 rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-300">{error}</p>}
-      {lastImport && !preview && (
-        <div className="mt-4 flex flex-col gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-4 text-sm text-emerald-200 sm:flex-row sm:items-center sm:justify-between">
-          <span><strong>{lastImport.imported}</strong> entries imported from {lastImport.username}.</span>
-          <span className="text-xs text-emerald-300/70">{lastImport.skipped} entries skipped</span>
-        </div>
-      )}
-
-      {preview && (
-        <div className="mt-6 rounded-2xl border border-white/10 bg-black/30 p-5">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <p className="font-black text-white">
-                {preview.user.name}
-                {scope !== 'manga' && ` · ${preview.entries.length - mangaCount} anime`}
-                {scope !== 'anime' && ` · ${mangaCount} manga`}
-              </p>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {Object.entries(statusCounts).map(([status, count]) => (
-                  <span key={status} className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[10px] font-bold uppercase text-gray-300">{status}: {String(count)}</span>
-                ))}
-              </div>
-            </div>
-            <a href={preview.user.siteUrl} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-blue-400 hover:text-blue-300">View on AniList ↗</a>
-          </div>
-
-          {preview.entries.length === 0 && <p className="mt-4 text-sm text-gray-400">No public entries found in the selected lists.</p>}
-
-          <div className="mt-5 flex items-center justify-between gap-4 rounded-xl bg-white/5 p-4">
-            <label className="flex cursor-pointer items-center gap-3 text-sm text-gray-300">
-              <input type="checkbox" checked={updateExisting} disabled={importing} onChange={event => setUpdateExisting(event.target.checked)} className="h-4 w-4 accent-blue-500" />
-              Overwrite exact AniList IDs (keep local notes and settings)
-            </label>
-            <span className="whitespace-nowrap text-xs text-gray-500">{preview.entries.length - importableEntries.length} skipped</span>
-          </div>
-
-          {conflictingEntries.length > 0 && <details className="mt-3 rounded-xl border border-amber-500/15 bg-amber-500/[0.04] p-4">
-            <summary className="cursor-pointer text-xs font-bold text-amber-300">Review {conflictingEntries.length} existing matches or duplicates</summary>
-            <div className="mt-3 grid gap-2 sm:grid-cols-2">
-              {conflictingEntries.slice(0, 12).map(({ entry, reason }, index) => (
-                <div key={`${entry.kitsuId}-${index}`} className="flex items-center justify-between gap-3 rounded-lg bg-black/20 px-3 py-2">
-                  <div className="min-w-0">
-                    <p className="truncate text-xs text-gray-300">{entry.title}</p>
-                    {scope === 'both' && <p className="mt-0.5 text-[10px] capitalize text-gray-400">{entry.mediaType}</p>}
-                  </div>
-                  <span className="shrink-0 text-[9px] font-black uppercase text-amber-300">{reason}</span>
-                </div>
-              ))}
-            </div>
-            {conflictingEntries.length > 12 && <p className="mt-2 text-[10px] text-gray-600">And {conflictingEntries.length - 12} more matches.</p>}
-          </details>}
-
-          <button onClick={importList} disabled={importing || importableEntries.length === 0} className="mt-4 w-full rounded-2xl bg-gradient-to-r from-blue-600 to-purple-600 px-6 py-4 text-sm font-black text-white shadow-lg transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50">
-            {importing ? "Importing…" : `Import ${importableEntries.length} ${importableEntries.length === 1 ? 'Entry' : 'Entries'}`}
-          </button>
-        </div>
-      )}
-    </section>
-  );
-}
-
 function LibraryResetPanel({ db, userId, username, onReset, showToast }) {
   const confirmationPhrase = 'DELETE MY LIBRARY';
   const [isOpen, setIsOpen] = useState(false);
@@ -2674,43 +2704,40 @@ function LibraryResetPanel({ db, userId, username, onReset, showToast }) {
   );
 }
 
-export function ProfilePage({ db, userId, username, setUsername, showToast, openUserProfile, steamStatus = null as ReturnType<typeof useSteamConnection> }) {
-  const { theme, viewMode, density, showTrail, showAmbient, backdrop, reduceEffects, solidSurfaces } = useContext(ThemeContext);
+export function ProfilePage({ activeTab, setActiveTab, accountGames, library, libraryError, db, userId, username, setUsername, showToast, openUserProfile, steamStatus = null as ReturnType<typeof useSteamConnection> }) {
+  const { theme, viewMode, density, showTrail, showAmbient, backdrop, reduceEffects, solidSurfaces, setPage } = useContext(ThemeContext);
   const [newUsername, setNewUsername] = useState(username);
   const [activityCursor, setActivityCursor] = useState<QueryDocumentSnapshot | null>(null);
   const [activityData, setActivityData] = useState([]);
-  const [myList, setMyList] = useState([]);
+  const myList = useMemo(() => library || [], [library]);
   const [exporting, setExporting] = useState(false);
   const exportPending = useRef(false);
-  const [accountLoading, setAccountLoading] = useState(false);
-  const [accountDataError, setAccountDataError] = useState('');
+  const accountDataError = library ? '' : libraryError;
+  const accountLoading = !library && !accountDataError;
   const [libraryVisibility, setLibraryVisibility] = useState<LibraryVisibility>('friends');
   const [privacySaving, setPrivacySaving] = useState(false);
   const [privacyStatus, setPrivacyStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   
   const [profileSelection, setProfileSelection] = useState(null);
-  const [activeTab, setActiveTab] = useState('settings');
   const [settingsParams] = useSearchParams();
   const [settingsSection, setSettingsSection] = useState(() => settingsParams.has('steam') ? 'data' : 'appearance');
+  const [pendingMatches,setPendingMatches]=useState(0);
+  const issues=useMemo(()=>libraryIssues(myList,steamStatus?.linked),[myList,steamStatus?.linked]);
   const [dataRequested, setDataRequested] = useState(() => settingsParams.has('steam'));
-  const [libraryRequested, setLibraryRequested] = useState(false);
   useEffect(() => {
-    if (settingsParams.get('section') !== 'steam') return;
+    if (!settingsParams.has('steam') && settingsParams.get('section') !== 'steam') return;
     setActiveTab('settings');
     setSettingsSection('data');
     setDataRequested(true);
     const frame = requestAnimationFrame(() => document.getElementById('steam-settings')?.scrollIntoView({ block: 'center' }));
     return () => cancelAnimationFrame(frame);
-  }, [settingsParams]);
+  }, [settingsParams, setActiveTab]);
   const [activityError, setActivityError] = useState(false);
   const [nameSaving, setNameSaving] = useState(false);
   const namePending = useRef(false);
   const openTab = (tab: string) => {
-    if (tab !== 'settings' && !libraryRequested) {
-      setAccountLoading(true);
-      setLibraryRequested(true);
-    }
-    setActiveTab(tab);
+    if (tab === 'statistics') setPage('stats');
+    else setActiveTab(tab);
   };
 
   useEffect(() => {
@@ -2721,19 +2748,6 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
       }, () => setPrivacyStatus('error'));
       return () => unsub();
   }, [db, userId]);
-
-  useEffect(() => {
-    if (!db || !userId || !libraryRequested) return;
-    setAccountLoading(true);
-    setAccountDataError('');
-    return onSnapshot(collection(db, `artifacts/${appId}/public/data/users/${userId}/animeList`), snapshot => {
-      setMyList(snapshot.docs.map(entry => ({ ...entry.data(), id: entry.id })));
-      setAccountLoading(false);
-    }, () => {
-      setAccountDataError('Could not load your library.');
-      setAccountLoading(false);
-    });
-  }, [db, userId, libraryRequested]);
 
   useEffect(() => {
     if (!db || !userId || activeTab !== 'overview') return;
@@ -2776,14 +2790,13 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
     finally { namePending.current = false; setNameSaving(false); }
   };
 
-  const accountGames = useGameLogs(db, appId, ['overview', 'statistics', 'journal'].includes(activeTab) ? userId : null);
   const accountEntriesWithHidden = useMemo(() => [...myList, ...accountGames.entries], [myList, accountGames.entries]);
   const accountEntries = useMemo(() => accountEntriesWithHidden.filter(entry => !entry.hiddenFromStats), [accountEntriesWithHidden]);
   const { catalogue, state: runtimeState } = useFranchiseCatalogue(activeTab === 'overview' ? accountEntries : []);
   const stats = useMemo(() => {
       const summary = analyze(activeTab === 'overview' ? accountEntries : [], {}, false, { catalogue });
       const completed = summary.statuses.completed;
-      const total = accountEntries.length;
+      const total = summary.entries.length;
       return { 
           total, statuses: summary.statuses,
           daysWatched: (summary.minutes / 1440).toFixed(1),
@@ -2826,9 +2839,8 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
       {activeTab !== 'settings' && accountLoading && <p role="status" className="text-sm text-gray-400">Loading account data…</p>}
       {accountGames.loading && <p role="status">Loading games…</p>}
       {accountGames.unavailable && <p role="status">Game data is unavailable. Totals exclude games.</p>}
-      {activeTab === 'statistics' && !accountLoading && !accountGames.loading && !accountDataError && <AnalyticsDashboard onChangeGroup={(items, change) => updateFranchise(db, appId, userId, items, change)} key={userId} entries={accountEntries} userId={userId} onSelect={setProfileSelection} />}
       {profileSelection && isGameId(profileMediaId(profileSelection)) ? <GameDetails game={gameTitle(profileMediaId(profileSelection), profileSelection.title)} {...{ db, appId, uid: userId, username }} onClose={() => setProfileSelection(null)} onSaved={() => setProfileSelection(null)} /> : profileSelection && <TitleStack key={profileSelection.kitsuId || profileSelection.id} anime={profileSelection} onClose={() => setProfileSelection(null)} db={db} userId={userId} ownerId={userId} username={username} />}
-      {activeTab === 'overview' && !accountLoading && !accountGames.loading && !accountDataError && <section className="border-b border-white/10 pb-6"><div className="flex items-center justify-between gap-4 mb-4"><h3 className="text-lg font-semibold">Library activity</h3><button onClick={() => openTab('statistics')} className="text-sm text-cyan-200 hover:text-white">View statistics</button></div><div className="grid grid-cols-2 sm:grid-cols-5 gap-3">{Object.entries(stats.statuses).map(([status, count]) => <div key={status} className="border-l-2 border-cyan-300/40 pl-3"><p className="text-2xl font-semibold">{count}</p><p className="text-xs text-gray-400 capitalize">{status === 'watching' ? 'In progress' : status}</p></div>)}</div><div className="mt-5 flex flex-wrap gap-3">{profileLibrary(accountEntries, 'all', 'watching').items.map(entry => <button key={entry.kitsuId || entry.id} onClick={() => setProfileSelection(entry)} className="flex items-center gap-3 text-left min-w-0 max-w-full">{entry.imageUrl && <img src={entry.imageUrl} alt="" className="w-10 h-14 object-cover rounded" />}<span className="text-sm break-words">{entry.title}</span></button>)}</div></section>}
+      {activeTab === 'overview' && !accountLoading && !accountGames.loading && !accountDataError && <section className="border-b border-white/10 pb-6"><div className="flex items-center justify-between gap-4 mb-4"><h3 className="text-lg font-semibold">Library activity</h3></div><div className="grid grid-cols-2 sm:grid-cols-5 gap-3">{Object.entries(stats.statuses).map(([status, count]) => <div key={status} className="border-l-2 border-cyan-300/40 pl-3"><p className="text-2xl font-semibold">{count}</p><p className="text-xs text-gray-400 capitalize">{status === 'watching' ? 'In progress' : status}</p></div>)}</div><div className="mt-5 flex flex-wrap gap-3">{profileLibrary(accountEntries, 'all', 'watching').items.map(entry => <button key={entry.kitsuId || entry.id} onClick={() => setProfileSelection(entry)} className="flex items-center gap-3 text-left min-w-0 max-w-full">{entry.imageUrl && <img src={entry.imageUrl} alt="" className="w-10 h-14 object-cover rounded" />}<span className="text-sm break-words">{entry.title}</span></button>)}</div></section>}
       
       {activeTab === 'overview' && !accountLoading && !accountGames.loading && !accountDataError && (
           <div className="anilog-stats space-y-4">
@@ -2857,7 +2869,7 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
 
       <div className="space-y-4" hidden={activeTab !== 'settings'}>
         <div className="anilog-segments" role="group" aria-label="Settings sections">
-          {[['appearance', 'Appearance'], ['privacy', 'Profile & privacy'], ['data', 'Import & export']].map(([id, label]) =>
+          {[['appearance', 'Appearance'], ['privacy', 'Profile & privacy'], ['data', issues.length || pendingMatches ? 'Import & export · '+(issues.length+pendingMatches) : 'Import & export']].map(([id, label]) =>
             <button key={id} type="button" aria-pressed={settingsSection === id} onClick={() => {
               if (id === 'data') setDataRequested(true);
               setSettingsSection(id);
@@ -2892,32 +2904,33 @@ export function ProfilePage({ db, userId, username, setUsername, showToast, open
           </div>}
         </div>
         {dataRequested && <div hidden={settingsSection !== 'data'}>
+          <React.Suspense fallback={<p role="status">Loading library tools…</p>}>
           <div className="account-settings-grid">
-            <AniListImportPanel db={db} userId={userId} myList={myList} onImported={entries => setMyList(current => {
-              const importedIds = new Set(entries.map(entry => String(entry.kitsuId)));
-              return [...current.filter(item => !importedIds.has(String(item.kitsuId || item.id))), ...entries];
-            })} showToast={showToast} />
-            <SteamPanel entries={myList} requestLibrary={() => setLibraryRequested(true)}
-              libraryReady={libraryRequested && !accountLoading && !accountDataError} libraryError={accountDataError} db={db} appId={appId} uid={userId} status={steamStatus} />
+            {library && <LibraryHealth issues={issues} open={setProfileSelection} steam={pendingMatches}/>}
+            <AniListImportPanel active={activeTab==='settings' && settingsSection==='data'} db={db} userId={userId} myList={myList} showToast={showToast} />
+            <React.Suspense fallback={<p id="steam-settings" role="status">Loading Steam settings…</p>}>
+              <SteamPanel onPending={setPendingMatches} entries={myList} libraryReady={!!library} libraryError={accountDataError} db={db} appId={appId} uid={userId} status={steamStatus} />
+            </React.Suspense>
             <section className="account-panel">
-              <h3>Export your data</h3>
+              <h3>AniLog backup</h3>
               <p className="text-sm text-gray-400">Download your anime, manga, visual novels, games, private notes, activity, profile, and display preferences.</p>
               <button type="button" className="anilog-control w-fit" onClick={handleExport} disabled={exporting} aria-busy={exporting}>
                 <DownloadIcon size={17} aria-hidden="true" />{exporting ? 'Preparing export…' : 'Export my data'}
               </button>
+              <RestoreBackup visible={activeTab==='settings' && settingsSection==='data'} db={db} appId={appId} uid={userId} library={library}/>
             </section>
             <LibraryResetPanel db={db} userId={userId} username={username} onReset={() => {
-              setMyList([]);
               setActivityData([]);
             }} showToast={showToast} />
           </div>
+          </React.Suspense>
         </div>}
       </div>
     </div>
   );
 }
 
-export function UserProfilePage({ myCharacters = [], db, currentUserId, currentUsername, targetUser, showToast, setPage, onLogout = undefined, readOnly = false, customize = false, gameLogs = [] as GameEntry[], ownFillerPreview = null as ReadonlyMap<string, SharedFillerSelection> | null }) {
+export function UserProfilePage({ retryLibrary = undefined, ownerLibrary = null as any[] | null, ownerError = "", myCharacters = [], db, currentUserId, currentUsername, targetUser, showToast, setPage, onLogout = undefined, readOnly = false, customize = false, gameLogs = [] as GameEntry[], ownFillerPreview = null as ReadonlyMap<string, SharedFillerSelection> | null }) {
     const targetUid = targetUser?.uid;
     const targetUsername = targetUser?.username;
     const [visitorPreview, setVisitorPreview] = useState(false);
@@ -2928,22 +2941,20 @@ export function UserProfilePage({ myCharacters = [], db, currentUserId, currentU
     const canEditOwnLog = Boolean(currentUserId) && !readOnly && !visitorPreview;
     const [loadedTarget, setLoadedTarget] = useState(null);
     const [libraryEntries, setList] = useState([]);
-    const [myList, setMyList] = useState(null);
-    const [loading, setLoading] = useState(true);
+    const [fetching, setLoading] = useState(true);
+    const loading = fetching || (!visitor && !ownerLibrary && !ownerError);
     const [status, setStatus] = useState("all");
     const [compareGroup, setCompareGroup] = useState<{ name: string; ids: Set<string>; id:string; grouping:"franchise"|"universe" } | null>(null);
     const [tab, setTab] = useState("overview"); // 'overview', 'library', 'compare'
     const [selectedAnimeData, setSelectedAnimeData] = useState(null);
     const [selectedOwnerId, setSelectedOwnerId] = useState(null);
     const [mediaFilter, setMediaFilter] = useState('all');
+    const [progressMedium, setProgressMedium] = useState('all');
     const [sort, setSort] = useState('updated');
     const [viewMode, setViewMode] = useState('grid');
     const [loadError, setLoadError] = useState('');
     const [activityLoading, setActivityLoading] = useState(true);
     const [activityError, setActivityError] = useState('');
-    const [compareLoading, setCompareLoading] = useState(false);
-    const [compareError, setCompareError] = useState('');
-    const [compareAttempt, setCompareAttempt] = useState(0);
     const [refresh, setRefresh] = useState(0);
     const [friendBusy, setFriendBusy] = useState(false);
     const [searchQuery, setSearchQuery] = useState(""); 
@@ -2954,30 +2965,39 @@ export function UserProfilePage({ myCharacters = [], db, currentUserId, currentU
     const [libraryPrivate, setLibraryPrivate] = useState(false);
     const [targetLibraryPublic, setTargetLibraryPublic] = useState(false);
     const previewFiller = visitorPreview && !readOnly && currentUserId && targetUid === currentUserId ? ownFillerPreview : null;
-    const list = useMemo(() => previewFiller ? libraryEntries.map(entry => {
+    const list = useMemo(() => !visitor ? (ownerLibrary || []).map(profileEntry) : previewFiller ? libraryEntries.map(entry => {
         const saved = previewFiller.get(entry.id);
+        if (entry.mediaType === 'manga') return saved?.readingTimeHours === entry.readingTimeHours ? entry : { ...entry, readingTimeHours: saved?.readingTimeHours };
         if (entry.skippedAnimeFiller === saved?.skippedAnimeFiller && (entry.skipFillerOnRewatches === true) === (saved?.skipFillerOnRewatches === true)) return entry;
         return { ...entry, skippedAnimeFiller: saved?.skippedAnimeFiller, skipFillerOnRewatches: saved?.skipFillerOnRewatches };
-    }) : libraryEntries, [libraryEntries, previewFiller]);
+    }) : libraryEntries, [visitor, ownerLibrary, libraryEntries, previewFiller]);
     // Preview reads exactly the public game documents a visitor can access.
     const readSharedGames = visitor && (!visitorPreview || targetLibraryPublic) &&
       loadedTarget?.targetUid === targetUid && !loading && !libraryPrivate && !loadError;
     const visibleGames = useGameLogs(db, appId, readSharedGames ? targetUid : null, true);
     const gamesPending = readSharedGames && visibleGames.loading;
-    const gameEntries = visitor ? (readSharedGames ? visibleGames.entries : []) : gameLogs;
+    const gameEntries = useMemo(() => visitor ? (readSharedGames ? visibleGames.entries : []) : gameLogs, [visitor, readSharedGames, visibleGames.entries, gameLogs]);
     const profileEntries = useMemo(() => [...list, ...gameEntries], [list, gameEntries]);
-    const combinedLibrary = useMemo(() => profileEntries.filter(entry => !entry.hiddenFromStats), [profileEntries]);
+    const canCompare = !readOnly && Boolean(currentUserId) && targetUid !== currentUserId && !libraryPrivate && !loadError;
+    const compareOpen = tab === 'compare' && canCompare;
+    const myList = useMemo(() => compareOpen && ownerLibrary ? ownerLibrary.map(profileEntry) : null, [compareOpen, ownerLibrary]);
+    const compareError = !ownerLibrary && ownerError;
+    const compareLoading = !ownerLibrary && !ownerError;
+    const legacy = useMemo(() => myList?.filter(isLegacyCompareAnime) || [], [myList]);
+    const catalogueEntries = useMemo(() => libraryPrivate || loadError ? [] : [...list, ...legacy], [libraryPrivate, loadError, list, legacy]);
+    const { catalogue, state: runtimeState, retry: retryCatalogue } = useFranchiseCatalogue(catalogueEntries);
+    const combinedLibrary = useMemo(() => statsLibrary(profileEntries, catalogue).entries, [profileEntries, catalogue]);
     const profileActivity = useMemo(() => {
       const hidden = new Set(profileEntries.filter(entry => entry.hiddenFromStats).map(profileMediaId));
       return activityData.filter(item => !hidden.has(item.animeKitsuId));
     }, [activityData, profileEntries]);
-    const showSavedFillerNotice = previewFiller && list.some((entry, index) => entry !== libraryEntries[index]);
+    const showSavedFillerNotice = previewFiller && list.some((entry, index) => entry.mediaType !== 'manga' && entry !== libraryEntries[index]);
+    const showReadingNotice = previewFiller && list.some((entry, index) => entry.mediaType === 'manga' && entry !== libraryEntries[index]);
 
     useEffect(() => {
         let isMounted = true;
         setLoadedTarget({ targetUid, currentUserId, readOnly, visitorPreview });
         setList([]);
-        setMyList(null);
         setLoading(true);
         setLoadError('');
         setActivityData([]);
@@ -2988,40 +3008,82 @@ export function UserProfilePage({ myCharacters = [], db, currentUserId, currentU
         setIsFriend(false);
         setSelectedAnimeData(null);
         setSelectedOwnerId(null);
-        setCompareGroup(null);
-        setTab('overview');
-        setStatus('all');
-        setMediaFilter('all');
-        setSearchQuery('');
-        setSort('updated');
-        setViewMode('grid');
         if (!targetUid) return;
-        const fetchData = async () => {
-            try {
-                const friendUserSnap = await getDocFromServer(doc(db, `artifacts/${appId}/public/data/users/${targetUid}`));
-                if (!isMounted) return;
-                const audience = getLibraryVisibility(friendUserSnap.data());
-                setTargetLibraryPublic(audience === 'public');
-                const targetIsPrivate = visitor && (!friendUserSnap.exists() || audience === 'private'
-                    || (audience === 'friends' && (readOnly || visitorPreview || !currentUserId)));
-                setLibraryPrivate(targetIsPrivate);
-                if (!targetIsPrivate) {
-                    const friendSnap = await getDocsFromServer(collection(db, `artifacts/${appId}/public/data/users/${targetUid}/${visitor ? 'publicLibrary' : 'animeList'}`));
-                    if (isMounted) {
-                        const friendData = friendSnap.docs.map(d => profileEntry({...d.data(), id: d.id}));
-                        setList(friendData);
-                    }
-                }
-            } catch (e) {
-                if (isMounted) {
-                    if (visitor && (e as { code?: string }).code === 'permission-denied') setLibraryPrivate(true);
-                    else setLoadError('Unable to load this library. Please try again.');
-                }
-            } finally {
-                if (isMounted) setLoading(false);
-            }
+        let stopLibrary: (() => void) | undefined;
+        let generation = 0;
+        let audience: string | undefined;
+        const clearLibrary = () => {
+            generation++;
+            stopLibrary?.();
+            stopLibrary = undefined;
+            setList([]);
+            setSelectedAnimeData(null);
+            setCompareGroup(null);
         };
-        fetchData();
+        const unavailable = (error: {code?:string}) => {
+            if (!isMounted) return;
+            clearLibrary();
+            setLoading(false);
+            if (error.code === 'permission-denied') setLibraryPrivate(true);
+            else setLoadError('Unable to load this library. Please try again.');
+        };
+        const base = `artifacts/${appId}/public/data/users/${targetUid}`;
+        // Only the public projection may enter a visitor view, including self-preview.
+        const stopProfile = visitor ? onSnapshot(doc(db,base), {includeMetadataChanges:true}, profile => {
+            if (!isMounted) return;
+            if (profile.metadata.fromCache || profile.metadata.hasPendingWrites) {
+                audience = undefined;
+                clearLibrary();
+                setLoading(true);
+                return;
+            }
+            const next = profile.exists() ? getLibraryVisibility(profile.data()) : 'private';
+            if (next === audience) return;
+            audience = next;
+            clearLibrary();
+            setLoadError('');
+            setTargetLibraryPublic(next === 'public');
+            const restricted = next === 'private' || (next === 'friends' && (readOnly || visitorPreview || !currentUserId));
+            setLibraryPrivate(restricted);
+            setLoading(!restricted);
+            if (restricted) return;
+            const token = generation;
+            let ready = false;
+            const rows = new Map<string, ReturnType<typeof profileEntry>>();
+            stopLibrary = onSnapshot(collection(db,base+'/publicLibrary'), {includeMetadataChanges:true}, snapshot => {
+                if (!isMounted || token !== generation) return;
+                if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) {
+                    ready = false;
+                    rows.clear();
+                    setList([]);
+                    setSelectedAnimeData(null);
+                    setLoading(true);
+                    return;
+                }
+                // Rebuild after a cache gap. The first confirmed event may be metadata-only.
+                const changes = ready ? snapshot.docChanges() : null;
+                if (changes && !changes.length) return;
+                if (changes) {
+                    for (const {type, doc} of changes) {
+                        if (type === 'removed') rows.delete(doc.id);
+                        else rows.set(doc.id, profileEntry({...doc.data(), id:doc.id}));
+                    }
+                } else {
+                    for (const d of snapshot.docs) rows.set(d.id, profileEntry({...d.data(), id:d.id}));
+                }
+                ready = true;
+                setList(snapshot.docs.map(d => rows.get(d.id)!));
+                setLoading(false);
+            }, error => { if (token === generation) unavailable(error); });
+        }, unavailable) : undefined;
+        if (!visitor) {
+            getDocFromServer(doc(db,base)).then(profile => {
+                if (isMounted) {
+                    setTargetLibraryPublic(getLibraryVisibility(profile.data()) === 'public');
+                    setLoading(false);
+                }
+            }).catch(unavailable);
+        }
         if (!visitor) {
           const activityQ = query(collection(db, `artifacts/${appId}/public/data/activity`), where('userId', '==', targetUid), orderBy('timestamp', 'desc'), limit(20));
           getDocs(activityQ).then(snapshot => {
@@ -3038,28 +3100,19 @@ export function UserProfilePage({ myCharacters = [], db, currentUserId, currentU
                 if (isMounted) setIsFriend((snapshot.data()?.friends || []).some(friend => (friend.uid || friend) === targetUid));
             }).catch(error => console.error('Unable to load following', error));
         }
-        return () => { isMounted = false; };
+        return () => { isMounted = false; stopLibrary?.(); stopProfile?.(); };
     }, [db, targetUid, currentUserId, readOnly, refresh, visitorPreview, visitor]);
 
+    // A refresh should not reset the current filters or layout.
     useEffect(() => {
-        setMyList(null);
-        setCompareError('');
-        setCompareLoading(false);
-        if (tab !== 'compare' || loading || libraryPrivate || loadError || readOnly || !currentUserId || targetUid === currentUserId) return;
-        let isMounted = true;
-        setCompareLoading(true);
-        const stop = onSnapshot(collection(db, `artifacts/${appId}/public/data/users/${currentUserId}/animeList`), { includeMetadataChanges: true }, snapshot => {
-            if (!isMounted || snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
-            setMyList(snapshot.docs.map(d => profileEntry({ ...d.data(), id: d.id })));
-            setCompareLoading(false);
-        }, () => {
-            if (!isMounted) return;
-            setMyList(null);
-            setCompareError('Unable to load your library for comparison.');
-            setCompareLoading(false);
-        });
-        return () => { isMounted = false; stop(); };
-    }, [db, tab, targetUid, currentUserId, readOnly, loading, libraryPrivate, loadError, refresh, compareAttempt]);
+        setTab('overview');
+        setStatus('all');
+        setMediaFilter('all');
+        setProgressMedium('all');
+        setSearchQuery('');
+        setSort('updated');
+        setViewMode('grid');
+    }, [targetUid, currentUserId, readOnly, visitorPreview]);
 
     const openEntry = (entry) => {
         const id = profileMediaId(entry);
@@ -3088,13 +3141,9 @@ export function UserProfilePage({ myCharacters = [], db, currentUserId, currentU
         }
     };
 
-    const canCompare = !readOnly && Boolean(currentUserId) && targetUid !== currentUserId && !libraryPrivate && !loadError;
-    const compareOpen = tab === 'compare' && canCompare;
-    const legacy = compareOpen && myList ? myList.filter(isLegacyCompareAnime) : [];
     const matchingLegacy = compareOpen && (legacy.length > 0 || list.some(isLegacyCompareAnime));
-    const { catalogue, state: runtimeState, retry: retryCatalogue } = useFranchiseCatalogue(libraryPrivate || loadError ? [] : [...list, ...legacy]);
+    const summary = useMemo(() => analyze(combinedLibrary, {}, false, { catalogue }), [combinedLibrary, catalogue]);
     const stats = useMemo(() => {
-        const summary = analyze(combinedLibrary, {}, false, { catalogue });
         const completed = summary.statuses.completed;
         return { 
             knownTime: exactTime(summary.minutes),
@@ -3105,13 +3154,18 @@ export function UserProfilePage({ myCharacters = [], db, currentUserId, currentU
             completionRate: combinedLibrary.length ? Math.round((completed / combinedLibrary.length) * 100) : 0,
             meanScore: summary.mean.toFixed(1)
         };
-    }, [combinedLibrary, catalogue, runtimeState.loading]);
+    }, [combinedLibrary, summary, runtimeState.loading]);
 
     const comparison = useMemo(() => {
       if (!compareOpen || !myList) return null;
       const shared = compareGroup ? combinedLibrary.filter(entry => compareGroup.ids.has(profileMediaId(entry))) : combinedLibrary;
-      return compareProfileLibraries([...myList, ...gameLogs].filter(entry => !entry.hiddenFromStats), shared, catalogue);
+      const owned=[...myList,...gameLogs];
+      const visible=statsLibrary(owned,catalogue).entries;
+      return compareProfileLibraries([...visible,...owned.filter(e=>e.hiddenFromStats || e.linkedVnId)],shared,catalogue);
     }, [compareOpen, compareGroup, myList, gameLogs, combinedLibrary, catalogue]);
+    const investments = useMemo(()=>comparison && !compareGroup
+      ? sharedUniverses([...myList,...gameLogs],combinedLibrary,catalogue) : [],
+      [comparison,compareGroup,myList,gameLogs,combinedLibrary,catalogue]);
     const groupStats = useMemo(()=>{
       if (!comparison || !compareGroup) return null;
       const shared = combinedLibrary.filter(entry=>compareGroup.ids.has(profileMediaId(entry)));
@@ -3123,7 +3177,7 @@ export function UserProfilePage({ myCharacters = [], db, currentUserId, currentU
       for (const e of sameGroup?.entries || []) matched.add(profileMediaId(e));
       return [owned.filter(e=>matched.has(profileMediaId(e))),shared].map(entries=>{
         const data = analyze(entries,{},false,options);
-        return {completed:data.statuses.completed,total:entries.length,time:exactTime(data.minutes),missing:Object.values(data.times).some(t=>t.unknown)};
+        return {completed:data.statuses.completed,total:data.entries.length,time:exactTime(data.minutes),missing:Object.values(data.times).some(t=>t.unknown)};
       });
     },[comparison,compareGroup,combinedLibrary,myList,gameLogs,catalogue]);
     const selectedOwnLog = selectedAnimeData ? comparison?.titles.find(pair => profileMediaId(pair.theirs) === profileMediaId(selectedAnimeData))?.mine : undefined;
@@ -3133,7 +3187,7 @@ export function UserProfilePage({ myCharacters = [], db, currentUserId, currentU
     const batch=useLibraryBatch(JSON.stringify([targetUid,mediaFilter,status,searchQuery,sort,viewMode]));
     const profileGame = visitor && selectedAnimeData ? gameEntries.find(game => game.id === profileMediaId(selectedAnimeData)) : undefined;
     const statusLabel = (value) => value === 'watching' ? (mediaFilter === 'anime' ? 'Watching' : mediaFilter === 'all' ? 'In progress' : mediaFilter === 'game' ? 'Playing' : 'Reading') : value === 'all' ? 'All statuses' : value;
-    const openLibrary = (media = 'all', nextStatus = 'all') => { setMediaFilter(media); setStatus(nextStatus); setSearchQuery(''); setSort('updated'); setTab('library'); };
+    const openLibrary = (media = 'all', nextStatus = 'all') => { setMediaFilter(media); setStatus(nextStatus); setSearchQuery(''); setTab('library'); };
 
     if(!targetUser) return null;
     if (loadedTarget?.targetUid !== targetUid || loadedTarget?.currentUserId !== currentUserId || loadedTarget?.readOnly !== readOnly || Boolean(loadedTarget?.visitorPreview) !== visitorPreview) return <div role="status" className="mx-auto max-w-5xl pt-6 text-gray-500">Loading profile...</div>;
@@ -3142,16 +3196,18 @@ export function UserProfilePage({ myCharacters = [], db, currentUserId, currentU
   <div className="profile-identity min-w-0 max-w-6xl mx-auto space-y-7 pb-8" style={{ '--profile-accent': ACCENTS[identity.accent] } as React.CSSProperties}>
     {identityState.error && <p role="alert" className="text-amber-300">{identityState.error}</p>}
     {targetUid === currentUserId && !readOnly && <ProfileOwnerTools preview={visitorPreview} busy={loading || identityState.loading || !!identityState.error} onPreview={() => setVisitorPreview(value => !value)} onCustomize={() => setEditingIdentity(true)} onAccount={() => setPage('profile')} onLogout={onLogout} />}
+    {showReadingNotice && !loading && !libraryPrivate && <p className="text-sm text-gray-300">This preview includes your saved manga time. Visitors will see it once sharing is enabled.</p>}
     {showSavedFillerNotice && !loading && !libraryPrivate && <p className="text-sm text-gray-300">Filler totals in this preview come from your saved log.</p>}
     {editingIdentity && !visitor && !loading && !identityState.loading && !identityState.error && <ProfileIdentityEditor db={db} appId={appId} uid={currentUserId} name={targetUsername} initial={identity} revision={identityState.revision} entries={list} libraryPublic={targetLibraryPublic} onClose={() => setEditingIdentity(false)} onSaved={result => { setEditingIdentity(false); showToast(result.cleanupPending ? 'Profile saved. Image cleanup will retry next time.' : 'Profile saved.'); }} />}
     <PublicProfileHeader identity={identity} name={targetUsername} entries={combinedLibrary} stats={stats} privateLibrary={libraryPrivate} loading={loading || gamesPending} tab={tab} onTab={next => { setCompareGroup(null); setTab(next); }} onBack={() => setPage('social')} onRefresh={() => setRefresh(value => value + 1)} canFollow={targetUid !== currentUserId && currentUserId && !readOnly} following={isFriend} followBusy={friendBusy} onFollow={handleFriendAction} canCompare={canCompare && !loading} />
     {readSharedGames && visibleGames.unavailable && <p role="alert" className="text-sm text-amber-200">Shared games couldn’t load. Totals exclude games. <button className="anilog-control" onClick={visibleGames.retry}>Retry games</button></p>}
+    {!visitor && !ownerLibrary && ownerError && <p role="alert">{ownerError}</p>}
     {loadError && <p role="alert" className="text-rose-300">{loadError}</p>}
     {libraryPrivate && <div className="border-y border-white/10 py-12 text-center"><LockIcon className="mx-auto h-6 w-6 text-gray-600" /><p className="mt-3 font-semibold text-white">This library isn’t shared with you</p></div>}
     {tab === 'overview' && <div className="flex flex-col gap-9">
       {identity.modules.map(module => <React.Fragment key={module}>
       {module === 'bio' && identity.modules[0] !== 'bio' && identity.bio && <section className="profile-reordered-bio"><h2 className="text-lg font-semibold mb-3">About</h2><ProfileBio text={identity.bio} /></section>}
-      {module === 'progress' && (loading || gamesPending ? <p role="status" className="py-12 text-gray-400">Loading profile...</p> : !loadError && !libraryPrivate && <PublicProfileOverview entries={combinedLibrary} stats={stats} onSelect={openEntry} onLibrary={openLibrary} onStats={() => setTab('stats')} />)}
+      {module === 'progress' && (loading || gamesPending ? <p role="status" className="py-12 text-gray-400">Loading profile...</p> : !loadError && !libraryPrivate && <PublicProfileOverview media={progressMedium} setMedia={setProgressMedium} entries={combinedLibrary} stats={stats} onSelect={openEntry} onLibrary={openLibrary} onStats={() => setTab('stats')} />)}
       {(['anime', 'vn', 'characters']).includes(module) && <IdentityShowcase compare={visitor && !visitorPreview ? myCharacters : undefined} kind={module as 'anime' | 'vn' | 'characters'} identity={identity} />}
       {!visitor && module === 'activity' && <div className="grid lg:grid-cols-2 gap-8 border-t border-white/10 pt-7">
         <section className="min-w-0"><h2 className="text-lg font-semibold mb-4">Recent activity</h2>
@@ -3176,16 +3232,16 @@ export function UserProfilePage({ myCharacters = [], db, currentUserId, currentU
     </div>}
     {tab === "library" && !libraryPrivate && (
                 <div className="space-y-4">
-                    <div className="flex flex-wrap items-center gap-3">
+                    <div className="profile-library-tools">
                         <div role="group" aria-label="Media type" className="anilog-segments">{[{ id: 'all', label: 'All media' }, { id: 'anime', label: 'Anime' }, { id: 'manga', label: 'Manga' }, { id: 'vn', label: 'Visual novels' }, { id: 'game', label: 'Games' }].map(option => <button key={option.id} aria-pressed={mediaFilter === option.id} onClick={() => setMediaFilter(option.id)}>{option.label}</button>)}</div>
                         <div className="anilog-search-field flex-[1_1_12rem]"><SearchIcon size={16} aria-hidden="true" /><input aria-label="Search profile library" value={searchQuery} onChange={event => setSearchQuery(event.target.value)} placeholder="Search library..." className="anilog-control" /></div>
                         <select aria-label="Sort library" value={sort} onChange={event => setSort(event.target.value)} className="anilog-control"><option value="updated">Recently updated</option><option value="title">Title</option><option value="score">Highest score</option></select>
                         <div className="anilog-segments" role="group" aria-label="Profile library layout">{[{ id: 'grid', Icon: ViewGridIcon }, { id: 'list', Icon: ViewListIcon }].map(({ id, Icon }) => <button key={id} onClick={() => setViewMode(id)} aria-label={`${id} view`} title={`${id === 'grid' ? 'Grid' : 'List'} view`} aria-pressed={viewMode === id}><Icon size={18} /></button>)}</div>
                     </div>
-                    <div className="flex flex-wrap gap-2 border-b border-white/5 pb-4">{PROFILE_STATUSES.map(value => <button key={value} onClick={() => setStatus(value)} aria-pressed={status === value} className="anilog-segment capitalize">{statusLabel(value)} <span className="ml-1 opacity-70">{counts[value]}</span></button>)}</div>
+                    <div className="profile-statuses flex flex-wrap gap-2 border-b border-white/5 pb-4">{PROFILE_STATUSES.map(value => <button key={value} onClick={() => setStatus(value)} aria-pressed={status === value} className="anilog-segment capitalize">{statusLabel(value)} <span className="ml-1 opacity-70">{counts[value]}</span></button>)}</div>
                     <p className="text-xs text-gray-500" aria-live="polite">{filtered.length} {filtered.length === 1 ? 'title' : 'titles'}</p>
                     <div className={viewMode === 'grid' ? 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 sm:gap-6' : 'space-y-2'}>
-                        {loading && <p className="text-gray-500 col-span-full">Loading library...</p>}
+                        {loading && <><span role="status" className="sr-only">Loading library…</span>{Array.from({length:6},(_,i)=><AnimeCardSkeleton key={i} list={viewMode==='list'} />)}</>}
                         {!loading && filtered.slice(0,batch.limit).map(a => <div key={a.id} className="min-w-0">
                             <AnimeCard anime={a} onCardClick={() => openEntry(a)} viewMode={viewMode} catalogueMeta={a.mediaType === 'game' ? { mediaLabel: 'Game' } : undefined} />
                             {a.mediaType !== 'game' && (profileIsVn(a) ? !(Number(a.watchedEpisodes) > 0) : !(Number(a.totalEpisodes || a.episodeCount || a.attributes?.episodeCount || (profileMediaType(a) === 'manga' && a.watchedEpisodes)) > 0)) && <p className="mt-1 px-1 text-xs text-gray-400">{profileProgress(a)}</p>}
@@ -3219,11 +3275,11 @@ export function UserProfilePage({ myCharacters = [], db, currentUserId, currentU
     </section>}
     {compareOpen && (compareError
         ? <div role="alert" className="stats-panel flex flex-wrap items-center gap-3 text-sm text-rose-200">{compareError}
-            <button type="button" className="anilog-control" onClick={() => setCompareAttempt(value => value + 1)}>Retry comparison</button>
+            <button type="button" className="anilog-control" onClick={retryLibrary}>Retry comparison</button>
           </div>
         : compareLoading || loading || gamesPending || !comparison
           ? <p role="status" className="py-10 text-sm text-gray-300">Loading comparison…</p>
-          : <ProfileCompare key={compareGroup?.name || "full"} gamesUnavailable={visibleGames.unavailable} comparison={comparison} friendName={targetUsername || 'Friend'} onSelect={openEntry}
+          : <ProfileCompare investments={investments} key={compareGroup?.name || "full"} gamesUnavailable={visibleGames.unavailable} comparison={comparison} friendName={targetUsername || 'Friend'} onSelect={openEntry}
               checking={matchingLegacy && runtimeState.loading} retryMatching={matchingLegacy && runtimeState.error ? retryCatalogue : undefined} />)}
     {selectedAnimeData && selectedOwnerId === targetUid && !libraryPrivate && (isGameId(profileMediaId(selectedAnimeData))
         ? <GameDetails key={profileMediaId(selectedAnimeData)} game={gameTitle(profileMediaId(selectedAnimeData), selectedAnimeData.title)}

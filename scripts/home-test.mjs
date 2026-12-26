@@ -154,7 +154,7 @@ async function moduleUrl(name) {
   }
   return url(code);
 }
-const {backlog,shortlist,cataloguePicks}=await import(await moduleUrl('backlog'));
+const {backlog,shortlist,cataloguePicks,titleConnections,savedIndex}=await import(await moduleUrl('backlog'));
 
 test('remaining time counts progress, skipped filler and cached VN estimates but never treats logged hours as length',()=>{
   const rows=backlog([
@@ -208,8 +208,8 @@ test('offline copies are opt-in, account-scoped and limited to display fields',a
   const store=new Map();
   const storage={getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)};
   const code=await readFile(new URL('../services/offline.ts',import.meta.url),'utf8');
-  const {readCopy,storeCopy,forgetCopy}=new Function('localStorage','profileEntry','profileProgress',
-    compile(code.replace(/^import .*$/gm,'').replace(/^export /gm,''))+';return {readCopy,storeCopy,forgetCopy};')(storage,profile.profileEntry,profile.profileProgress);
+  const {readCopy,storeCopy,forgetCopy,browsingCopy}=new Function('localStorage','profileEntry','profileProgress',
+    compile(code.replace(/^import .*$/gm,'').replace(/^export /gm,''))+';return {readCopy,storeCopy,forgetCopy,browsingCopy};')(storage,profile.profileEntry,profile.profileProgress);
   assert.equal(readCopy('a'),null);
   storeCopy('a',[
     {id:'v3',title:'Story',watchedEpisodes:80,status:'reading',notes:'private',vnJournal:{},moments:['private'],personalTags:['private']},
@@ -219,6 +219,11 @@ test('offline copies are opt-in, account-scoped and limited to display fields',a
   ]);
   assert.equal(readCopy('b'),null);
   const rows=readCopy('a').rows;
+  assert.deepEqual(browsingCopy([],null,readCopy('a')).rows,[rows[0]]);
+  assert.deepEqual(browsingCopy([],[],readCopy('a')).rows,[]);
+  assert.deepEqual(browsingCopy(null,[],readCopy('a')).rows,[rows[1]]);
+  assert.deepEqual(browsingCopy([], [rows[0]], null).rows,[rows[0]]);
+  assert.equal(browsingCopy(null,null,readCopy('b')),null);
   assert.deepEqual(rows.map(r=>r.progress),['2h played','80% read']);
   assert.deepEqual(Object.keys(rows[1]).sort(),['medium','progress','score','status','title']);
   assert.doesNotMatch(JSON.stringify(rows),/private|Linked|Hidden/);
@@ -233,4 +238,132 @@ test('large library search and counts include entries beyond the initial batch',
   assert.equal(home.libraryStatusCounts(rows).completed,2500);
   assert.equal(profile.profileLibrary(rows,'all','completed','Story 4999').items[0].id,'4999');
   assert.equal(rows[0].id,'0');
+});
+
+test('resume cues respect local airing dates, episode boundaries and stale schedules',()=>{
+  const now=Date.UTC(2026,2,10);
+  const item={id:'anilist:9',totalEpisodes:28,watchedEpisodes:18,nextAiringEpisode:{episode:22,airingAt:now/1000+7200}};
+  assert.match(home.airingHint(item,now),/^3 episodes behind · Ep 22/);
+  assert.match(home.airingHint({...item,watchedEpisodes:21},now),/^Caught up/);
+  assert.match(home.airingHint({...item,watchedEpisodes:20},now),/^1 episode behind/);
+  assert.equal(home.airingHint(item,now+7200000),'');
+  assert.equal(home.airingHint(item,now,null),'');
+  for(const change of [{mediaType:'manga'},{mediaType:'vn'},{mediaType:'game'},{watchedEpisodes:22},{totalEpisodes:20},{nextAiringEpisode:{episode:22}}])
+    assert.equal(home.airingHint({...item,...change},now),'');
+});
+
+test('quick picks use started series, known remaining time and genuine old updates',()=>{
+  const day=86400000,now=day*1000;
+  const rows=backlog([
+    {id:'1',title:'Original',franchiseName:'Series',status:'watching'},
+    {id:'v2',title:'Novel',franchiseName:'Series',status:'planned',updatedAt:now-90*day,estimatedLengthMinutes:300},
+    {id:'v3',title:'New',status:'planned',updatedAt:now-day,estimatedLengthMinutes:301},
+    {id:'4',title:'Unknown',status:'planned'},
+    {id:'5',title:'Hidden',hiddenFromStats:true,franchiseName:'Series',status:'planned'}
+  ],{});
+  for (const [goal,medium,budget] of [['series','',0],['waiting','',0],['','vn',300]])
+    assert.deepEqual(shortlist(rows,medium,'planned','match',budget,[],goal,now).map(x=>x.id),['v2']);
+});
+
+test('related items use the viewer’s verified IDs and custom franchises without linking hidden or mirrored games',()=>{
+  const anime={id:'kitsu:1',anilistId:11,title:'Start',status:'completed',franchiseName:'Saga'};
+  const library=[anime,{id:'manga:11',title:'Start',status:'planned'},
+    {id:'v2',title:'Other',status:'planned',franchiseName:'Saga'},
+    {id:'game:steam:3',title:'Game',franchiseName:'Saga'},
+    {id:'game:steam:4',linkedVnId:'v2',franchiseName:'Saga'},
+    {id:'game:steam:5',hiddenFromStats:true,franchiseName:'Saga'}];
+  const {saved,linked}=titleConnections({id:'anilist:11'},library,{});
+  assert.equal(saved.get('anilist:11'),anime);
+  assert.equal(saved.get('manga:11').status,'planned');
+  assert.deepEqual(linked.map(x=>x.id),['v2','game:steam:3']);
+  assert.equal(savedIndex([]).size,0);
+});
+
+const {restorePlan,libraryIssues}=await import(await moduleUrl('library-care'));
+test('library health separates adaptations, dates, progress, Steam links and verified duplicates',()=>{
+  const good={id:'anilist:20',title:'Series',imageUrl:'cover',watchedEpisodes:2,totalEpisodes:5};
+  const rows=libraryIssues([good,{...good,id:'manga:20'}, {...good,id:'kitsu:3',anilistId:20},
+    {...good,id:'v5',watchedEpisodes:130,startedAt:'2026-02-30',vnJournal:{steamPlaytime:{appId:50,steamId:'original'}}},
+    {id:'anilist:21',title:'Other'}],{steamId:'new'});
+  assert.deepEqual(rows.map(r=>r.reasons),[['Duplicate provider ID'],['Check progress','Check dates','Check Steam link'],['Missing cover']]);
+});
+
+test('backup restores only supported private fields and skips existing, linked, duplicate and malformed records',()=>{
+  const base={title:'Title',status:'watching',imageUrl:'https://untrusted.invalid/x',score:8.5,watchedEpisodes:2,notes:'saved',shareNoteActivity:true};
+  const game={id:'game:steam:41',title:'Played',playtimeMinutes:120,status:'playing',score:8,shareOnProfile:true,steamPlaytime:{steamId:'secret'}};
+  const file={username:'Test',exportedAt:'2026-01-01T00:00:00Z',activity:[{id:'unsafe'}],games:[game,{...game,id:'game:steam:42',linkedVnId:'v1'}],
+    animeList:[{...base,id:'anilist:1'}, {...base,id:'anilist:2',imageUrl:'approved'}, {...base,id:'manga:2',readingTimeHours:2},
+      {...base,id:'v1',vnJournal:{private:true},vnPlaytimeHours:2}, {...base,id:'v1'}, {...base,id:'../settings'}, {...base,id:'v5',watchedEpisodes:101},
+      {...base,id:'1',kitsuId:'222'}, {...base,id:'v9',score:11}, {...base,id:'v8',startedAt:'2025-02-30'}]};
+  const result=restorePlan(file,[{id:'kitsu:7',anilistId:1}],url=>url==='approved');
+  assert.deepEqual(result.entries.map(r=>r.id),['anilist:2','manga:2','v1','game:steam:41']);
+  assert.equal(result.entries[0].data.imageUrl,'approved');
+  assert.equal(result.entries[1].data.readingTimeHours,2);
+  assert.equal(result.entries[2].data.vnPlaytimeHours,2);
+  assert.equal(result.entries[3].data.playtimeMinutes,120);
+  assert.ok(result.entries.every(({data})=>data.hiddenFromStats && !data.shareNoteActivity && !data.shareOnProfile));
+  assert.doesNotMatch(JSON.stringify(result.entries),/untrusted|steamPlaytime|vnJournal|unsafe|secret/);
+  assert.equal(result.unsupported,6);
+  assert.equal(result.duplicates,2);
+  assert.throws(()=>restorePlan({animeList:[]},[],()=>true));
+});
+
+test('offline share links prefer the network and exclude private, OAuth and API routes', async () => {
+  const source=await readFile(new URL('../public/offline-worker.js',import.meta.url),'utf8');
+  const handlers={}, origin='https://example.test', reads=[];
+  let online=true;
+  new Function('self','fetch','caches',source)(
+    {location:{origin},addEventListener:(key,fn)=>{handlers[key]=fn;}},
+    async()=>{if(!online) throw new Error('offline');return 'live';},
+    {match:async(key,options)=>{reads.push([key,options.cacheName]);return 'shell';}}
+  );
+  const request=(path,method='GET',mode='navigate')=>{
+    let result;
+    handlers.fetch({request:{url:new URL(path,origin).href,method,mode},respondWith:value=>{result=value;}});
+    return result;
+  };
+  assert.equal(await request('/social?activity=a&reply=b'),'live');
+  assert.deepEqual(reads,[]);
+  online=false;
+  for(const path of ['/social?activity=a&reply=b','/search?title=anime%3A1','/stats']) {
+    assert.equal(await request(path),'shell');
+    assert.deepEqual(reads.pop(),['/offline-shell','anilog-shell-v1']);
+  }
+  for(const path of ['/profile?steam=1','/search?title=x&code=secret','/api/steam','/users/a','https://other.test/stats'])
+    assert.equal(request(path),undefined);
+  assert.equal(request('/social','POST'),undefined);
+  assert.equal(request('/search?title=x','GET','cors'),undefined);
+  assert.deepEqual(reads,[]);
+});
+
+test('dialog focus wraps in both directions and respects native dialogs, blocked saves and IME', async()=>{
+  const source=await readFile(new URL('../features/useDialogFocus.ts',import.meta.url),'utf8');
+  const document={body:{style:{overflow:'auto'}},addEventListener:(_,fn)=>{document.key=fn;},removeEventListener:()=>{delete document.key;}};
+  class Control {
+    isConnected=true;
+    focus(){document.activeElement=this;}
+    getClientRects(){return [1];}
+    closest(){return null;}
+  }
+  const first=new Control(), last=new Control(), previous=new Control(), modal=new Control();
+  modal.querySelectorAll=()=>[first,last];
+  modal.contains=node=>[modal,first,last].includes(node);
+  previous.focus();
+  let cleanup,closed=0;
+  const hook=new Function('useEffect','useRef','document','window','HTMLElement','cancelAnimationFrame',
+    compile(source.replace(/^import .*$/gm,'').replace('export function','function'))+';return useDialogFocus;')(
+    fn=>{cleanup=fn();},initial=>({current:initial===null?modal:initial}),document,{},Control,()=>{});
+  hook(()=>closed++);
+  const key=(key,extra={})=>document.key({key,preventDefault(){},...extra});
+  key('Tab'); assert.equal(document.activeElement,first);
+  key('Tab',{shiftKey:true}); assert.equal(document.activeElement,last);
+  key('Tab'); assert.equal(document.activeElement,first);
+  key('Escape',{isComposing:true});
+  document.activeElement={closest:()=>({contains:()=>false})};
+  key('Escape');key('Tab');
+  assert.equal(closed,0);
+  last.focus();key('Escape');assert.equal(closed,1);
+  cleanup();assert.equal(document.activeElement,previous);
+  assert.equal(document.body.style.overflow,'auto');
+  hook(()=>closed++,true);key('Escape');assert.equal(closed,1);cleanup();
 });
