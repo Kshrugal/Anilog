@@ -1264,7 +1264,7 @@ export default function App() {
   const guestMode = guestPreference || (!loading && Boolean(sharedTitle) && signInTitle !== sharedTitle && (!currentUser || currentUser.isAnonymous));
   const steamStatus = useSteamConnection(db, appId, guestMode ? null : userId);
   const ownGames = useGameLogs(db, appId, !guestMode && ['home', 'stats', 'user_profile', 'search'].includes(page) ? userId : null);
-  const { error: publicLibraryError, owner: ownerLibrary, catalogue: myCatalogue, filler: ownFillerPreview } = usePublicLibrary(db, appId, guestMode ? null : userId, !IS_PREVIEW);
+  const { retry: retryLibrary, error: publicLibraryError, owner: ownerLibrary, catalogue: myCatalogue, filler: ownFillerPreview } = usePublicLibrary(db, appId, guestMode ? null : userId, !IS_PREVIEW);
   const ownIdentity = useProfileIdentity(db, appId, guestMode ? null : userId);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastId = useRef(0);
@@ -1618,9 +1618,9 @@ export default function App() {
       case "schedule": return <SchedulePage library={myCatalogue} db={db} userId={userId} username={username} readOnly={guestMode} />;
       case "profile": return guestMode
         ? cataloguePage
-        : <ProfilePage key={userId} db={db} userId={userId} username={username} setUsername={setUsername} showToast={showToast} steamStatus={steamStatus} openUserProfile={openUserProfile} />;
+        : <ProfilePage library={ownerLibrary} libraryError={publicLibraryError} key={userId} db={db} userId={userId} username={username} setUsername={setUsername} showToast={showToast} steamStatus={steamStatus} openUserProfile={openUserProfile} />;
       case "user_profile": return viewTargetUser && viewTargetUser.uid === targetProfileUid
-        ? <UserProfilePage key={targetProfileUid} myCharacters={ownIdentity.identity.modules.includes("characters") ? ownIdentity.identity.showcases.characters : []} db={db} currentUserId={userId} currentUsername={username} targetUser={viewTargetUser} showToast={showToast} setPage={setPage} onLogout={handleLogout} readOnly={guestMode} customize={location.state?.customize === true} gameLogs={ownGames.entries} ownFillerPreview={targetProfileUid === userId ? ownFillerPreview : null} />
+        ? <UserProfilePage retryLibrary={retryLibrary} ownerLibrary={ownerLibrary} ownerError={publicLibraryError} key={targetProfileUid} myCharacters={ownIdentity.identity.modules.includes("characters") ? ownIdentity.identity.showcases.characters : []} db={db} currentUserId={userId} currentUsername={username} targetUser={viewTargetUser} showToast={showToast} setPage={setPage} onLogout={handleLogout} readOnly={guestMode} customize={location.state?.customize === true} gameLogs={ownGames.entries} ownFillerPreview={targetProfileUid === userId ? ownFillerPreview : null} />
         : <div className="py-24 text-center text-gray-500">Loading profile…</div>;
       default: return <HomePage library={ownerLibrary} libraryError={publicLibraryError} gamesReady={!ownGames.loading && !ownGames.unavailable} db={db} userId={userId} username={username} showToast={showToast} gameLogs={ownGames.entries} />;
     }

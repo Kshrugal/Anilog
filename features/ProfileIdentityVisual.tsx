@@ -1,9 +1,9 @@
 import React from 'react';
 import { ACCENTS, type ProfileIdentity, type ProfileImage } from '../services/profile-identity';
 
-export function IdentityImage({ image, className = '' }: { image: ProfileImage; className?: string }) {
+export function IdentityImage({ image, className = '', loading = 'eager' }: { loading?: 'lazy' | 'eager'; image: ProfileImage; className?: string }) {
   const url = import.meta.env.DEV && import.meta.env.VITE_LOCAL_FIREBASE === 'true' && image.url.startsWith('https://firebasestorage.googleapis.com/v0/b/demo-anilog.appspot.com/') ? image.url.replace('https://firebasestorage.googleapis.com', 'http://127.0.0.1:9199') : image.url;
-  return <div className={`overflow-hidden ${className}`}><img src={url} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" style={{ objectPosition: `${image.x}% ${image.y}%`, transform: `scale(${image.zoom})`, transformOrigin: `${image.x}% ${image.y}%` }} /></div>;
+  return <div className={`overflow-hidden ${className}`}><img loading={loading} decoding="async" src={url} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" style={{ objectPosition: `${image.x}% ${image.y}%`, transform: `scale(${image.zoom})`, transformOrigin: `${image.x}% ${image.y}%` }} /></div>;
 }
 export function ProfileIdentityVisual({ identity, name, covers = [], mobile = false, compact = false }: { identity: ProfileIdentity; name: string; covers?: string[]; mobile?: boolean; compact?: boolean }) {
   return <div className={`relative overflow-hidden bg-[#11141c] ${mobile ? 'h-60' : 'h-72'}`} style={{ color: ACCENTS[identity.accent] }}>

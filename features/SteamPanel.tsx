@@ -12,10 +12,10 @@ import { nextSteamSync, restoreSteamConnection, steamPreferencesRef, keepSteamGa
 import { titleLinkPath } from '../services/title-links';
 import type { useSteamConnection } from './useSteamConnection';
 
-type Props = { requestLibrary: () => void; libraryReady: boolean; libraryError: string; entries: Record<string, any>[]; db: Firestore; appId: string; uid: string; status: ReturnType<typeof useSteamConnection> };
+type Props = { libraryReady: boolean; libraryError: string; entries: Record<string, any>[]; db: Firestore; appId: string; uid: string; status: ReturnType<typeof useSteamConnection> };
 const actionClass = 'anilog-control w-fit';
 
-export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries, db, appId, uid, status }: Props) {
+export function SteamPanel({ libraryReady, libraryError, entries, db, appId, uid, status }: Props) {
   const [params, setParams] = useSearchParams();
   const callback = params.get('steam');
   const handled = useRef(false);
@@ -134,7 +134,6 @@ export function SteamPanel({ requestLibrary, libraryReady, libraryError, entries
 
   async function preview() {
     setCleanup(null);
-    requestLibrary();
     const [response, preferences] = await Promise.all([
       steamRequest<{ games: SteamGame[]; skipped?: number }>(db, uid, 'library', { link: linked.link, review:true }),
       getDocFromServer(steamPreferencesRef(db, appId, uid, linked.steamId)),

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { cachedCatalogue, loadFranchiseCatalogue } from '../services/franchise-catalogue';
 import type { Catalogue } from '../services/franchises';
 
@@ -6,9 +6,9 @@ export function useFranchiseCatalogue(entries: Record<string, any>[]) {
   const [catalogue, setCatalogue] = useState<Catalogue>(cachedCatalogue);
   const [state, setState] = useState({ loading: false, error: '', done: 0, total: 0 });
   const [attempt, setAttempt] = useState(0);
-  const externalEntries = entries.filter(entry => entry.mediaType !== 'game');
+  const externalEntries = useMemo(() => entries.filter(entry => entry.mediaType !== 'game'), [entries]);
   // IDs, rather than live progress/rating changes, determine public metadata needs.
-  const key = externalEntries.map(e => `${e.provider || ''}:${e.kitsuId || e.id}:${e.anilistId || ''}`).sort().join('|');
+  const key = useMemo(() => externalEntries.map(e => `${e.provider || ''}:${e.kitsuId || e.id}:${e.anilistId || ''}`).sort().join('|'), [externalEntries]);
   useEffect(() => {
     let active = true;
     if (!externalEntries.length) { setState({ loading: false, error: '', done: 0, total: 0 }); return; }

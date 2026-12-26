@@ -157,7 +157,7 @@ test('private profile never requests library, guests never request own profile o
   assert.equal(privateState.reads.some(path => path.endsWith('/animeList')), false);
   const guest = boundary({ readOnly: true, tab: 'compare' });
   evaluate(effects[0].expression.arguments[0], guest.bindings)();
-  evaluate(effects[1].expression.arguments[0], guest.bindings)();
+  assert.equal(handler('canCompare',guest.bindings),false);
   await handler('handleFriendAction', guest.bindings)();
   await flush();
   assert.equal(guest.reads.some(path => path.includes('/me')), false);
@@ -177,11 +177,19 @@ test('friends-only library relies on server authorization and never loads for gu
   assert.equal(guest.reads.some(path => path.endsWith('/publicLibrary')), false);
 });
 
-test('comparison loads own library only when requested; canceled target fetch cannot repopulate state', async () => {
-  const compare = boundary({ tab: 'compare' });
-  evaluate(effects[1].expression.arguments[0], compare.bindings)();
+test('comparison reuses the owner snapshot only when requested; canceled target fetch cannot repopulate state', async () => {
+  const compare = boundary({ tab:'compare', ownerLibrary:entries, useMemo:fn=>fn() });
+  assert.equal(handler('myList',{...compare.bindings,compareOpen:false}),null);
+  assert.equal(handler('myList',{...compare.bindings,compareOpen:true})[0].kitsuId,'1');
+  evaluate(effects[0].expression.arguments[0],compare.bindings)();
   await flush();
-  assert.ok(compare.reads.some(path => path.endsWith('/me/animeList')));
+  assert.ok(compare.reads.some(path => path.endsWith('/friend/publicLibrary')));
+  assert.ok(!compare.reads.some(path => path.endsWith('/animeList')));
+  const owner = boundary({ visitor:false, targetUid:'me', ownerLibrary:entries, useMemo:fn=>fn(), previewFiller:null, libraryEntries:[] });
+  evaluate(effects[0].expression.arguments[0],owner.bindings)();
+  await flush();
+  assert.equal(handler('list',owner.bindings)[0].kitsuId,'1');
+  assert.ok(!owner.reads.some(path => /\/(animeList|publicLibrary)$/.test(path)));
   let resolve;
   const stale = boundary({ getDoc: () => new Promise(done => { resolve = done; }), readOnly: true });
   const cleanup = evaluate(effects[0].expression.arguments[0], stale.bindings)();

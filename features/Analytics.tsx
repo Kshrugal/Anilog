@@ -128,7 +128,8 @@ export function AnalyticsDashboard({ onCompareGroup, initialEntry, entries, user
   const stats = useMemo(() => analyze(selectedRows, overrides, repeats, { catalogue, grouping }), [selectedRows, overrides, repeats, catalogue, grouping]);
   const filtered = stats.entries;
   const possible = useMemo(() => editableGroups ? reviewMatches(filtered) : [], [filtered, editableGroups]);
-  const groups = useMemo(() => stats.groups.filter(g => `${g.name} ${g.entries.map(e => e.title).join(' ')}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())).sort((a, b) => metric === 'titles' ? b.entries.length - a.entries.length : metric === 'score' ? average(b.scores) - average(a.scores) : b.minutes - a.minutes), [stats, query, metric]);
+  const rankingOpen = tab === 'franchises';
+  const groups = useMemo(() => !rankingOpen ? [] : stats.groups.filter(g => !query || `${g.name} ${g.entries.map(e => e.title).join(' ')}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())).sort((a, b) => metric === 'titles' ? b.entries.length - a.entries.length : metric === 'score' ? average(b.scores) - average(a.scores) : b.minutes - a.minutes), [rankingOpen, stats, query, metric]);
   const entire = useMemo(() => anchor && format !== 'all' ? analyze(visibleEntries, overrides, repeats, { catalogue, grouping }) : stats,
     [anchor, format, visibleEntries, overrides, repeats, catalogue, grouping, stats]);
   const anchorCopies = anchor && entire.duplicates.find(rows => rows.some(row => entryId(row) === anchor));

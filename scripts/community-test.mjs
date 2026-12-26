@@ -240,3 +240,65 @@ for (const patch of [{userId:'different'},{animeKitsuId:'manga:20'},{audience:'f
   assert.equal(service.groupProgressActivity([finish,{...ratingEvent,...patch}]).length,2);
 }
 assert.equal(service.groupProgressActivity([ratingEvent,{...ratingEvent,id:'second'}]).length,2);
+
+{
+  const home = [];
+  const base = listeners.length;
+  const close = service.subscribeCommunityActivity({},'demo','me',['me','friend'],4,items=>home.push(items),assert.fail);
+  const mine = listeners[base];
+  const friend = listeners[base+1];
+  friend.callback(profile(['me']));
+  const stream = listeners.at(-1);
+  for (const sub of [mine,stream]) assert.equal(sub.request.at(-1).count,6);
+  const episode = n => ({id:'ep-'+(100-n),data:()=>({timestamp:{seconds:1000+n},type:'progress',userId:'friend',animeKitsuId:'9',context:'watched episode '+n+' of'})});
+  const posts = Array.from({length:6},(_,i)=>snapshot('other-'+i,500-i,0));
+  let pages=0;
+  readHistory=async request=>{
+    pages++;
+    assert.equal(request.find(r=>r.after)?.after.id,episode(3).id);
+    assert.equal(request.at(-1).count,12);
+    return {docs:[episode(2),episode(1)]};
+  };
+  mine.callback(live(...posts));
+  await new Promise(done=>setImmediate(done));
+  assert.equal(pages,0,'four complete posts require no history');
+  stream.callback(live(...[8,7,6,5,4,3].map(episode)));
+  await new Promise(done=>setImmediate(done));
+  assert.equal(home.at(-1)[0].context,'watched episodes 1–8 of');
+  assert.equal(home.at(-1)[0].id,episode(1).id);
+  assert.equal(home.at(-1).length,4);
+  assert.equal(pages,1);
+  friend.callback(profile([]));
+  assert.equal(home.at(-1)[0].id,'other-0');
+  let finish;
+  readHistory=()=>new Promise(done=>{finish=done;});
+  const next = listeners.at(-1);
+  next.callback(live(...[8,7,6,5,4,3].map(episode)));
+  await new Promise(done=>setImmediate(done));
+  next.callback({metadata:{fromCache:true},docs:[]});
+  finish({docs:[episode(2),episode(1)]});
+  await new Promise(done=>setImmediate(done));
+  assert.equal(home.at(-1)[0].id,'other-0','revoked activity stays cleared during backfill');
+  close();
+}
+console.log('Bounded Home queries, progressive grouping and authorization changes passed.');
+
+{
+  const thread = [];
+  const stopHome = service.subscribeCommunityActivity({},'demo','me',['me'],4,items=>thread.push(items),assert.fail);
+  const day = 86400;
+  const chapter = n=>({id:String(n),data:()=>({timestamp:{seconds:day*n},type:'progress',userId:'me',animeKitsuId:'manga:9',context:'read chapter '+n+' of'})});
+  const posts = [snapshot('a',3,0),snapshot('b',2,0),snapshot('c',1,0)];
+  const historyReads=[];
+  readHistory=async request=>{
+    const before=Number(request.find(c=>c.after)?.after.id);
+    historyReads.push(before);
+    return {docs:[...Array.from({length:before-1},(_,i)=>chapter(before-i-1)),...posts].slice(0,request.at(-1).count)};
+  };
+  listeners.at(-1).callback(live(...Array.from({length:6},(_,i)=>chapter(24-i))));
+  await new Promise(done=>setImmediate(done));
+  assert.deepEqual(historyReads,[19,7]);
+  assert.equal(thread.at(-1)[0].context,'read chapters 1–24 of');
+  assert.equal(thread.at(-1).length,4);
+  stopHome();
+}

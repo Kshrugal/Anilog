@@ -346,3 +346,82 @@ test('review projection excludes all private material and preserves spoiler flag
     assert.equal(reviewFields(item,'Text',7.2,false),null);
   }
 });
+
+test('library sync scales with changed documents and preserves confirmed entries', async () => {
+  let receive, catalogue, projections = 0, reads = 0, writes = 0, initialReads = 0;
+  const publicRows = new Map();
+  const { usePublicLibrary: startLibrary } = await bind('../features/usePublicLibrary.ts', {
+    publicLibraryEntry: entry => { projections++; return identity.publicLibraryEntry(entry); },
+    useEffect: effect => effect(),
+    useState: value => [value, update => {
+      if (update?.owner) catalogue = update;
+      if (typeof update === 'string') assert.equal(update,'');
+    }],
+    doc: (_db,path) => path.split('/').at(-1), collection: (_,path) => path,
+    onSnapshot: (_,options,callback) => { receive=callback; return () => {}; },
+    getDocsFromServer: async () => { initialReads++; return {docs:[]}; },
+    writeBatch: () => ({
+      set(id,data) { writes++; publicRows.set(id,data); },
+      delete(id) { writes++; publicRows.delete(id); }, async commit() {},
+    }),
+  },'usePublicLibrary');
+  const row = (id, extras={}) => ({id:String(id),data:()=>{reads++; return {title:'Title '+id,status:'watching',score:5,...extras};}});
+  const send = async (docs, changes=[], metadata={}) => {
+    receive({docs,metadata,docChanges:()=>changes.map(doc=>({doc}))});
+    await new Promise(done=>setImmediate(done));
+  };
+  for (const size of [100,500,1000,5000]) {
+    publicRows.clear();
+    startLibrary({},'demo','owner');
+    const docs=Array.from({length:size},(_,i)=>row(i+1));
+    projections=reads=writes=0;
+    const start=performance.now();
+    await send(docs);
+    const elapsed=performance.now()-start;
+    assert.deepEqual([projections,reads,writes],[size,size,size]);
+    const first=catalogue.owner[0];
+    projections=reads=writes=0;
+    docs[1]=row(2,{score:8});
+    await send(docs,[docs[1]],{hasPendingWrites:true});
+    assert.equal(publicRows.get('2').score,5);
+    const edit=performance.now();
+    await send(docs);
+    console.log(size+' titles: initial '+elapsed.toFixed(2)+'ms, confirmed edit '+(performance.now()-edit).toFixed(2)+'ms');
+    assert.deepEqual([projections,reads,writes],[1,1,1]);
+    assert.equal(catalogue.owner[0],first);
+    assert.equal(publicRows.get('2').score,8);
+    await send(docs);
+    assert.equal(projections,1);
+    docs[1]=row(2,{score:8,notes:'private'});
+    await send(docs,[docs[1]]);
+    assert.equal(writes,1);
+    docs[1]=row(2,{hiddenFromStats:true});
+    await send(docs,[docs[1]]);
+    assert.equal(publicRows.has('2'),false);
+    const removed=docs.pop();
+    await send(docs,[removed]);
+    assert.equal(publicRows.has(removed.id),false);
+    assert.equal(publicRows.size,size-2);
+  }
+  assert.equal(initialReads,4);
+});
+
+test('overlapping portrait loads share in-flight IDs and cache only within an app and database', async () => {
+  const calls=[], updates=[], db={};
+  const {useCommunityPortraits:mount}=await bind('../features/CommunityIdentity.tsx',{
+    useEffect:fn=>fn(), useState:()=>[null,value=>updates.push(value)],
+    documentId:()=>'', where:(_key,_op,ids)=>ids, query:(_ref,ids)=>ids, collection:()=>null,
+    getDocs:async ids=>{calls.push(ids); return {docs:ids.map(id=>({id,data:()=>({avatar:{url:id}})}))};},
+    normalizeIdentity:value=>value,
+  },'useCommunityPortraits');
+  mount(db,'app',['one','two']);
+  mount(db,'app',['two','three']);
+  assert.deepEqual(calls,[['one','two'],['three']]);
+  await new Promise(done=>setImmediate(done));
+  assert.ok(updates.some(s=>s.values.two && s.values.three));
+  mount(db,'app',['two']);
+  assert.equal(calls.length,2);
+  mount({},'app',['two']);
+  mount(db,'another',['two']);
+  assert.equal(calls.length,4);
+});
