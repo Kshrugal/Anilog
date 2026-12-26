@@ -1,6 +1,7 @@
+import { TitleLibraryContext } from './TitleLibraryContext';
 import { TileArtwork } from './TileArtwork';
 import { Backlog } from './Backlog';
-import { cataloguePicks } from '../services/backlog';
+import { cataloguePicks, savedIndex, titleConnections } from '../services/backlog';
 import { JournalView, MomentEditor } from './Moments';
 import { readMoments, reviewFields, type Moment } from '../services/moments';
 import { FeedControls, PostTools, ReplyBody, spoilerPrefix } from './SocialTools';
@@ -109,7 +110,7 @@ import { findSimilarTitles, rankTitles } from '../services/title-search';
 import { ActivityMediaBadge } from './ActivityMediaBadge';
 import { LibraryGrid } from './LibraryGrid';
 import { AccountAppearance } from './AccountAppearance';
-import { resumeQueue, libraryStatusCounts, homeStatusLabel, normalizeSavedViews } from '../services/home-library';
+import { airingHint, resumeQueue, libraryStatusCounts, homeStatusLabel, normalizeSavedViews } from '../services/home-library';
 import { PublicProfileHeader, PublicProfileOverview, ProfileOwnerTools } from './PublicProfile';
 import { ProfileCompare } from './ProfileCompare';
 import { updateFranchise } from '../services/franchise-settings';
@@ -401,7 +402,19 @@ export function HomePage({ library, libraryError, gamesReady, db, userId, userna
     const hour = new Date().getHours();
     return hour < 12 ? "Good Morning" : hour < 18 ? "Good Afternoon" : "Good Evening";
   }, []);
-  const resumeEntries = useMemo(() => resumeQueue(personalLibrary, mediaFilter), [personalLibrary, mediaFilter]);
+  const [airings, setAirings] = useState<Record<string,any>>({});
+
+  const resumeEntries = useMemo(() => resumeQueue(personalLibrary, mediaFilter).map(entry => {
+    const key = profileMediaId(entry);
+    const slot = Object.hasOwn(airings,key) ? airings[key] : entry.nextAiringEpisode ?? entry.attributes?.nextAiringEpisode;
+    return {...entry, airingHint:airingHint(entry, Date.now(), slot), expiresAt:Number(slot?.airingAt)*1000};
+  }), [personalLibrary, mediaFilter, airings]);
+  useEffect(() => {
+    const times = resumeEntries.filter(e=>e.airingHint).map(e=>e.expiresAt);
+    if (!times.length) return;
+    const timer = setTimeout(()=>setAirings(slots=>({...slots})), Math.min(86400000, Math.max(1, Math.min(...times)-Date.now()+50)));
+    return ()=>clearTimeout(timer);
+  }, [resumeEntries]);
   const heroAnime = resumeEntries.find(entry => String(entry.id) === resumeId) || resumeEntries[0];
   const openActivityTitle = (media: NonNullable<ReturnType<typeof activityTitle>>) => {
     setSelectedAnimeData(personalLibrary.find(entry => profileMediaId(entry) === media.kitsuId) || media);
@@ -424,7 +437,7 @@ export function HomePage({ library, libraryError, gamesReady, db, userId, userna
         </div>
       </div>
 
-      <Dashboard layout={dashboard.layout} library={personalLibrary} queue={resumeEntries} open={setSelectedAnimeData}
+      <Dashboard layout={dashboard.layout} library={personalLibrary} queue={resumeEntries} onAirings={setAirings} open={setSelectedAnimeData}
         increment={handleQuickIncrement} pending={pendingProgress} go={setPage}
         resume={heroAnime && !loading && !error && <HomeResume entries={resumeEntries} selected={heroAnime} theme={theme} pending={pendingProgress.includes(String(heroAnime.id))} onSelect={setResumeId} onOpen={entry => setSelectedAnimeKitsuId(entry.kitsuId || entry.id)} onIncrement={handleQuickIncrement} />}
         activity={db && userId && <HomeActivity key={userId + String(dashboard.layout.following)} initialFollowing={dashboard.layout.following} db={db} appId={appId} userId={userId} accentText={theme.accentText} onOpen={() => setPage('social')} onSelectTitle={openActivityTitle} />} />
@@ -661,7 +674,7 @@ export function SearchPage({ library, gameState, openUserProfile, db, userId, us
     const [pending, setPending] = useState<string[]>([]);
     const [steamName, setSteamName] = useState('');
     const personal = useMemo(() => readOnly ? [] : [...(library || []).map(profileEntry), ...gameState.entries], [readOnly,library,gameState.entries]);
-    const saved = useMemo(() => new Map<string,any>(personal.map(item => [profileMediaId(item),item])), [personal]);
+    const saved = useMemo(() => savedIndex(personal), [personal]);
     const plan = async (entry:any) => {
       const id=profileMediaId(entry);
       if (!userId || readOnly || saved.has(id) || pending.includes(id)) return;
@@ -748,9 +761,9 @@ export function SearchPage({ library, gameState, openUserProfile, db, userId, us
       return [...new Map([...searchGames(term), ...imported].map(game=>[game.id,game])).values()];
     }, [ready,term,gameState.entries,steamApp,checkedSteamGame,steamName,saved]);
     const allTitles = useMemo(() => {
-        const ranked = rankTitles(term, [...(current?.titles || []), ...catalogueGames]).map(match => match.title);
+        const ranked = rankTitles(term, [...(current?.titles || []), ...catalogueGames], saved).map(match => match.title);
         return steamVn ? [steamVn, ...ranked.filter(item => item.id !== steamVn.id)] : ranked;
-    }, [current, term, catalogueGames, steamVn]);
+    }, [current, term, catalogueGames, steamVn, saved]);
     const filtered = filterResults(allTitles, filters, saved);
     const counts = { all: filtered.length, anime: 0, manga: 0, vn: 0, game: 0 };
     for (const title of filtered) counts[title.mediaType]++;
@@ -793,7 +806,7 @@ export function SearchPage({ library, gameState, openUserProfile, db, userId, us
             if (controller.signal.aborted) return;
             setResult({
                 key,
-                titles: rankTitles(term, settled.flatMap(item => item.status === 'fulfilled' ? item.value : [])).map(match => match.title),
+                titles: settled.flatMap(item => item.status === 'fulfilled' ? item.value : []),
                 failures: settled.flatMap((item, index) => item.status === 'rejected' ? [requests[index][0]] : []),
             });
         }, 350);
@@ -821,7 +834,10 @@ export function SearchPage({ library, gameState, openUserProfile, db, userId, us
     }
     function openResult(media: CatalogueSearchTitle | GameTitle) {
         if (media.mediaType === 'game') setGameSelection(gameTitle(media.id, 'title' in media ? media.title : ''));
-        else setSelected(media);
+        else {
+            const existing=saved.get(media.id);
+            setSelected(existing && existing.kitsuId!==media.id ? existing : media);
+        }
         if (!term || scope !== 'titles') return;
         const next = [term, ...recentSearches.filter(value => value.toLowerCase() !== term.toLowerCase())].slice(0, 5);
         setRecentSearches(next);
@@ -906,6 +922,7 @@ export function SearchPage({ library, gameState, openUserProfile, db, userId, us
             {visible.map(media => {
                 const rating = 'averageRating' in media ? Number(media.averageRating) : 0;
                 const meta = media.mediaType === 'vn' ? vnCatalogueMeta(media) : {
+                    subtitle: 'showType' in media ? [media.showType?.replaceAll('_',' '), 'seasonYear' in media && media.seasonYear].filter(Boolean).join(' · ') : 'Game',
                     communityScore: rating > 0 ? `${(rating / 10).toFixed(1)}/10` : '',
                 };
                 return <div key={media.id} className="min-w-0 discover-tile">
@@ -1569,14 +1586,25 @@ function DetailBanner({ src }: { src: string }) {
 function TitleStack(props: React.ComponentProps<typeof AnimeDetailsModal>) {
     const [trail, setTrail] = useState<any[]>([]);
     const current = trail.at(-1);
+    const library = useContext(TitleLibraryContext);
+    const title = current || props.anime;
+    const connections = useMemo(()=>props.hideFollowing || props.readOnly ? undefined : titleConnections(title,library),
+      [props.hideFollowing,props.readOnly,title,library]);
+    const back = () => setTrail(history=>history.slice(0,-1));
+    if (current && isGameId(current.id)) return <GameDetails key={current.id} game={gameTitle(current.id,current.title)}
+      db={props.db} appId={appId} uid={props.userId} username={props.username} onClose={back} onSaved={back}/>;
     const open = (entry: any) => setTrail(history => [...history.slice(-11), entry]);
     return <AnimeDetailsModal {...props} key={trail.length + ":" + (current?.id || props.anime.kitsuId || props.anime.id)}
         {...(current ? { anime: current, sharedProgress: undefined, visitorPreviewLog: undefined, preloaded: false } : {})}
-        onRelated={props.hideFollowing ? undefined : open}
-        onPrevious={current ? () => setTrail(history => history.slice(0, -1)) : undefined} />;
+        connections={connections}
+        onRelated={props.hideFollowing ? undefined : media=>{
+            const existing=connections?.saved.get(media.id);
+            open(existing && profileMediaId(existing)!==media.id ? existing : media);
+        }}
+        onPrevious={current ? back : undefined} />;
 }
 
-function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onComplete = undefined, readOnly = false, hideFollowing = false, sharedProgress = undefined, visitorPreviewLog = undefined, preloaded = false, onSignIn = undefined, onRelated = undefined, onPrevious = undefined }) {
+function AnimeDetailsModal({ connections = undefined as ReturnType<typeof titleConnections> | undefined, anime, onClose, db, userId, ownerId, username, onComplete = undefined, readOnly = false, hideFollowing = false, sharedProgress = undefined, visitorPreviewLog = undefined, preloaded = false, onSignIn = undefined, onRelated = undefined, onPrevious = undefined }) {
     const { theme, reduceEffects } = useContext(ThemeContext);
     const systemReducedMotion = useReducedMotion();
     const reducedMotion = reduceEffects || systemReducedMotion;
@@ -1660,7 +1688,19 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
         '';
     const poster = chosenArt || existingData?.imageUrl || cataloguePoster;
     const details = hydratedMedia?.attributes || anime.attributes || anime;
-    const relatedMedia = details.relations || [];
+    const relationLabels = {PREQUEL:'Prequel',SEQUEL:'Sequel',SOURCE:'Original source',ADAPTATION:'Adaptation',SPIN_OFF:'Spin-off',SIDE_STORY:'Side story',PARENT:'Parent story'};
+    const relatedMedia = useMemo(() => {
+        const order = ['PREQUEL','SEQUEL','SOURCE','ADAPTATION','SPIN_OFF','PARENT','SIDE_STORY'];
+        const priority = edge => order.indexOf(edge.relationType) < 0 ? order.length : order.indexOf(edge.relationType);
+        const seen = new Set();
+        return (details.relations || []).filter(edge=>{
+            if (!edge.media?.id || seen.has(edge.media.id)) return false;
+            seen.add(edge.media.id);
+            return true;
+        }).sort((a,b)=>priority(a)-priority(b));
+    }, [details.relations]);
+    const connected = connections?.linked || [];
+    const [expandedRelations, setExpandedRelations] = useState(false);
     const recommendations = details.recommendations || [];
     const anilistCharacters = details.characters || [];
     const kitsuId = anime.kitsuId || anime.id || anime.attributes?.kitsuId || anime.attributes?.id;
@@ -2074,7 +2114,40 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                             </div>}
                         </div>
 
-                        {(isKitsu || streamingLinks.length > 0 || cast.length > 0 || anilistCharacters.length > 0 || relatedMedia.length > 0 || recommendations.length > 0) && <details onToggle={event => setExtraDetailsOpen(event.currentTarget.open)} className="rounded-2xl border border-white/10 bg-white/5 p-4"><summary className="cursor-pointer text-xs font-bold uppercase tracking-widest text-gray-400 hover:text-white">Cast, streaming & related</summary><div className="mt-5 space-y-6">
+                        {(relatedMedia.length>0 || connected.length>0) && <section aria-label="Franchise and related titles" className="space-y-2">
+                            <h4 className="text-xs font-bold uppercase tracking-widest text-gray-400">Franchise & related</h4>
+                            <div className="grid gap-2 sm:grid-cols-2">
+                              {relatedMedia.slice(0,expandedRelations?undefined:4).map(({relationType,media})=>{
+                                const saved=connections?.saved.get(media.id);
+                                const kind=media.mediaType==='manga'?'Manga':'Anime';
+                                return <a key={media.id} href={media.attributes.siteUrl} onClick={event=>{
+                                    if (!onRelated || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                                    event.preventDefault();
+                                    if (!loading) navigateTitle(()=>onRelated(media));
+                                }} target="_blank" rel="noopener noreferrer" className="flex min-w-0 items-center gap-3 rounded-xl border border-white/10 bg-white/5 p-2 hover:bg-white/10">
+                                  <img loading="lazy" decoding="async" src={media.attributes.posterImage?.medium} alt="" className="h-14 w-10 rounded-lg object-cover"/>
+                                  <span className="min-w-0">
+                                    <span className={`block text-xs font-bold ${theme.accentText}`}>{relationLabels[relationType] || String(relationType).replaceAll('_',' ')} · {kind}</span>
+                                    <span className="line-clamp-2 break-words text-xs font-semibold text-white">{media.attributes.canonicalTitle}</span>
+                                    {saved && <span className="block text-xs capitalize text-gray-300">{kind==='Manga' && saved.status==='watching'?'Reading':saved.status}</span>}
+                                  </span>
+                                </a>;
+                              })}
+                              {connected.slice(0,expandedRelations?undefined:2).map(item=><button key={item.id} type="button" disabled={loading}
+                                className="flex min-w-0 items-center gap-3 rounded-xl border border-white/10 bg-white/5 p-2 text-left hover:bg-white/10"
+                                onClick={()=>navigateTitle(()=>onRelated(item))}>
+                                {item.imageUrl && <img src={item.imageUrl} loading="lazy" alt="" className="h-14 w-10 rounded-lg object-cover"/>}
+                                <span className="min-w-0"><span className={`block text-xs font-bold ${theme.accentText}`}>Same series · {mediaNames[item.mediaType]}</span>
+                                  <span className="line-clamp-2 break-words text-xs font-semibold">{item.title}</span>
+                                  <span className="block text-xs capitalize text-gray-300">{item.status==='watching'?homeStatusLabel('watching',item.mediaType):item.status}</span>
+                                </span>
+                              </button>)}
+                            </div>
+                            {(relatedMedia.length>4 || connected.length>2) && <button className="anilog-control" type="button" aria-expanded={expandedRelations}
+                              onClick={()=>setExpandedRelations(value=>!value)}>{expandedRelations?'Show less':'All related titles ('+(relatedMedia.length+connected.length)+')'}</button>}
+                        </section>}
+
+                        {(isKitsu || streamingLinks.length > 0 || cast.length > 0 || anilistCharacters.length > 0 || recommendations.length > 0) && <details onToggle={event => setExtraDetailsOpen(event.currentTarget.open)} className="rounded-2xl border border-white/10 bg-white/5 p-4"><summary className="cursor-pointer text-xs font-bold uppercase tracking-widest text-gray-400 hover:text-white">Cast, streaming & related</summary><div className="mt-5 space-y-6">
                         {streamingLinks.length > 0 && <div><h4 className="mb-3 text-xs font-bold uppercase tracking-widest text-gray-500">Watch legally</h4><div className="flex flex-wrap gap-2">{streamingLinks.slice(0, 6).map((link, index) => <a key={`${link.url}-${index}`} href={link.url} target="_blank" rel="noopener noreferrer" className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-bold text-blue-300 hover:bg-white/10">{link.site || link.title || 'Watch'} ↗</a>)}</div></div>}
 
                         {/* Cast Section */}
@@ -2103,17 +2176,6 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                 <div className="flex gap-3 overflow-x-auto pb-2 no-scrollbar">
                                     {anilistCharacters.map(({ character, voiceActor, role }) => <a key={character.id} href={character.siteUrl} target="_blank" rel="noopener noreferrer" className="w-24 shrink-0 text-center"><img loading="lazy" decoding="async" src={character.image?.large} alt="" className="mx-auto h-20 w-20 rounded-2xl object-cover" referrerPolicy="no-referrer" /><p className="mt-2 line-clamp-1 text-[10px] font-bold text-white">{character.name?.full}</p><p className="line-clamp-1 text-[9px] uppercase text-gray-600">{role}{voiceActor ? ` · ${voiceActor.name?.full}` : ''}</p></a>)}
                                 </div>
-                            </div>
-                        )}
-
-                        {relatedMedia.length > 0 && (
-                            <div>
-                                <h4 className="mb-3 text-xs font-bold uppercase tracking-widest text-gray-500">Franchise & related</h4>
-                                <div className="grid gap-2 sm:grid-cols-2">{relatedMedia.slice(0, 8).map(({ relationType, media }) => <a key={`${relationType}-${media.id}`} href={media.attributes.siteUrl} onClick={event => {
-                                    if (!onRelated || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                                    event.preventDefault();
-                                    if (!loading) navigateTitle(() => onRelated(media));
-                                }} target="_blank" rel="noopener noreferrer" className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 p-2 text-left hover:bg-white/10"><img loading="lazy" decoding="async" src={media.attributes.posterImage.medium} alt="" className="h-14 w-10 rounded-lg object-cover" /><span className="min-w-0"><span className="block text-[9px] font-black uppercase text-blue-400">{String(relationType).replaceAll('_', ' ')}</span><span className="block truncate text-xs font-bold text-white">{media.attributes.canonicalTitle}</span></span></a>)}</div>
                             </div>
                         )}
 

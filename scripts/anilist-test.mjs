@@ -233,3 +233,28 @@ test('romanization variants and initials match without another request', () => {
   assert.ok(rankTitles('shonen', [{ id:'1',title:'Shounen' }])[0].score >= 73);
   assert.ok(rankTitles('AOT', [{ id:'2',title:'Attack on Titan' }])[0].score >= 73);
 });
+
+test('ranking respects primary titles, native spelling, editions, and verified provider aliases',()=>{
+  const titles=[
+    {id:'anilist:80',title:'New series',synonyms:['The Story'],popularity:999},
+    {id:'manga:2',title:'The Story',mediaType:'manga'},
+    {id:'anilist:2',title:'The Story',mediaType:'anime'},
+    {id:'kitsu:200',anilistId:2,title:'The Story',mediaType:'anime'},
+    {id:'v1',title:'The Story Remastered',mediaType:'vn'},
+  ];
+  const ranked=rankTitles('the story',titles,new Map([['anilist:2',{}]]));
+  assert.deepEqual(ranked.map(row=>row.title.id),['anilist:2','manga:2','anilist:80','v1']);
+  const names=[{id:'1',title:'Psycho-Pass',titles:{native:'サイコパス'}},{id:'2',title:'サイコハス'}];
+  assert.equal(rankTitles('サイコパス',names)[0].title.id,'1');
+  assert.ok(rankTitles('pscyhopass',names)[0].score>=73);
+  assert.ok(rankTitles('frierne bey',[{id:'3',title:'Frieren Beyond'}])[0].score>=73);
+  assert.ok(rankTitles('Story S2',[{id:'5',title:'Story S20'}])[0].score<73);
+  assert.ok(rankTitles('Story season 2',[{id:'4',title:'Story Season 3'}])[0].score<73);
+});
+
+test('related media skips missing and adult nodes',()=>{
+  const media=api.mapAniListMedia({id:1,relations:{edges:[
+    {node:null},{node:{id:3,isAdult:true}},{relationType:'SOURCE',node:{id:4,type:'MANGA'}}
+  ]}});
+  assert.deepEqual(media.attributes.relations.map(edge=>edge.media.id),['manga:4']);
+});

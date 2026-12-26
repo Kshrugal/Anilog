@@ -1,3 +1,4 @@
+import { TitleLibraryContext } from './features/TitleLibraryContext';
 import { ProfileGames } from './features/ProfileGames';
 import { ConnectionNotice } from './features/Offline';
 import { forgetCopy } from './services/offline';
@@ -1267,6 +1268,7 @@ export default function App() {
     || (page === 'profile' && ['overview', 'journal'].includes(accountTab)));
   const ownGames = useGameLogs(db, appId, gamesActive ? userId : null);
   const { retry: retryLibrary, error: publicLibraryError, owner: ownerLibrary, catalogue: myCatalogue, filler: ownFillerPreview } = usePublicLibrary(db, appId, guestMode ? null : userId, !IS_PREVIEW);
+  const titleLibrary = useMemo(() => guestMode ? [] : [...(myCatalogue || []), ...ownGames.entries], [guestMode,myCatalogue,ownGames.entries]);
   const ownIdentity = useProfileIdentity(db, appId, guestMode ? null : userId);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastId = useRef(0);
@@ -1612,7 +1614,7 @@ export default function App() {
     if (!db && ['social', 'user_profile'].includes(page)) {
       return <div className="py-24 text-center"><h1 className="text-xl font-bold text-white">Community unavailable</h1><p role="status" className="mt-3 text-sm text-gray-400">Discover and Schedule are still available.</p><button onClick={() => setPage('search')} className="mt-5 rounded-lg bg-white px-4 py-2.5 text-sm font-bold text-black">Open Discover</button></div>;
     }
-    const cataloguePage = <SearchPage key={userId || "guest"} library={myCatalogue} gameState={ownGames} openUserProfile={openUserProfile} db={db} userId={userId} username={username} showToast={showToast} onConfetti={triggerConfetti} onSignIn={auth ? leaveGuestMode : undefined} onDismissSharedTitle={guestMode ? enterGuestMode : undefined} readOnly={guestMode} />;
+    const cataloguePage = <SearchPage key={userId || "guest"} library={ownerLibrary} gameState={ownGames} openUserProfile={openUserProfile} db={db} userId={userId} username={username} showToast={showToast} onConfetti={triggerConfetti} onSignIn={auth ? leaveGuestMode : undefined} onDismissSharedTitle={guestMode ? enterGuestMode : undefined} readOnly={guestMode} />;
     switch (page) {
       case "home": return guestMode
         ? cataloguePage
@@ -1638,6 +1640,7 @@ export default function App() {
   return (
     <ErrorBoundary>
       <MotionConfig reducedMotion={reducedMotion ? 'always' : 'never'}>
+      <TitleLibraryContext.Provider value={titleLibrary}>
       <ThemeContext.Provider value={{ theme, setThemeId, viewMode, setViewMode, showTrail, setShowTrail, setPage, sidebarCollapsed, setSidebarCollapsed, density, setDensity, showQuickTip, setShowQuickTip, showAmbient, setShowAmbient, backdrop, setBackdrop, reduceEffects, setReduceEffects, solidSurfaces, setSolidSurfaces, surface, setSurface }}>
       <div className="min-h-screen bg-[#050505] text-gray-100 font-sans flex flex-col relative overflow-x-clip selection:bg-white/20" style={{ '--scene-accent': theme.scrollbarThumb } as React.CSSProperties}>
         <ToastContainer toasts={toasts.filter(toast => !toast.action || (!guestMode && toast.action.userId === userId))} removeToast={removeToast} />
@@ -1724,6 +1727,7 @@ export default function App() {
         </div>
       </div>
     </ThemeContext.Provider>
+    </TitleLibraryContext.Provider>
     </MotionConfig>
     </ErrorBoundary>
   );

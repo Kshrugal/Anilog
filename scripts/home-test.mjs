@@ -154,7 +154,7 @@ async function moduleUrl(name) {
   }
   return url(code);
 }
-const {backlog,shortlist,cataloguePicks}=await import(await moduleUrl('backlog'));
+const {backlog,shortlist,cataloguePicks,titleConnections,savedIndex}=await import(await moduleUrl('backlog'));
 
 test('remaining time counts progress, skipped filler and cached VN estimates but never treats logged hours as length',()=>{
   const rows=backlog([
@@ -238,4 +238,43 @@ test('large library search and counts include entries beyond the initial batch',
   assert.equal(home.libraryStatusCounts(rows).completed,2500);
   assert.equal(profile.profileLibrary(rows,'all','completed','Story 4999').items[0].id,'4999');
   assert.equal(rows[0].id,'0');
+});
+
+test('resume cues respect local airing dates, episode boundaries and stale schedules',()=>{
+  const now=Date.UTC(2026,2,10);
+  const item={id:'anilist:9',totalEpisodes:28,watchedEpisodes:18,nextAiringEpisode:{episode:22,airingAt:now/1000+7200}};
+  assert.match(home.airingHint(item,now),/^3 episodes behind · Ep 22/);
+  assert.match(home.airingHint({...item,watchedEpisodes:21},now),/^Caught up/);
+  assert.match(home.airingHint({...item,watchedEpisodes:20},now),/^1 episode behind/);
+  assert.equal(home.airingHint(item,now+7200000),'');
+  assert.equal(home.airingHint(item,now,null),'');
+  for(const change of [{mediaType:'manga'},{mediaType:'vn'},{mediaType:'game'},{watchedEpisodes:22},{totalEpisodes:20},{nextAiringEpisode:{episode:22}}])
+    assert.equal(home.airingHint({...item,...change},now),'');
+});
+
+test('quick picks use started series, known remaining time and genuine old updates',()=>{
+  const day=86400000,now=day*1000;
+  const rows=backlog([
+    {id:'1',title:'Original',franchiseName:'Series',status:'watching'},
+    {id:'v2',title:'Novel',franchiseName:'Series',status:'planned',updatedAt:now-90*day,estimatedLengthMinutes:300},
+    {id:'v3',title:'New',status:'planned',updatedAt:now-day,estimatedLengthMinutes:301},
+    {id:'4',title:'Unknown',status:'planned'},
+    {id:'5',title:'Hidden',hiddenFromStats:true,franchiseName:'Series',status:'planned'}
+  ],{});
+  for (const [goal,medium,budget] of [['series','',0],['waiting','',0],['','vn',300]])
+    assert.deepEqual(shortlist(rows,medium,'planned','match',budget,[],goal,now).map(x=>x.id),['v2']);
+});
+
+test('related items use the viewer’s verified IDs and custom franchises without linking hidden or mirrored games',()=>{
+  const anime={id:'kitsu:1',anilistId:11,title:'Start',status:'completed',franchiseName:'Saga'};
+  const library=[anime,{id:'manga:11',title:'Start',status:'planned'},
+    {id:'v2',title:'Other',status:'planned',franchiseName:'Saga'},
+    {id:'game:steam:3',title:'Game',franchiseName:'Saga'},
+    {id:'game:steam:4',linkedVnId:'v2',franchiseName:'Saga'},
+    {id:'game:steam:5',hiddenFromStats:true,franchiseName:'Saga'}];
+  const {saved,linked}=titleConnections({id:'anilist:11'},library,{});
+  assert.equal(saved.get('anilist:11'),anime);
+  assert.equal(saved.get('manga:11').status,'planned');
+  assert.deepEqual(linked.map(x=>x.id),['v2','game:steam:3']);
+  assert.equal(savedIndex([]).size,0);
 });

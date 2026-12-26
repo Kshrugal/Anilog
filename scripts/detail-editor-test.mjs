@@ -66,6 +66,7 @@ function harness({ failSave = false, missingId = false, mediaPromise, animeOverr
     CloseIcon: 'CloseIcon', StarIcon: 'StarIcon', HeartIcon: 'HeartIcon', ClockIcon: 'ClockIcon', MinusIcon: 'MinusIcon', PlusIcon: 'PlusIcon', ChevronDownIcon: 'ChevronDownIcon', CopyIcon: 'CopyIcon', runtimeFor, exactTime,
     parseFillerEpisodes, formatFillerEpisodes, timeFor, AnimeFillerEditor: 'AnimeFillerEditor',
     ThemeContext: {}, useContext: () => ({ theme: { progressbar: 'bg-blue-500', button: 'bg-blue-500' } }),
+    useMemo: compute => compute(),
     useCallback: callback => callback,
     mediaFollowingId: anime => anime.id || '', MediaFollowing: 'MediaFollowing', MediaPoster: 'MediaPoster', TileArtwork: 'TileArtwork',
     titleLinkPath, useDialogFocus: () => ({ current: null }),

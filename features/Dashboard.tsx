@@ -67,7 +67,8 @@ function Shelf({ title, children }: { title: string; children: ReactNode }) {
 }
 
 type Row = { item: any; reason: string };
-function UpNext({ library, open, schedule }: { library: any[]; open: (entry:any) => void; schedule: () => void }) {
+type AiringUpdate = {onAirings:(slots:Record<string,any>)=>void};
+function UpNext({ library, open, schedule, onAirings }: AiringUpdate & { library: any[]; open: (entry:any) => void; schedule: () => void }) {
   const [result, setResult] = useState<{ key:string; rows:Row[] }>();
   const [state, setState] = useState('idle');
   const eligible = library.filter(item => /^anilist:\d+$/.test(profileMediaId(item)) && ['watching','completed'].includes(item.status))
@@ -77,6 +78,7 @@ function UpNext({ library, open, schedule }: { library: any[]; open: (entry:any)
     setState('loading');
     try {
       const media = await upcomingFor(eligible.map(item => Number(profileMediaId(item).split(':')[1])));
+      onAirings(Object.fromEntries(media.map(entry=>['anilist:'+entry.id, entry.nextAiringEpisode || null])));
       const rows:Row[] = [];
       for (const entry of media) {
         const source = eligible.find(item => profileMediaId(item) === 'anilist:' + entry.id);
@@ -110,7 +112,7 @@ function UpNext({ library, open, schedule }: { library: any[]; open: (entry:any)
   </section>;
 }
 
-export function Dashboard({ layout, library, resume, activity, queue, open, increment, pending, go }: {
+export function Dashboard({ layout, library, resume, activity, queue, open, increment, pending, go, onAirings }: AiringUpdate & {
   layout: Settings; library:any[]; resume:ReactNode; activity:ReactNode; queue:any[]; open:(item:any)=>void;
   increment:(item:any)=>void; pending:string[]; go:(page:string)=>void;
 }) {
@@ -120,7 +122,7 @@ export function Dashboard({ layout, library, resume, activity, queue, open, incr
   const render = (id:Section) => {
     if (id==='resume' && !layout.carousel) return resume;
     if (id==='activity') return activity;
-    if (id==='next') return <UpNext library={recent} open={open} schedule={()=>go('schedule')}/>;
+    if (id==='next') return <UpNext onAirings={onAirings} library={recent} open={open} schedule={()=>go('schedule')}/>;
     if (id==='stats') return <button className="dashboard-stats anilog-surface" onClick={()=>go('stats')}>
       {Object.entries({Titles:recent.length,'In progress':queue.filter(item=>!item.hiddenFromStats).length,Completed:recent.filter(item=>item.status==='completed').length,Planned:recent.filter(item=>item.status==='planned').length})
         .map(([label,value])=><span key={label}><strong>{value}</strong>{label}</span>)}</button>;
@@ -130,7 +132,7 @@ export function Dashboard({ layout, library, resume, activity, queue, open, incr
     return <Shelf title={sectionLabels[id]}>{rows.map(({item,reason})=><article key={item.id}>
       <button className="shelf-title" onClick={()=>open(item)}>
         <MediaPoster src={item.imageUrl} alt="" kind={item.mediaType==='game'?'game':undefined} className="object-cover"/>
-        <span><MediumIcon kind={item.mediaType}/><strong>{item.title}</strong><small>{reason}</small></span>
+        <span><MediumIcon kind={item.mediaType}/><strong>{item.title}</strong><small>{reason}</small>{id==='resume' && item.airingHint && <small>{item.airingHint}</small>}</span>
       </button>
       {id==='resume' && <button className="anilog-control w-full" disabled={pending.includes(String(item.id))}
         onClick={()=>item.mediaType==='game'?open(item):increment(item)}>{progressCommand(item)}</button>}

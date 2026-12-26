@@ -6,7 +6,13 @@ import { MediaPoster } from './MediaPoster';
 import './backlog.css';
 
 const media = { anime:'Anime', manga:'Manga', vn:'Visual novel', game:'Game' };
-const defaults={medium:'',status:'planned',order:'match',budget:0};
+const defaults={goal:'',medium:'',status:'planned',order:'match',budget:0};
+const presets=[
+  {label:'Finish tonight',filters:{status:'',budget:120,order:'short'}},
+  {label:'Next in a series',filters:{goal:'series'}},
+  {label:'Short VN',filters:{medium:'vn',budget:300,order:'short'}},
+  {label:'Waiting 90+ days',filters:{goal:'waiting',order:'old'}},
+];
 type Props={library:LibraryEntry[]; open:(entry:any)=>void};
 
 export function Backlog({library,open,compact=false}:Props & {compact?:boolean}) {
@@ -26,16 +32,24 @@ function Choices({library,open}:Props) {
   const [count,show]=useState(3);
   const rows=useMemo(()=>backlog(library),[library]);
   const {medium,status,order,budget}=filters;
-  const matches=shortlist(rows,medium,status,order,budget,skipped);
+  const matches=shortlist(rows,medium,status,order,budget,skipped,filters.goal);
   const known=matches.filter(r=>r.minutes!==null);
   const total=known.reduce((n,r)=>n+(r.minutes||0),0);
   const update=(patch:Partial<typeof defaults>)=>{set({...filters,...patch});show(3);};
   return <div className="space-y-3 pb-4">
+    <div className="flex flex-wrap gap-2" role="group" aria-label="Quick picks">
+      {presets.map(({label,filters:patch})=>{
+        const options={...defaults,...patch};
+        const active=Object.keys(defaults).every(key=>filters[key]===options[key]);
+        return <button key={label} type="button" className="anilog-control aria-pressed:bg-white/15"
+          aria-pressed={active} onClick={()=>update(active?defaults:options)}>{label}</button>;
+      })}
+    </div>
     <div className="backlog-controls">
       <select aria-label="Backlog medium" className="anilog-control" value={medium} onChange={e=>update({medium:e.target.value})}>
         <option value="">All media</option>{Object.entries(media).map(([key,label])=><option key={key} value={key}>{label}</option>)}
       </select>
-      <select aria-label="Backlog status" className="anilog-control" value={status} onChange={e=>update({status:e.target.value})}>
+      <select aria-label="Backlog status" className="anilog-control" value={status} onChange={e=>update({status:e.target.value,goal:""})}>
         <option value="">All unfinished</option><option value="planned">Planned</option><option value="paused">Paused</option><option value="watching">In progress</option>
       </select>
       <select aria-label="Backlog order" className="anilog-control" value={order} onChange={e=>update({order:e.target.value})}>
@@ -45,6 +59,9 @@ function Choices({library,open}:Props) {
         <option value="0">Any length</option>{[30,60,120,300,600,1200].map(n=><option key={n} value={n}>Finish in ≤ {exactTime(n)}</option>)}
       </select>
     </div>
+    {filters.goal && <button className="flex items-center gap-2 text-xs text-gray-300 min-h-10" onClick={()=>update({goal:''})}>
+      {filters.goal==='series'?'Planned titles in a series you’ve started':'Planned titles last updated at least 90 days ago'} <X size={14} aria-label="Remove filter"/>
+    </button>}
     <div className="backlog-summary">
       <span role="status">{matches.length} {matches.length===1?'title':'titles'}{known.length>0 && ' · ~'+exactTime(total)+' left ('+known.length+' estimated)'}</span>
       {skipped.length>0 && <button type="button" onClick={()=>skip(skipped.slice(0,-1))}><Undo2 size={14}/>Undo skip ({skipped.length})</button>}
@@ -57,7 +74,7 @@ function Choices({library,open}:Props) {
             <small>{media[row.medium]} · {row.label}</small>
             <strong>{row.title}</strong>
             <span>{row.progress} · {row.detail}</span>
-            {row.reason && <em>{row.reason}</em>}
+            {filters.goal==='series' ? <em>{row.series}</em> : filters.goal==='waiting' ? <em>Last updated {new Date(row.updated).toLocaleDateString()}</em> : row.reason && <em>{row.reason}</em>}
           </span>
         </button>
         <button type="button" className="backlog-skip" aria-label={'Skip '+row.title} title="Skip for now" onClick={()=>skip([...skipped,row.id])}><X size={15}/></button>

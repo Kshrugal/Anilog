@@ -24,7 +24,9 @@ function describe(entries:LibraryEntry[], nodes:ReturnType<typeof lookup>) {
   const groups=resolveMemberships(normalized,catalogue);
   return normalized.map(e=>{
     const group=groups[e.kitsuId];
-    return {...e,franchise:e.franchise || (group?.franchise!=='Untitled' ? group?.franchise : ''),
+    const custom = String(e.raw.franchiseName || '').trim();
+    const seriesKey = custom ? 'custom:'+custom.toLowerCase() : group?.franchiseKey;
+    return {...e,seriesKey,franchise:custom || e.franchise || (group?.franchise!=='Untitled' ? group?.franchise : ''),
       developers:e.node?.developers || e.raw.developers,authors:group?.creators};
   });
 }
@@ -66,6 +68,7 @@ function remaining(e:LibraryEntry) {
 
 export function backlog(library:LibraryEntry[], catalogue=cachedCatalogue()) {
   const rows=describe(library.filter(eligible),lookup(catalogue));
+  const started=new Set(rows.filter(e=>['completed','watching','paused'].includes(e.status)).map(e=>e.seriesKey).filter(Boolean));
   const targets=rows.filter(e=>['planned','paused','watching'].includes(e.status));
   const history=rows.filter(e=>!['planned','paused','watching'].includes(e.status));
   return rankPicks(history,targets,true).map(({item:e,reason,weight})=>{
@@ -74,16 +77,44 @@ export function backlog(library:LibraryEntry[], catalogue=cachedCatalogue()) {
     const label=e.status==='planned' ? 'Planned' : e.status==='paused' ? 'Paused' : 'In progress';
     const detail=minutes ? '~'+exactTime(minutes)+' left' : 'Length unknown';
     return {item:e.raw,imageUrl:e.imageUrl,id:e.kitsuId,medium:e.mediaType,status:e.status,minutes,weight,
+      series:e.seriesKey && started.has(e.seriesKey) && e.status==='planned' ? e.franchise : '',
       title:e.title,updated:timeOf(e),label,detail,progress,reason:reason || ''};
   });
 }
 
-export function shortlist(rows:ReturnType<typeof backlog>, medium:string, status:string, order:string, budget:number, skipped:string[]) {
+export function shortlist(rows:ReturnType<typeof backlog>, medium:string, status:string, order:string, budget:number, skipped:string[], goal="", now=Date.now()) {
   const hidden=new Set(skipped);
-  const matches=rows.filter(row=>(!medium || row.medium===medium) && (!status || row.status===status) &&
+  const matches=rows.filter(row=>
+    (goal!=='series' || !!row.series) &&
+    (goal!=='waiting' || (row.status==='planned' && row.updated>0 && row.updated<=now-90*86400000)) &&
+    (!medium || row.medium===medium) && (!status || row.status===status) &&
     (!budget || (row.minutes!==null && row.minutes<=budget)) && !hidden.has(row.id));
   if (order==='short') matches.sort((a,b)=>(a.minutes ?? Infinity)-(b.minutes ?? Infinity));
   if (order==='old') matches.sort((a,b)=>(a.updated || Infinity)-(b.updated || Infinity));
   if (order==='recent') matches.sort((a,b)=>b.updated-a.updated);
   return matches;
+}
+
+// Index only explicit IDs. A shared name is never enough to open another log.
+export function savedIndex(entries:LibraryEntry[]) {
+  const saved=new Map<string,any>();
+  for (const entry of entries) {
+    const e=profileEntry(entry);
+    saved.set(e.kitsuId,entry);
+    const id=String(entry.anilistId || entry.attributes?.anilistId || '');
+    if (e.mediaType==='anime' && /^[1-9]\d*$/.test(id) && !saved.has('anilist:'+id))
+      saved.set('anilist:'+id,entry);
+  }
+  return saved;
+}
+
+export function titleConnections(title:LibraryEntry, library:LibraryEntry[], catalogue=cachedCatalogue()) {
+  const saved=savedIndex(library);
+  const current=profileEntry(title);
+  const source=saved.get(current.kitsuId) || current;
+  const other=library.filter(item=>item!==source && eligible(item));
+  const [root,...rows]=describe([source,...other],lookup(catalogue));
+  const linked=rows.filter(item=>root.seriesKey && item.seriesKey===root.seriesKey &&
+    item.mediaType!==root.mediaType && [item.mediaType,root.mediaType].some(type=>type==='vn'||type==='game'));
+  return {saved, linked:linked.map(e=>({...e.raw,id:e.kitsuId,mediaType:e.mediaType,title:e.title,imageUrl:e.imageUrl}))};
 }
