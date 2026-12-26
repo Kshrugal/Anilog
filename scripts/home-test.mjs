@@ -278,3 +278,32 @@ test('related items use the viewer’s verified IDs and custom franchises withou
   assert.deepEqual(linked.map(x=>x.id),['v2','game:steam:3']);
   assert.equal(savedIndex([]).size,0);
 });
+
+const {restorePlan,libraryIssues}=await import(await moduleUrl('library-care'));
+test('library health separates adaptations, dates, progress, Steam links and verified duplicates',()=>{
+  const good={id:'anilist:20',title:'Series',imageUrl:'cover',watchedEpisodes:2,totalEpisodes:5};
+  const rows=libraryIssues([good,{...good,id:'manga:20'}, {...good,id:'kitsu:3',anilistId:20},
+    {...good,id:'v5',watchedEpisodes:130,startedAt:'2026-02-30',vnJournal:{steamPlaytime:{appId:50,steamId:'original'}}},
+    {id:'anilist:21',title:'Other'}],{steamId:'new'});
+  assert.deepEqual(rows.map(r=>r.reasons),[['Duplicate provider ID'],['Check progress','Check dates','Check Steam link'],['Missing cover']]);
+});
+
+test('backup restores only supported private fields and skips existing, linked, duplicate and malformed records',()=>{
+  const base={title:'Title',status:'watching',imageUrl:'https://untrusted.invalid/x',score:8.5,watchedEpisodes:2,notes:'saved',shareNoteActivity:true};
+  const game={id:'game:steam:41',title:'Played',playtimeMinutes:120,status:'playing',score:8,shareOnProfile:true,steamPlaytime:{steamId:'secret'}};
+  const file={username:'Test',exportedAt:'2026-01-01T00:00:00Z',activity:[{id:'unsafe'}],games:[game,{...game,id:'game:steam:42',linkedVnId:'v1'}],
+    animeList:[{...base,id:'anilist:1'}, {...base,id:'anilist:2',imageUrl:'approved'}, {...base,id:'manga:2',readingTimeHours:2},
+      {...base,id:'v1',vnJournal:{private:true},vnPlaytimeHours:2}, {...base,id:'v1'}, {...base,id:'../settings'}, {...base,id:'v5',watchedEpisodes:101},
+      {...base,id:'1',kitsuId:'222'}, {...base,id:'v9',score:11}, {...base,id:'v8',startedAt:'2025-02-30'}]};
+  const result=restorePlan(file,[{id:'kitsu:7',anilistId:1}],url=>url==='approved');
+  assert.deepEqual(result.entries.map(r=>r.id),['anilist:2','manga:2','v1','game:steam:41']);
+  assert.equal(result.entries[0].data.imageUrl,'approved');
+  assert.equal(result.entries[1].data.readingTimeHours,2);
+  assert.equal(result.entries[2].data.vnPlaytimeHours,2);
+  assert.equal(result.entries[3].data.playtimeMinutes,120);
+  assert.ok(result.entries.every(({data})=>data.hiddenFromStats && !data.shareNoteActivity && !data.shareOnProfile));
+  assert.doesNotMatch(JSON.stringify(result.entries),/untrusted|steamPlaytime|vnJournal|unsafe|secret/);
+  assert.equal(result.unsupported,6);
+  assert.equal(result.duplicates,2);
+  assert.throws(()=>restorePlan({animeList:[]},[],()=>true));
+});

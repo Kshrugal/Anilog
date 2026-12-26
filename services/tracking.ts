@@ -51,7 +51,9 @@ export function scoreSummary(entries: any[]) {
 }
 
 export function planImport(entries: any[], existing: any[], overwrite: boolean, normalize: (title: string) => string) {
-  const ids = new Set(existing.map(entry => String(entry.id || entry.kitsuId)));
+  const ids = new Map(existing.map(entry => [String(entry.id || entry.kitsuId),entry]));
+  const aliases = new Set(existing.filter(e=>e.anilistId && !String(e.id || e.kitsuId).startsWith('manga:') && e.mediaType!=='manga')
+    .map(e=>'anilist:'+e.anilistId));
   const titleKey = (entry: any) => {
     const title = normalize(entry.title || '');
     if (!title) return '';
@@ -67,8 +69,12 @@ export function planImport(entries: any[], existing: any[], overwrite: boolean, 
     const exact = ids.has(id);
     const duplicate = seen.has(id);
     seen.add(id);
-    const reason = duplicate ? 'Duplicate source entry' : exact ? (overwrite ? 'Update exact ID' : 'Keep AniLog') : title && titles.has(title) ? 'Skip title-only match' : 'Add';
-    return { entry, reason, importable: !duplicate && (exact ? overwrite : !(title && titles.has(title))) };
+    const previous=ids.get(id);
+    const changes=importChanges(entry,previous);
+    const start=entry.startedAt || previous?.startedAt, end=entry.completedAt || previous?.completedAt;
+    const reason = duplicate ? 'Duplicate source entry' : start && end && start>end ? 'Check dates' : exact ? (!overwrite ? 'Keep AniLog' : changes.length ? 'Update exact ID' : 'Unchanged')
+      : aliases.has(id) ? 'Already linked' : title && titles.has(title) ? 'Skip title-only match' : 'Add';
+    return {entry,reason,changes,importable:reason==='Add' || reason==='Update exact ID'};
   });
 }
 
@@ -86,6 +92,13 @@ export function importPayload(entry: any, existing?: any) {
     }
   }
   return payload;
+}
+
+// Audit user-facing changes, ignoring sync timestamps and preserving local-only fields.
+export function importChanges(entry:any,previous?:any) {
+  return Object.entries(importPayload(entry,previous))
+    .filter(([key,value])=>key!=='updatedAt' && JSON.stringify(previous?.[key])!==JSON.stringify(value))
+    .map(([key,value])=>({key,before:previous?.[key],after:value}));
 }
 
 export function resetBackup(username: string, animeList: any[], activity: any[], exportedAt = new Date().toISOString()) {

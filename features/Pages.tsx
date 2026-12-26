@@ -1,3 +1,5 @@
+import { LibraryHealth, ChangeList, RestoreBackup } from './LibraryCare';
+import { libraryIssues } from '../services/library-care';
 import { TitleLibraryContext } from './TitleLibraryContext';
 import { TileArtwork } from './TileArtwork';
 import { Backlog } from './Backlog';
@@ -81,7 +83,7 @@ import {
   fetchMediaDetails, normalizeTitle,
 } from "../App";
 import { getAniListAiringSchedule, getAniListDiscovery, getAniListPersonalized, getAniListSeasonal, getAniListUserLists, getPopularAniListTitles, searchAniListTitles, type AniListImportScope } from "../services/anilist";
-import { planImport, importPayload, trackingDay, progressLimit, resetBackup } from "../services/tracking";
+import { importChanges, planImport, importPayload, trackingDay, progressLimit, resetBackup } from "../services/tracking";
 import { progressActivityData, saveQuickProgress } from '../services/quick-progress';
 import { MediaFollowing } from './MediaFollowing';
 import { activityTitle, mediaFollowingId } from '../services/media-following';
@@ -554,9 +556,9 @@ export function HomePage({ library, libraryError, gamesReady, db, userId, userna
 
         {selectionMode && <fieldset disabled={bulkBusy || !selected.length || selected.length > 100} className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-white/5 p-3">
           <span className="mr-auto text-xs font-bold text-gray-200" role="status">{bulkBusy ? 'Saving…' : selected.length > 100 ? 'Select up to 100 titles' : selected.length + ' visible titles selected'}</span>
-          {(['watching', 'completed', 'planned', ...(!gameCount ? ['favorite'] : gameCount === selected.length ? ['hide'] : [])] as BulkAction[]).map(action =>
+          {(['watching', 'completed', 'planned', 'paused', 'dropped', ...(!gameCount ? [selected.length && selected.every(entry=>entry.favorite) ? 'unfavorite' : 'favorite'] : gameCount === selected.length ? ['hide'] : [])] as BulkAction[]).map(action =>
             <button key={action} className="anilog-control text-xs disabled:opacity-40" onClick={() => runBulkUpdate(action)}>
-              {{ watching: 'In progress', completed: 'Completed', planned: 'Planned', favorite: 'Favorite', hide: 'Hide from Stats & profile' }[action]}
+              {{ watching: 'In progress', completed: 'Completed', planned: 'Planned', paused: 'Pause', dropped: 'Drop', favorite: 'Favorite', unfavorite: 'Remove favorite', hide: 'Hide from Stats & profile' }[action]}
             </button>)}
         </fieldset>}
 
@@ -2082,7 +2084,7 @@ function AnimeDetailsModal({ connections = undefined as ReturnType<typeof titleC
                                 <label htmlFor="vn-reading-progress" className="text-sm font-semibold text-gray-200">Reading progress</label>
                                 <div className="flex items-center gap-2 text-xs font-semibold text-gray-300">
                                     <button type="button" aria-label="Decrease reading progress by 5 percent" disabled={episodes <= 0} onClick={() => setEpisodes(current => Math.max(0, current - 5))} className="min-h-9 rounded-md bg-white/5 px-2 hover:bg-white/10 disabled:opacity-40">−5%</button>
-                                    <span className="flex items-center gap-1"><input id="vn-reading-progress" aria-label="Reading progress" type="number" min="0" max="100" value={episodes} onChange={event => setEpisodes(Math.min(100, Math.max(0, Math.floor(Number(event.target.value) || 0))))} className="w-16 rounded-md border border-white/10 bg-black/30 px-2 py-2 text-sm text-white" />%</span>
+                                    <span className="flex items-center gap-1"><input id="vn-reading-progress" aria-label="Reading progress" onFocus={event=>event.target.select()} type="number" step="1" inputMode="numeric" min="0" max="100" value={episodes} onChange={event => setEpisodes(Math.min(100, Math.max(0, Math.floor(Number(event.target.value) || 0))))} className="anilog-control w-20" />%</span>
                                     <button type="button" aria-label="Increase reading progress by 5 percent" disabled={episodes >= 100} onClick={() => setEpisodes(current => Math.min(100, current + 5))} className="min-h-9 rounded-md bg-white/5 px-2 hover:bg-white/10 disabled:opacity-40">+5%</button>
                                 </div>
                             </fieldset>}
@@ -2229,7 +2231,7 @@ function AnimeDetailsModal({ connections = undefined as ReturnType<typeof titleC
                                     {isManga ? <div className="space-y-3">
                                         <label htmlFor="manga-chapters" className="block text-xs font-semibold text-gray-200">Chapters read</label>
                                         <div className="flex flex-wrap items-center gap-2">
-                                            <input id="manga-chapters" aria-label="Chapters read" type="number" inputMode="numeric" step="1" min={0} max={chapterLimit} value={episodes}
+                                            <input id="manga-chapters" aria-label="Chapters read" onFocus={event=>event.target.select()} type="number" inputMode="numeric" step="1" min={0} max={chapterLimit} value={episodes}
                                                 onChange={event => setEpisodes(Math.max(0, Math.min(chapterLimit, Math.floor(Number(event.target.value) || 0))))}
                                                 className="anilog-control w-24" />
                                             <button type="button" onClick={() => setEpisodes(value => Math.min(chapterLimit, value + 1))} disabled={episodes >= chapterLimit} className="anilog-control">+1 chapter</button>
@@ -2285,9 +2287,9 @@ function AnimeDetailsModal({ connections = undefined as ReturnType<typeof titleC
                                 </div>
 
                                 <div className="grid gap-4 sm:grid-cols-3">
-                                    <label className="space-y-2"><span className="text-[10px] font-black uppercase tracking-wider text-gray-500">Started</span><input type="date" value={startedAt} onChange={event => setStartedAt(event.target.value)} className="w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-xs text-white" /></label>
-                                    <label className="space-y-2"><span className="text-[10px] font-black uppercase tracking-wider text-gray-500">Finished</span><input type="date" value={completedAt} onChange={event => setCompletedAt(event.target.value)} className="w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-xs text-white" /></label>
-                                    <label className="space-y-2"><span className="text-[10px] font-black uppercase tracking-wider text-gray-500">{isVn ? 'Previously logged rereads' : 'Rewatches'}</span><input type="number" min="0" max="999" value={repeatCount} onChange={event => setRepeatCount(Math.max(0, Number(event.target.value)))} className="w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-xs text-white" /></label>
+                                    <label className="space-y-2"><span className="text-[10px] font-black uppercase tracking-wider text-gray-500">Started</span><input type="date" max={completedAt || undefined} value={startedAt} onChange={event => setStartedAt(event.target.value)} className="anilog-control min-w-0 w-full" /></label>
+                                    <label className="space-y-2"><span className="text-[10px] font-black uppercase tracking-wider text-gray-500">Finished</span><input type="date" min={startedAt || undefined} value={completedAt} onChange={event => setCompletedAt(event.target.value)} className="anilog-control min-w-0 w-full" /></label>
+                                    <label className="space-y-2"><span className="text-[10px] font-black uppercase tracking-wider text-gray-500">{isVn ? 'Previously logged rereads' : 'Rewatches'}</span><input type="number" inputMode="numeric" step="1" min="0" max="999" value={repeatCount} onChange={event => setRepeatCount(Math.min(999, Math.max(0, Math.floor(Number(event.target.value)||0))))} className="anilog-control min-w-0 w-full" /></label>
                                 </div>
 
 
@@ -2597,12 +2599,28 @@ const aniListImportOptions = [
   ['both', 'Both'],
 ] as const;
 
-function AniListImportPanel({ db, userId, myList, onImported = undefined, showToast }) {
+function AniListImportPanel({ active=true, db, userId, myList, onImported = undefined, showToast }) {
   const storageKey = `anilog:anilist-import:${userId}`;
   const [anilistUsername, setAniListUsername] = useState(() => {
     try { return localStorage.getItem(storageKey) || ''; } catch { return ''; }
   });
-  const [scope, setScope] = useState<AniListImportScope>('anime');
+  const checkpointKey=storageKey+':pending';
+  const [pending,setPending]=useState(()=>{
+    try {
+      const saved=JSON.parse(localStorage.getItem(checkpointKey)||'null');
+      return saved && ['anime','manga','both'].includes(saved.scope) && typeof saved.name==='string' && Number.isSafeInteger(saved.count) ? saved : null;
+    } catch {return null;}
+  });
+  const [scope, setScope] = useState<AniListImportScope>(pending?.scope || 'anime');
+  const [processed,setProcessed]=useState(0);
+  const [reviewLimit,setReviewLimit]=useState(15);
+  const [reviewFilter,setReviewFilter]=useState('changes');
+  const progressRef=useRef(false);
+  useEffect(()=>()=>{progressRef.current=false;},[active,userId]);
+  const checkpoint=(value:any)=>{
+    setPending(value);
+    try { if(value) localStorage.setItem(checkpointKey,JSON.stringify(value)); else localStorage.removeItem(checkpointKey); } catch { /* Recovery remains available in memory. */ }
+  };
   const [preview, setPreview] = useState(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -2611,9 +2629,10 @@ function AniListImportPanel({ db, userId, myList, onImported = undefined, showTo
   const [lastImport, setLastImport] = useState(null);
 
   const [freshList, setFreshList] = useState(null);
-  const importPlan = useMemo(() => planImport(preview?.entries || [], freshList || myList, updateExisting, normalizeTitle), [preview, freshList, myList, updateExisting]);
+  const baseline=freshList || myList;
+  const importPlan = useMemo(() => planImport(preview?.entries || [], baseline, updateExisting, normalizeTitle), [preview, baseline, updateExisting]);
   const importableEntries = importPlan.filter(item => item.importable).map(item => item.entry);
-  const conflictingEntries = importPlan.filter(item => item.reason !== 'Add');
+  const reviewRows=importPlan.filter(item=>reviewFilter==='changes'?item.importable:reviewFilter==='skips'?!item.importable:item.reason===reviewFilter);
   const mangaCount = preview?.entries.filter(entry => entry.mediaType === 'manga').length || 0;
 
   const statusCounts = useMemo(() => {
@@ -2624,16 +2643,17 @@ function AniListImportPanel({ db, userId, myList, onImported = undefined, showTo
     }, {});
   }, [preview]);
 
-  const loadPreview = async (event) => {
-    event.preventDefault();
-    const cleanName = anilistUsername.trim();
+  const loadPreview = async (event,source=anilistUsername,requestedScope=scope) => {
+    event?.preventDefault();
+    const cleanName = source.trim();
     if (!cleanName) return;
+    setReviewLimit(15); setReviewFilter("changes");
     setLoadingPreview(true);
     setError("");
     setPreview(null);
     setLastImport(null);
     try {
-      const result = await getAniListUserLists(cleanName, scope);
+      const result = await getAniListUserLists(cleanName, requestedScope);
       if (!result.user) throw new Error("AniList user not found or the selected lists are private.");
       const current = await getDocsFromServer(collection(db, `artifacts/${appId}/public/data/users/${userId}/animeList`));
       setFreshList(current.docs.map(entry => ({ ...entry.data(), id: entry.id })));
@@ -2648,39 +2668,62 @@ function AniListImportPanel({ db, userId, myList, onImported = undefined, showTo
   };
 
   const importList = async () => {
-    if (!preview || importing || importableEntries.length === 0) return;
+    if (!preview || importing || progressRef.current || !importableEntries.length) return;
+    progressRef.current=true;
     setImporting(true);
-    setError("");
+    setProcessed(0);
+    setError('');
+    const imported=[];
+    const name=preview.user.name;
+    const session=auth?.currentUser;
+    const guard=()=>{
+      if(!progressRef.current || !session || session.uid!==userId || auth.currentUser!==session || session.isAnonymous) throw new Error('Account changed');
+    };
     try {
-      const current = await getDocsFromServer(collection(db, `artifacts/${appId}/public/data/users/${userId}/animeList`));
-      const currentList = current.docs.map(entry => ({ ...entry.data(), id: entry.id }));
+      guard();
+      const path=`artifacts/${appId}/public/data/users/${userId}/animeList`;
+      const current=await getDocsFromServer(collection(db,path));
+      guard();
+      const currentList=current.docs.map(entry=>({...entry.data(),id:entry.id}));
+      const plan=planImport(preview.entries,currentList,updateExisting,normalizeTitle);
       setFreshList(currentList);
-      const plan = planImport(preview.entries, currentList, updateExisting, normalizeTitle);
-      const imported = [];
-      for (const { entry, importable } of plan) {
-        if (!importable) continue;
-        const entryRef = doc(db, `artifacts/${appId}/public/data/users/${userId}/animeList`, String(entry.kitsuId));
-        // Imports write directly to the library, without publishing tracking activity.
-        const saved = await runTransaction(db, async transaction => {
-          const snapshot = await transaction.get(entryRef);
-          if (snapshot.exists() && !updateExisting) return null;
-          const existing = snapshot.exists() ? snapshot.data() : undefined;
-          const payload = importPayload(entry, existing);
-          transaction.set(entryRef, payload, { merge: true });
-          return { ...existing, ...payload, id: entryRef.id };
-        });
-        if (saved) imported.push(saved);
+      if(plan.some((row,i)=>row.reason!==importPlan[i]?.reason || (row.importable &&
+        JSON.stringify(row.changes)!==JSON.stringify(importPlan[i]?.changes)))) {
+        setError('Your library changed. Review the refreshed preview before importing.');
+        return;
       }
+      const targets=plan.filter(row=>row.importable);
+      checkpoint({name,scope,count:0,updateExisting});
+      for(const {entry,reason,changes} of targets) {
+        guard();
+        const entryRef=doc(db,path,String(entry.kitsuId));
+        const saved=await runTransaction(db,async transaction=>{
+          const snapshot=await transaction.get(entryRef);
+          guard();
+          const existing=snapshot.exists()?snapshot.data():undefined;
+          if(existing && !updateExisting) return null;
+          if(Boolean(existing)!==(reason==='Update exact ID') ||
+            JSON.stringify(importChanges(entry,existing))!==JSON.stringify(changes)) throw new Error('Review changed');
+          const payload=importPayload(entry,existing);
+          transaction.set(entryRef,payload,{merge:true});
+          return {...existing,...payload,id:entryRef.id};
+        });
+        if(saved) imported.push(saved);
+        guard();
+        setProcessed(n=>n+1);
+        checkpoint({name,scope,count:imported.length,updateExisting});
+      }
+      guard();
+      checkpoint(null);
       onImported?.(imported);
-      setLastImport({ username: preview.user.name, imported: imported.length, skipped: preview.entries.length - imported.length });
-      showToast(`Imported ${imported.length} AniList ${imported.length === 1 ? 'entry' : 'entries'}!`, 'success');
+      setLastImport({username:name,imported:imported.length,skipped:preview.entries.length-imported.length});
+      showToast(`Imported ${imported.length} AniList entries.`,'success');
       setPreview(null);
-    } catch (importError) {
-      console.error("AniList import failed", importError);
+    } catch {
       setPreview(null);
-      setError("The import stopped before completion. Entries already written are safe; you can run it again to continue.");
-      showToast("AniList import could not finish.", 'error');
+      setError(`Import paused. ${imported.length} confirmed this run. Review again to continue. Unchanged entries will be skipped.`);
     } finally {
+      progressRef.current=false;
       setImporting(false);
     }
   };
@@ -2690,10 +2733,18 @@ function AniListImportPanel({ db, userId, myList, onImported = undefined, showTo
       <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <h3>Import from AniList</h3>
-          <p className="mt-2 max-w-xl text-sm leading-relaxed text-gray-400">Review your public AniList lists before importing. Your existing entries are preserved by default, and imports don’t create activity posts.</p>
+          <p className="mt-2 max-w-xl text-sm leading-relaxed text-gray-400">Review additions and existing matches. Updates are optional. Imports never post activity.</p>
         </div>
       </div>
 
+      {pending && !importing && !preview && <div className="space-y-2 text-sm text-gray-300">
+        <p>Interrupted import · {pending.name} · {pending.scope} · {pending.count} confirmed</p>
+        <div className="flex flex-wrap gap-2"><button className="anilog-control" disabled={loadingPreview} onClick={()=>{
+          setScope(pending.scope);setAniListUsername(pending.name);setUpdateExisting(pending.updateExisting===true);
+          void loadPreview(null,pending.name,pending.scope);
+        }}>Resume review</button>
+        <button className="anilog-control" disabled={loadingPreview} onClick={()=>checkpoint(null)}>Dismiss</button></div>
+      </div>}
       <div role="group" aria-label="AniList lists to import" className="anilog-segments max-w-full">
         {aniListImportOptions.map(([value, label]) => (
           <button key={value} type="button" aria-pressed={scope === value} disabled={loadingPreview || importing} className="disabled:opacity-60"
@@ -2750,32 +2801,32 @@ function AniListImportPanel({ db, userId, myList, onImported = undefined, showTo
 
           {preview.entries.length === 0 && <p className="mt-4 text-sm text-gray-400">No public entries found in the selected lists.</p>}
 
-          <div className="mt-5 flex items-center justify-between gap-4 rounded-xl bg-white/5 p-4">
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white/5 p-4">
             <label className="flex cursor-pointer items-center gap-3 text-sm text-gray-300">
               <input type="checkbox" checked={updateExisting} disabled={importing} onChange={event => setUpdateExisting(event.target.checked)} className="h-4 w-4 accent-blue-500" />
-              Overwrite exact AniList IDs (keep local notes and settings)
+              Update matching IDs · keep covers, notes and settings
             </label>
             <span className="whitespace-nowrap text-xs text-gray-500">{preview.entries.length - importableEntries.length} skipped</span>
           </div>
 
-          {conflictingEntries.length > 0 && <details className="mt-3 rounded-xl border border-amber-500/15 bg-amber-500/[0.04] p-4">
-            <summary className="cursor-pointer text-xs font-bold text-amber-300">Review {conflictingEntries.length} existing matches or duplicates</summary>
-            <div className="mt-3 grid gap-2 sm:grid-cols-2">
-              {conflictingEntries.slice(0, 12).map(({ entry, reason }, index) => (
-                <div key={`${entry.kitsuId}-${index}`} className="flex items-center justify-between gap-3 rounded-lg bg-black/20 px-3 py-2">
-                  <div className="min-w-0">
-                    <p className="truncate text-xs text-gray-300">{entry.title}</p>
-                    {scope === 'both' && <p className="mt-0.5 text-[10px] capitalize text-gray-400">{entry.mediaType}</p>}
-                  </div>
-                  <span className="shrink-0 text-[9px] font-black uppercase text-amber-300">{reason}</span>
-                </div>
-              ))}
+          <div className="mt-4 space-y-2">
+            <select className="anilog-control w-full" aria-label="Review AniList changes" value={reviewFilter} onChange={e=>{setReviewFilter(e.target.value);setReviewLimit(15);}}>
+              {[['changes','All changes'],['Add','New titles'],['Update exact ID','Updates'],['skips','Skipped']].map(([value,label])=>
+                <option key={value} value={value}>{label} ({importPlan.filter(item=>value==='changes'?item.importable:value==='skips'?!item.importable:item.reason===value).length})</option>)}
+            </select>
+            <div className="max-h-80 overflow-y-auto divide-y divide-white/10">
+              {reviewRows.slice(0,reviewLimit).map(({entry,reason,changes,importable},i)=>
+                <details className="py-2 text-sm break-words" key={entry.kitsuId+'-'+i+reason}>
+                  <summary className="cursor-pointer py-1">{entry.title} <small className="text-gray-400">{entry.mediaType} · {reason}</small></summary>
+                  {importable && <ChangeList changes={changes}/>}
+                </details>)}
+              {!reviewRows.length && <p className="text-sm text-gray-400">Nothing in this group.</p>}
+              {reviewRows.length>reviewLimit && <button className="anilog-control" onClick={()=>setReviewLimit(n=>n+30)}>Show more</button>}
             </div>
-            {conflictingEntries.length > 12 && <p className="mt-2 text-[10px] text-gray-600">And {conflictingEntries.length - 12} more matches.</p>}
-          </details>}
-
-          <button onClick={importList} disabled={importing || importableEntries.length === 0} className="mt-4 w-full rounded-2xl bg-gradient-to-r from-blue-600 to-purple-600 px-6 py-4 text-sm font-black text-white shadow-lg transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50">
-            {importing ? "Importing…" : `Import ${importableEntries.length} ${importableEntries.length === 1 ? 'Entry' : 'Entries'}`}
+          </div>
+          {importing && <button className="anilog-control mt-3" type="button" onClick={()=>{progressRef.current=false;}}>Pause import</button>}
+          <button onClick={importList} disabled={importing || importableEntries.length === 0} className="anilog-control mt-4 w-full font-bold disabled:opacity-50">
+            {importing ? `Importing ${processed} / ${importableEntries.length}…` : `Import ${importableEntries.length} ${importableEntries.length === 1 ? 'Entry' : 'Entries'}`}
           </button>
         </div>
       )}
@@ -2912,6 +2963,8 @@ export function ProfilePage({ activeTab, setActiveTab, accountGames, library, li
   const [profileSelection, setProfileSelection] = useState(null);
   const [settingsParams] = useSearchParams();
   const [settingsSection, setSettingsSection] = useState(() => settingsParams.has('steam') ? 'data' : 'appearance');
+  const [pendingMatches,setPendingMatches]=useState(0);
+  const issues=useMemo(()=>libraryIssues(myList,steamStatus?.linked),[myList,steamStatus?.linked]);
   const [dataRequested, setDataRequested] = useState(() => settingsParams.has('steam'));
   useEffect(() => {
     if (!settingsParams.has('steam') && settingsParams.get('section') !== 'steam') return;
@@ -3029,7 +3082,7 @@ export function ProfilePage({ activeTab, setActiveTab, accountGames, library, li
       {accountGames.loading && <p role="status">Loading games…</p>}
       {accountGames.unavailable && <p role="status">Game data is unavailable. Totals exclude games.</p>}
       {profileSelection && isGameId(profileMediaId(profileSelection)) ? <GameDetails game={gameTitle(profileMediaId(profileSelection), profileSelection.title)} {...{ db, appId, uid: userId, username }} onClose={() => setProfileSelection(null)} onSaved={() => setProfileSelection(null)} /> : profileSelection && <TitleStack key={profileSelection.kitsuId || profileSelection.id} anime={profileSelection} onClose={() => setProfileSelection(null)} db={db} userId={userId} ownerId={userId} username={username} />}
-      {activeTab === 'overview' && !accountLoading && !accountGames.loading && !accountDataError && <section className="border-b border-white/10 pb-6"><div className="flex items-center justify-between gap-4 mb-4"><h3 className="text-lg font-semibold">Library activity</h3><button onClick={() => openTab('statistics')} className="anilog-control">View statistics</button></div><div className="grid grid-cols-2 sm:grid-cols-5 gap-3">{Object.entries(stats.statuses).map(([status, count]) => <div key={status} className="border-l-2 border-cyan-300/40 pl-3"><p className="text-2xl font-semibold">{count}</p><p className="text-xs text-gray-400 capitalize">{status === 'watching' ? 'In progress' : status}</p></div>)}</div><div className="mt-5 flex flex-wrap gap-3">{profileLibrary(accountEntries, 'all', 'watching').items.map(entry => <button key={entry.kitsuId || entry.id} onClick={() => setProfileSelection(entry)} className="flex items-center gap-3 text-left min-w-0 max-w-full">{entry.imageUrl && <img src={entry.imageUrl} alt="" className="w-10 h-14 object-cover rounded" />}<span className="text-sm break-words">{entry.title}</span></button>)}</div></section>}
+      {activeTab === 'overview' && !accountLoading && !accountGames.loading && !accountDataError && <section className="border-b border-white/10 pb-6"><div className="flex items-center justify-between gap-4 mb-4"><h3 className="text-lg font-semibold">Library activity</h3></div><div className="grid grid-cols-2 sm:grid-cols-5 gap-3">{Object.entries(stats.statuses).map(([status, count]) => <div key={status} className="border-l-2 border-cyan-300/40 pl-3"><p className="text-2xl font-semibold">{count}</p><p className="text-xs text-gray-400 capitalize">{status === 'watching' ? 'In progress' : status}</p></div>)}</div><div className="mt-5 flex flex-wrap gap-3">{profileLibrary(accountEntries, 'all', 'watching').items.map(entry => <button key={entry.kitsuId || entry.id} onClick={() => setProfileSelection(entry)} className="flex items-center gap-3 text-left min-w-0 max-w-full">{entry.imageUrl && <img src={entry.imageUrl} alt="" className="w-10 h-14 object-cover rounded" />}<span className="text-sm break-words">{entry.title}</span></button>)}</div></section>}
       
       {activeTab === 'overview' && !accountLoading && !accountGames.loading && !accountDataError && (
           <div className="anilog-stats space-y-4">
@@ -3058,7 +3111,7 @@ export function ProfilePage({ activeTab, setActiveTab, accountGames, library, li
 
       <div className="space-y-4" hidden={activeTab !== 'settings'}>
         <div className="anilog-segments" role="group" aria-label="Settings sections">
-          {[['appearance', 'Appearance'], ['privacy', 'Profile & privacy'], ['data', 'Import & export']].map(([id, label]) =>
+          {[['appearance', 'Appearance'], ['privacy', 'Profile & privacy'], ['data', issues.length || pendingMatches ? 'Import & export · '+(issues.length+pendingMatches) : 'Import & export']].map(([id, label]) =>
             <button key={id} type="button" aria-pressed={settingsSection === id} onClick={() => {
               if (id === 'data') setDataRequested(true);
               setSettingsSection(id);
@@ -3094,16 +3147,18 @@ export function ProfilePage({ activeTab, setActiveTab, accountGames, library, li
         </div>
         {dataRequested && <div hidden={settingsSection !== 'data'}>
           <div className="account-settings-grid">
-            <AniListImportPanel db={db} userId={userId} myList={myList} showToast={showToast} />
+            {library && <LibraryHealth issues={issues} open={setProfileSelection} steam={pendingMatches}/>}
+            <AniListImportPanel active={activeTab==='settings' && settingsSection==='data'} db={db} userId={userId} myList={myList} showToast={showToast} />
             <React.Suspense fallback={<p id="steam-settings" role="status">Loading Steam settings…</p>}>
-              <SteamPanel entries={myList} libraryReady={!!library} libraryError={accountDataError} db={db} appId={appId} uid={userId} status={steamStatus} />
+              <SteamPanel onPending={setPendingMatches} entries={myList} libraryReady={!!library} libraryError={accountDataError} db={db} appId={appId} uid={userId} status={steamStatus} />
             </React.Suspense>
             <section className="account-panel">
-              <h3>Export your data</h3>
+              <h3>AniLog backup</h3>
               <p className="text-sm text-gray-400">Download your anime, manga, visual novels, games, private notes, activity, profile, and display preferences.</p>
               <button type="button" className="anilog-control w-fit" onClick={handleExport} disabled={exporting} aria-busy={exporting}>
                 <DownloadIcon size={17} aria-hidden="true" />{exporting ? 'Preparing export…' : 'Export my data'}
               </button>
+              <RestoreBackup db={db} appId={appId} uid={userId} library={library}/>
             </section>
             <LibraryResetPanel db={db} userId={userId} username={username} onReset={() => {
               setActivityData([]);

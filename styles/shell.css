@@ -631,3 +631,13 @@ button[aria-busy=true]:disabled { cursor:progress; }
   select.anilog-control { appearance:auto; background-image:none; padding-inline-end:6px; }
   button[aria-pressed=true] { outline:2px solid Highlight; outline-offset:-3px; }
 }
+
+/* Imported names, notes and cover URLs must wrap inside the settings column. */
+.account-panel { grid-template-columns:minmax(0,1fr); overflow-wrap:anywhere; }
+.account-panel :is(details,fieldset,summary,select,input) { min-width:0; max-width:100%; }
+.account-panel input[type=file]::file-selector-button {
+  background:#ffffff0d; border:1px solid #ffffff20; color:inherit; border-radius:12px;
+  min-height:44px; padding:8px 12px; margin-right:10px; cursor:pointer;
+}
+.account-panel summary { padding-block:8px; }
+.account-panel :is(summary,button):focus-visible { outline:2px solid var(--scene-accent); outline-offset:-2px; }

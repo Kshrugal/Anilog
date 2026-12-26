@@ -2,15 +2,15 @@ import { trackingDay, progressLimit } from './tracking';
 import { deleteField, doc, runTransaction, type Firestore } from 'firebase/firestore';
 import { isGameId } from './profile';
 
-export type BulkAction = 'watching' | 'completed' | 'planned' | 'favorite' | 'hide';
+export type BulkAction = 'watching' | 'completed' | 'planned' | 'favorite' | 'unfavorite' | 'paused' | 'dropped' | 'hide';
 type Selection = { id: string; updatedAt?: unknown };
 const revision = (value: any) => value?.toMillis?.() ?? value ?? null;
 
 export function bulkPatch(action: BulkAction, game: boolean, current: Record<string, any>, now: Date) {
   const updatedAt = Math.max(now.getTime(), Number(revision(current.updatedAt) || 0) + 1);
-  if (action === 'favorite' && !game) return { favorite: true, updatedAt };
+  if ((action === 'favorite' || action === 'unfavorite') && !game) return { favorite: action==='favorite', updatedAt };
   if (action === 'hide' && game) return { hiddenFromStats: true, shareOnProfile: false, updatedAt };
-  if (action === 'favorite' || action === 'hide') throw new Error('Invalid selection');
+  if (action === 'favorite' || action === 'unfavorite' || action === 'hide') throw new Error('Invalid selection');
   const limit = action === 'completed' && !game ? progressLimit(current) : 0;
   return {
     ...(limit ? { watchedEpisodes: limit } : {}),

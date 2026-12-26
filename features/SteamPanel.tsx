@@ -12,10 +12,10 @@ import { nextSteamSync, restoreSteamConnection, steamPreferencesRef, keepSteamGa
 import { titleLinkPath } from '../services/title-links';
 import type { useSteamConnection } from './useSteamConnection';
 
-type Props = { libraryReady: boolean; libraryError: string; entries: Record<string, any>[]; db: Firestore; appId: string; uid: string; status: ReturnType<typeof useSteamConnection> };
+type Props = { onPending?:(count:number)=>void; libraryReady: boolean; libraryError: string; entries: Record<string, any>[]; db: Firestore; appId: string; uid: string; status: ReturnType<typeof useSteamConnection> };
 const actionClass = 'anilog-control w-fit';
 
-export function SteamPanel({ libraryReady, libraryError, entries, db, appId, uid, status }: Props) {
+export function SteamPanel({ onPending, libraryReady, libraryError, entries, db, appId, uid, status }: Props) {
   const [params, setParams] = useSearchParams();
   const callback = params.get('steam');
   const handled = useRef(false);
@@ -76,6 +76,11 @@ export function SteamPanel({ libraryReady, libraryError, entries, db, appId, uid
     for (const id of asGames) if (!review?.games.some(row=>row.appId===id && row.suggestedVnId) && !steamVisualNovelId(id, linked) && !choices.some(vn => vn.steamApp === id)) matches.delete(id);
     return matches;
   }, [candidates, choices, linked, asGames, review]);
+  useEffect(()=>{
+    if(!onPending) return;
+    const linkedIds=new Set(choices.filter(c=>c.steamId===linked?.steamId && c.override && linked?.novelLinks?.[c.steamApp]===c.id).map(c=>c.steamApp));
+    onPending(libraryReady && review ? review.games.filter(row=>suggestions.has(row.appId) && !linkedIds.has(row.appId)).length : 0);
+  },[onPending,libraryReady,linked,review,suggestions,choices]);
   const release = review?.games.find(row => row.appId === pair?.app);
   const selectedNovel = choices.find(item => item.id === pair?.vn);
   const creating = conversion && conversion.app === release?.appId && conversion.id === pair?.vn && !selectedNovel ? conversion : null;
@@ -313,7 +318,7 @@ export function SteamPanel({ libraryReady, libraryError, entries, db, appId, uid
         <h4 className="font-semibold">Review Steam import</h4>
         <button type="button" onClick={() => setLibrary(null)} className={actionClass} disabled={busy}>Close review</button>
       </div>
-      <section className="space-y-3 border-t border-white/10 pt-3" aria-label="Visual novel playtime">
+      <section id="steam-matches" className="space-y-3 border-t border-white/10 pt-3" aria-label="Visual novel playtime">
         <h4 className="font-semibold">Visual novel playtime</h4>
         <p className="text-xs text-gray-300">Choose one release per VN. Review a match to convert a previous game import or add a new VN. Suggestions stay out of game imports.</p>
         <p className="text-xs text-gray-400">Release matches from <a className="underline" href="https://vndb.org/">VNDB</a> under <a className="underline" href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL</a> · <a className="underline" href="/steam-vn-ids.json" download>Steam IDs</a> · <a className="underline" href="/steam-vn-aliases.json" download>Search index</a></p>

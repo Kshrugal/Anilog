@@ -189,7 +189,7 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
                   </select>
                 </label>
                 {!steam && <label className="grid gap-1.5 text-sm">Playtime (hours)
-                  <input type="number" min="0" max="100000" step="0.01" placeholder="0" className="anilog-control w-full" value={form.hours} onChange={event => update('hours', event.target.value)} />
+                  <input type="number" inputMode="decimal" min="0" max="100000" step="0.01" placeholder="0" className="anilog-control w-full" value={form.hours} onChange={event => update('hours', event.target.value)} />
                 </label>}
                 {steam && <div className="anilog-surface grid gap-2 rounded-xl p-3 text-sm sm:col-span-2">
                   <p className="text-gray-300">Steam {gameTime(steam.minutes)} · Total {gameTime(effectiveMinutes)}</p>
@@ -206,7 +206,7 @@ export function GameDetails({ game, db, appId, uid, username, shared, onClose, o
                       </select>
                     </label>
                     {steamMode !== 'steam' && <label className="grid gap-1.5">{steamMode === 'additional' ? 'Extra hours' : 'Manual total (hours)'}
-                      <input type="number" min="0" max="100000" step="0.01" placeholder="0" className="anilog-control w-full" value={form.hours} onChange={event => update('hours', event.target.value)} />
+                      <input type="number" inputMode="decimal" min="0" max="100000" step="0.01" placeholder="0" className="anilog-control w-full" value={form.hours} onChange={event => update('hours', event.target.value)} />
                     </label>}
                   </div>
                 </div>}

@@ -87,6 +87,20 @@ try {
   await allowed(saveOptions(...args, { seen: 5 }));
   assert.deepEqual(await readOptions(...args), { postGames: true, seen: 5 });
   await denied(readOptions(stranger.firestore(), 'demo-anilog', 'owner'));
+  const {restoreMissing}=await loadService('restore-library');
+  const recovery=Array.from({length:26},(_,n)=>({
+    id:n===25?'game:steam:125':'anilist:'+(10000+n),game:n===25,
+    data:{mediaType:n===25?'game':'anime',title:'Saved '+n,status:'planned',hiddenFromStats:true}
+  }));
+  let interrupted=false;
+  await assert.rejects(restoreMissing(...args,recovery,()=>{if(interrupted) throw new Error('Interrupted');},()=>{interrupted=true;}),/Interrupted/);
+  const first=doc(db,userPath+'/animeList/anilist:10000');
+  await allowed(updateDoc(first,{title:'More recent edit'}));
+  assert.equal(await restoreMissing(...args,recovery,()=>{},()=>{}),1);
+  assert.equal((await getDoc(first)).data().title,'More recent edit');
+  assert.equal((await getDoc(doc(db,gameJournal,'game:steam:125'))).data().hiddenFromStats,true);
+  assert.equal((await getDoc(doc(db,userPath+'/sharedGames/game:steam:125'))).exists(),false);
+  await denied(restoreMissing(stranger.firestore(),'demo-anilog','owner',recovery.slice(0,1),()=>{},()=>{}));
   const privateGame = doc(db, gameJournal, gameId);
   const publicGame = doc(db, projectionPath);
   await allowed(setDoc(publicGame, sharedGame));
@@ -106,6 +120,13 @@ try {
   await allowed(editGame('watching'));
   assert.equal((await getDoc(publicGame)).data().status, 'playing');
   assert.equal((await getDoc(publicGame)).data().completedAt, undefined);
+  const undoPause=await editGame('paused');
+  assert.equal((await getDoc(publicGame)).data().status,'paused');
+  assert.equal(await undoPause(),true);
+  assert.equal((await getDoc(publicGame)).data().status,'playing');
+  const undoDrop=await editGame('dropped');
+  assert.equal((await getDoc(privateGame)).data().status,'dropped');
+  assert.equal(await undoDrop(),true);
   await allowed(editGame('hide'));
   assert.equal((await getDoc(publicGame)).exists(), false);
   assert.equal((await getDoc(privateGame)).data().shareOnProfile, false);
