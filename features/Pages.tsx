@@ -976,12 +976,16 @@ function compareInteractionTime(a: QueryDocumentSnapshot, b: QueryDocumentSnapsh
         || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
-function SocialActions({ db, activityId, userId, username, readOnly, openUserProfile, initiallyOpen = false }) {
+function SocialActions({ db, activityId, userId, username, readOnly, openUserProfile, initiallyOpen = false, targetReply = "" }) {
     const [interactions, setInteractions] = useState<QueryDocumentSnapshot[]>([]);
     const [inView, setInView] = useState(false);
     const [showComments, setShowComments] = useState(initiallyOpen);
     const [loaded, setLoaded] = useState(false);
     const [replyError, setReplyError] = useState(false);
+    const [retry, setRetry] = useState(0);
+    const [jumpStatus, setJumpStatus] = useState('');
+    const replyTarget = useRef<HTMLLIElement>(null);
+    const jumped = useRef(false);
     const [olderReplies, setOlderReplies] = useState<QueryDocumentSnapshot[]>([]);
     const [olderStatus, setOlderStatus] = useState<'idle' | 'loading' | 'empty-page' | 'end' | 'error'>('idle');
     const olderCursor = useRef<QueryDocumentSnapshot | null>(null);
@@ -1029,6 +1033,8 @@ function SocialActions({ db, activityId, userId, username, readOnly, openUserPro
         const thread = query(collection(db, interactionPath), orderBy('timestamp', 'desc'), limit(recentInteractionLimit));
         return onSnapshot(thread, { includeMetadataChanges: true }, snapshot => {
             if (snapshot.metadata.fromCache) {
+                lastLivePage.current = [];
+                resetOlderReplies();
                 setInteractions([]);
                 setLoaded(false);
                 return;
@@ -1049,7 +1055,7 @@ function SocialActions({ db, activityId, userId, username, readOnly, openUserPro
             setReplyError(true);
             resetOlderReplies();
         });
-    }, [db, activityId, interactionPath, listen, resetOlderReplies]);
+    }, [db, activityId, interactionPath, listen, resetOlderReplies, retry]);
 
     async function loadOlderReplies() {
         const cursor = olderCursor.current || interactions.at(-1);
@@ -1086,6 +1092,31 @@ function SocialActions({ db, activityId, userId, username, readOnly, openUserPro
         : [];
     const replyPortraits = useCommunityPortraits(db, appId, showComments ? [...comments.map(comment => comment.data().userId), userId] : []);
     const capped = interactions.length === recentInteractionLimit;
+    const hasTarget = !!targetReply && comments.some(comment => comment.id === targetReply);
+    useEffect(() => {
+        if (!showComments || !loaded || !targetReply || jumped.current) return;
+        if (hasTarget && replyTarget.current) {
+            const target = replyTarget.current;
+            const frame = requestAnimationFrame(() => {
+                target.focus({preventScroll:true});
+                target.scrollIntoView({block:'center'});
+                jumped.current = true;
+                setJumpStatus('');
+            });
+            return () => cancelAnimationFrame(frame);
+        }
+        if (!capped) { setJumpStatus('missing'); return; }
+        // One authorized lookup for an older notification instead of scanning every reply page.
+        let active = true;
+        setJumpStatus('loading');
+        getDocFromServer(doc(db,interactionPath,targetReply)).then(snapshot=>{
+            if (!active) return;
+            if (!snapshot.exists() || snapshot.data().type !== 'comment') { setJumpStatus('missing'); return; }
+            setOlderReplies(previous => [...previous, snapshot]);
+        }).catch(() => { if (active) setJumpStatus('error'); });
+        return () => { active=false; };
+    },[db,interactionPath,targetReply,loaded,showComments,hasTarget,capped,retry]);
+
     const [olderLike, setOlderLike] = useState(false);
     const hasVisibleLike = likes.some(item => item.id === `like_${userId}`);
     useEffect(() => {
@@ -1124,8 +1155,11 @@ function SocialActions({ db, activityId, userId, username, readOnly, openUserPro
             </button>
         </div>
         {actionError && <p role="alert" className="mt-2 text-xs text-rose-200">{actionError}</p>}
+        {replyError && <p role="alert" className="text-xs text-rose-200">Reactions couldn’t load. <button className="underline" onClick={()=>setRetry(n=>n+1)}>Retry</button></p>}
         {showComments && <section aria-label="Activity replies" className="activity-replies mt-3 space-y-3 p-3 sm:p-4">
-            {replyError && <p role="alert" className="text-xs text-gray-400">Replies could not be loaded.</p>}
+            {!hasTarget && jumpStatus==='missing' && <p role="status" className="text-xs text-gray-400">This reply is no longer available.</p>}
+            {!hasTarget && jumpStatus==='error' && <button className="text-xs underline" onClick={()=>setRetry(n=>n+1)}>Retry opening this reply</button>}
+            {!hasTarget && jumpStatus==='loading' && <p role="status" className="text-xs text-gray-400">Finding this reply…</p>}
             {!replyError && !loaded && <p role="status" className="text-xs text-gray-400">Loading replies…</p>}
             {loaded && capped && olderStatus !== 'end' && <button type="button" disabled={olderStatus === 'loading'} onClick={loadOlderReplies} className="min-h-9 rounded px-2 text-xs font-semibold text-white/80 hover:bg-white/10 disabled:opacity-60">{olderStatus === 'loading' ? 'Loading older replies…' : 'Load older replies'}</button>}
             {olderStatus === 'error' && <p role="alert" className="text-xs text-rose-200">Older replies could not be loaded. Try again.</p>}
@@ -1134,7 +1168,8 @@ function SocialActions({ db, activityId, userId, username, readOnly, openUserPro
             {comments.length > 0 && <ol className="space-y-3">{comments.map(comment => {
                 const reply = comment.data();
                 const name = reply.username || 'AniLog member';
-                return <li key={comment.id} className="flex min-w-0 items-start gap-2.5">
+                return <li key={comment.id} ref={comment.id===targetReply?replyTarget:null} tabIndex={comment.id===targetReply?-1:undefined}
+                  data-social-target={comment.id===targetReply || undefined} className="flex min-w-0 items-start gap-2.5">
                     <CommunityAvatar name={name} portrait={replyPortraits[reply.userId]} />
                     <div className="activity-reply-bubble min-w-0 flex-1 rounded-xl px-3 py-2">
                         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
@@ -1166,18 +1201,34 @@ function SocialActions({ db, activityId, userId, username, readOnly, openUserPro
     </div>;
 }
 
-export function SocialPage({ library, db, userId, username, showToast, openUserProfile, readOnly = false }) {
+export function SocialPage({ library, db, userId, username, showToast, openUserProfile, readOnly = false, returnPoint = undefined, remember = undefined }) {
+    // Only navigation coordinates and filters survive a profile visit. Never cache a private feed.
+    const [initial] = useState(() => returnPoint && returnPoint.uid === userId ? returnPoint : null);
+    const restoring = useRef(initial && {...initial});
+    const [titlePosition, setTitlePosition] = useState<number | null>(null);
+    const showTitle = media => {
+        setTitlePosition(window.scrollY);
+        setSelectedTitle(media);
+    };
     const [feed, setFeed] = useState([]);
     const prefs = useSocialPreferences(userId);
-    const [filter,setFilter] = useState('All');
-    const filteredView = filter!=='All' || prefs.value.muted.length>0 || prefs.value.quiet.length>0;
+    const [filter,setFilter] = useState(initial?.filter || 'All');
+    const [medium,setMedium] = useState(initial?.medium || 'all');
+    const [feedError,setFeedError] = useState(false);
+    const [feedRetry,setFeedRetry] = useState(0);
+    const [postError,setPostError] = useState(false);
+    const filteredView = medium!=='all' || filter!=='All' || prefs.value.muted.length>0 || prefs.value.quiet.length>0;
     const [searchParams, setSearchParams] = useSearchParams();
     const requestedActivity = searchParams.get('activity') || '';
     const activityId = /^[^/]{1,128}$/.test(requestedActivity) ? requestedActivity : '';
+    const requestedReply = searchParams.get('reply') || '';
+    const targetReply = activityId && /^[\w-]{1,128}$/.test(requestedReply) ? requestedReply : '';
     const [focusedActivity, setFocusedActivity] = useState<{ id: string; item: any } | null>(null);
     const [selectedTitle, setSelectedTitle] = useState<ReturnType<typeof activityTitle>>(null);
     const [users, setUsers] = useState([]);
     const [friends, setFriends] = useState([]);
+    const [friendsReady,setFriendsReady] = useState(false);
+    const [friendsError,setFriendsError] = useState(false);
     const [searchQuery, setSearchQuery] = useState("");
     const [peopleStatus, setPeopleStatus] = useState('idle');
     const [view, setView] = useState("feed");
@@ -1205,25 +1256,27 @@ export function SocialPage({ library, db, userId, username, showToast, openUserP
         return onSnapshot(ref, { includeMetadataChanges: true }, snapshot => {
             setFocusedActivity(snapshot.metadata.fromCache ? null : { id: activityId, item: snapshot.exists() ? { ...snapshot.data(), id: snapshot.id } : null });
         }, () => setFocusedActivity({ id: activityId, item: null }));
-    }, [db, userId, readOnly, activityId]);
+    }, [db, userId, readOnly, activityId, feedRetry]);
 
     useEffect(() => {
         if (!db || !userId || readOnly) return;
         const unsubscribe = onSnapshot(doc(db, `artifacts/${appId}/public/data/users/${userId}`), snapshot => {
+            setFriendsError(false);
             setFriends(followingPeople(snapshot.data()));
-        });
+            setFriendsReady(true);
+        }, () => { setFriendsError(true); setFriends([]); setFriendsReady(true); });
         return () => unsubscribe();
-    }, [db, userId, readOnly]);
+    }, [db, userId, readOnly, feedRetry]);
 
     useEffect(() => {
-        if (!db || !userId || readOnly || view !== 'feed' || activityId) return;
-        setFeed([]); setFeedStatus('loading'); setHistoryStatus('end');
+        if (!db || !userId || readOnly || !friendsReady || view !== 'feed' || activityId) return;
+        setFeedError(false); setFeed([]); setFeedStatus('loading'); setHistoryStatus('end');
         const subscription = subscribeCommunityActivity(db, appId, userId, JSON.parse(authorKey), 32, items => {
             setFeed(items); setFeedStatus('ready');
-        }, () => setFeedStatus('error'), setHistoryStatus);
+        }, () => { setFeedError(true); setFeedStatus('ready'); }, setHistoryStatus);
         feedHistory.current = subscription;
         return () => { feedHistory.current = null; subscription(); };
-    }, [db, userId, readOnly, view, authorKey, activityId]);
+    }, [db, userId, readOnly, view, friendsReady, authorKey, activityId, feedRetry]);
 
     useEffect(() => {
         setUsers([]);
@@ -1243,6 +1296,7 @@ export function SocialPage({ library, db, userId, username, showToast, openUserP
         const linkedMedia = composerType === 'review' ? reviewLibrary.find(item => String(item.kitsuId || item.id) === reviewTitle) : null;
         const linkedMediaId = linkedMedia ? mediaFollowingId(linkedMedia) : '';
         if (composerType === 'review' && !linkedMediaId) { showToast('Choose a title from your library.', 'error'); return; }
+        setPostError(false);
         setPosting(true);
         try {
             const activity = collection(db, `artifacts/${appId}/public/data/activity`);
@@ -1257,7 +1311,7 @@ export function SocialPage({ library, db, userId, username, showToast, openUserP
             });
             setPostText(''); setReviewQuery(''); setReviewTitle(''); setReviewScore(0); setSpoiler(false);
             showToast(composerType === 'review' ? 'Review published!' : 'Post published!', 'success');
-        } catch (error) { console.error(error); showToast('Could not publish.', 'error'); }
+        } catch { setPostError(true); }
         setPosting(false);
     };
 
@@ -1267,14 +1321,77 @@ export function SocialPage({ library, db, userId, username, showToast, openUserP
     });
     const focusedItem = focusedActivity?.id === activityId ? focusedActivity.item : null;
     const visibleFeed = useMemo(()=>activityId ? (focusedItem ? [focusedItem] : []) : feed.filter(item=>{
+      if (medium !== 'all') {
+        const media = activityTitle(item);
+        if (!media || profileMediaType(media) !== medium) return false;
+      }
       if (item.userId!==userId && muted(item,prefs.value)) return false;
-      if (filter==='Ratings') return item.userId!==userId && (item.type==='rate'||item.reviewScore>0||item.sessionRating);
+      if (filter==='Ratings') return (item.type==='rate'||item.reviewScore>0||item.sessionRating);
       if (filter==='Reviews') return item.type==='micro_review';
       if (filter==='Posts') return ['text_post','micro_review','note'].includes(item.type);
-      if (filter==='Saved') return prefs.value.saved.some(x=>x.id===item.id);
+      if (filter==='Saved') return prefs.value.saved.some(x=>x.id===item.id ||
+        item.progressUpdates?.some(update=>update.id===x.id) || item.sessionThreads?.some(thread=>thread.id===x.id));
       if (filter==='Watching') {const topic=topicFor(item); return prefs.value.watching.some(x=>x.id===topic?.id);}
       return true;
-    }),[activityId,focusedItem,feed,userId,prefs.value,filter]);
+    }),[activityId,focusedItem,feed,userId,prefs.value,filter,medium]);
+    const visitProfile = (person, id:string) => {
+        if (remember && !activityId) {
+            const row = document.getElementById('social-'+id);
+            remember({uid:userId, id, top:row?.getBoundingClientRect().top || 0,
+                y:window.scrollY, medium, filter, pages:Math.ceil(Math.max(0,feed.length-32)/25)});
+        }
+        openUserProfile(person);
+    };
+    useEffect(() => {
+        remember?.(null);
+        const cancel = () => { restoring.current=null; };
+        window.addEventListener('wheel',cancel);
+        window.addEventListener('touchstart',cancel);
+        window.addEventListener('pointerdown',cancel);
+        return () => {
+            window.removeEventListener('wheel',cancel);
+            window.removeEventListener('touchstart',cancel);
+            window.removeEventListener('pointerdown',cancel);
+        };
+    }, [remember]);
+    useEffect(() => {
+        if (selectedTitle) return;
+        if (titlePosition !== null) {
+            window.scrollTo(0,titlePosition);
+            setTitlePosition(null);
+            return;
+        }
+    },[selectedTitle,titlePosition]);
+    useEffect(() => {
+        if (activityId) {
+            restoring.current = null;
+            const focusCard = document.getElementById("social-"+activityId);
+            if (focusCard) {
+                focusCard.focus({preventScroll:true});
+                focusCard.scrollIntoView({block:'center'});
+            }
+            return;
+        }
+    },[activityId,focusedItem?.id,targetReply]);
+    useEffect(() => {
+        if (!restoring.current || feedStatus !== 'ready' || !prefs.ready || historyStatus === 'loading') return;
+        const timer = window.setTimeout(() => {
+            const point = restoring.current;
+            if (!point) return;
+            const anchor = document.getElementById('social-'+point.id);
+            if (!anchor && historyStatus==='idle' && point.pages>0) {
+                point.pages--;
+                void feedHistory.current?.loadMore();
+                return;
+            }
+            restoring.current = null;
+            if (anchor) {
+                anchor.scrollIntoView({block:'start'});
+                window.scrollBy(0,anchor.getBoundingClientRect().top-point.top);
+            } else window.scrollTo(0,point.y);
+        },120);
+        return () => window.clearTimeout(timer);
+    },[visibleFeed,feedStatus,historyStatus,prefs.ready]);
     // Never walk the whole history to fill a sparse filter or a muted page.
     const manualHistory = filteredView && visibleFeed.length < 8;
     useEffect(() => {
@@ -1296,33 +1413,38 @@ export function SocialPage({ library, db, userId, username, showToast, openUserP
                 {[['feed', 'Activity'], ...(!readOnly ? [['friends', 'Following']] : []), ['search', 'Find people']].map(([id, label]) => <button type="button" key={id} aria-pressed={view === id} onClick={() => { if (activityId) setSearchParams({}, { replace: true }); setView(id); }} className={`border-b-2 px-3 py-3 text-sm font-semibold ${view === id ? 'border-white text-white' : 'border-transparent text-gray-400 hover:text-white'}`}>{label}{id === 'friends' && <span className="ml-2 text-xs opacity-60">{friends.length}</span>}</button>)}
             </nav>
 
+            {friendsError && !activityId && <p role="alert" className="text-sm text-amber-200">Following couldn’t load. <button className="underline" onClick={()=>setFeedRetry(n=>n+1)}>Retry</button></p>}
             {view === 'feed' && (
                 <div className="space-y-4">
                     {activityId && <button type="button" onClick={() => setSearchParams({}, { replace: true })} className={`rounded-md px-2 py-1 text-sm font-semibold hover:underline ${theme.accentText}`}>Back to activity feed</button>}
-                    {!readOnly && !activityId && <div className="anilog-surface rounded-2xl p-5">
+                    {!readOnly && !activityId && <fieldset disabled={posting} className="anilog-surface min-w-0 rounded-2xl p-5">
                         <p className="mb-3 text-xs text-gray-400">Followers can see new tracking updates, posts, and reviews. Personal notes are private.</p>
                         <div className="mb-4 flex gap-2">{[{ id: 'post', label: 'Post' }, { id: 'review', label: 'Micro-review' }].map(option => <button key={option.id} onClick={() => setComposerType(option.id)} className={`rounded-xl px-4 py-2 text-xs font-black ${composerType === option.id ? 'bg-white text-black' : 'bg-white/5 text-gray-500'}`}>{option.label}</button>)}</div>
                         {composerType === 'review' && <div className="mb-3 grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
                           <input className="anilog-control w-full sm:col-span-2" type="search" aria-label="Filter review titles" placeholder="Search your library…" value={reviewQuery} onChange={e=>{setReviewQuery(e.target.value);setReviewTitle('');}}/>
                           <select aria-label="Review title" value={reviewTitle} onChange={event => setReviewTitle(event.target.value)} className="anilog-control min-w-0 w-full"><option value="">Choose from your library…</option>{reviewLibrary.filter(item=>String(item.title).toLocaleLowerCase().includes(reviewQuery.trim().toLocaleLowerCase())).map(item => <option key={item.id} value={String(item.kitsuId || item.id)}>{item.mediaType === 'vn' ? 'VN · ' : item.mediaType === 'manga' ? 'Manga · ' : ''}{item.title}</option>)}</select><select aria-label="Review score" value={reviewScore} onChange={event => setReviewScore(Number(event.target.value))} className="anilog-control"><option value="0">No score</option>{reviewScores.map(value => <option key={value} value={value}>{value}/10</option>)}</select></div>}
-                        <textarea value={postText} onChange={event => setPostText(event.target.value)} maxLength={composerType === 'review' ? 1000 : 500} placeholder={composerType === 'review' ? 'Your spoiler-free quick take…' : 'Share what you are watching or thinking…'} className="h-24 w-full resize-none rounded-xl border border-white/10 bg-black/30 p-4 text-sm text-white placeholder-gray-600" />
+                        {postError && <p role="alert" className="mb-2 text-sm text-rose-200">Couldn’t publish. Your draft is still here. Try again when connected.</p>}
+                        <textarea disabled={posting} value={postText} onChange={event => setPostText(event.target.value)} maxLength={composerType === 'review' ? 1000 : 500} placeholder={composerType === 'review' ? 'Your spoiler-free quick take…' : 'Share what you are watching or thinking…'} className="h-24 w-full resize-none rounded-xl border border-white/10 bg-black/30 p-4 text-sm text-white placeholder-gray-600" />
                         <div className="mt-3 flex items-center gap-3"><label className="flex items-center gap-2 text-[10px] font-bold text-gray-500"><input type="checkbox" checked={spoiler} onChange={event => setSpoiler(event.target.checked)} className="accent-red-500" /> Contains spoilers</label><span className="ml-auto text-[10px] text-gray-600">{postText.length}/{composerType === 'review' ? 1000 : 500}</span><button onClick={publishPost} disabled={!postText.trim() || posting || postText.length>(composerType==='review'?1000:500) || (composerType === 'review' && !reviewTitle)} className={`rounded-xl px-5 py-2 text-xs font-black text-white disabled:opacity-40 ${theme.button}`}>{posting ? 'Publishing…' : 'Publish'}</button></div>
-                    </div>}
-                    {!activityId && <FeedControls prefs={prefs} filter={filter} setFilter={setFilter} openSaved={id=>setSearchParams({activity:id})}/>}
+                    </fieldset>}
+                    {!activityId && <FeedControls medium={medium} setMedium={setMedium} prefs={prefs} filter={filter} setFilter={setFilter} openSaved={id=>setSearchParams({activity:id})}/>}
                     {!activityId && feed.length>0 && !visibleFeed.length && <p role="status" className="text-sm text-gray-400">No matches in loaded activity. Try another filter or load older posts.</p>}
                     {visibleFeed.map(item => {
                         const media = activityTitle(item);
-                        const openTitle = media ? () => setSelectedTitle(media) : undefined;
+                        const openTitle = media ? () => showTitle(media) : undefined;
                         return (
                             <div
                                 style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 140px' }}
-                                key={activityId ? `focused-${item.id}` : item.id}
+                                tabIndex={activityId ? -1 : undefined}
+                                id={'social-'+item.id}
+                                data-social-target={!!activityId && !targetReply || undefined}
+                                key={activityId ? `focused-${item.id}-${targetReply}` : item.id}
                                 className="bg-white/[0.035] border border-white/10 p-4 rounded-lg flex gap-3 items-start hover:bg-white/5 transition-colors group"
                             >
                                 <CommunityAvatar name={item.username} portrait={portraits[item.userId]} />
                                 <div className="min-w-0 flex-grow break-words">
                                     <p className="text-gray-300 text-sm leading-relaxed">
-                                        <button type="button" className="font-semibold text-white hover:underline" onClick={() => openUserProfile({ uid: item.userId, username: item.username })}>{item.username || 'AniLog member'}</button>{' '}
+                                        <button type="button" className="font-semibold text-white hover:underline" onClick={() => visitProfile({ uid: item.userId, username: item.username },item.id)}>{item.username || 'AniLog member'}</button>{' '}
                                         <span className="opacity-60 mr-1">{item.context}</span>{' '}
                                         <ActivityMediaBadge mediaId={media?.kitsuId} />
                                         {openTitle && item.animeTitle ? (
@@ -1337,19 +1459,19 @@ export function SocialPage({ library, db, userId, username, showToast, openUserP
                                       <ActivityTime timestamp={item.timestamp} />
                                       {!readOnly && <PostTools item={item} prefs={prefs} own={item.userId===userId}/>}
                                     </div>
-                                    <SocialActions db={db} activityId={item.id} userId={userId} username={username} readOnly={readOnly} openUserProfile={openUserProfile} initiallyOpen={Boolean(activityId)} />
+                                    <SocialActions db={db} activityId={item.id} userId={userId} username={username} readOnly={readOnly} openUserProfile={person=>visitProfile(person,item.id)} targetReply={targetReply} initiallyOpen={Boolean(activityId)} />
                                     {item.sessionThreads && <details className="mt-2 text-xs text-gray-400">
                                       <summary>Other updates in this session</summary>
                                       {item.sessionThreads.map(thread=><div key={thread.id} className="mt-2 border-l border-white/10 pl-3">
                                         <p>{thread.context} {thread.animeTitle}</p>
-                                        <SocialActions db={db} activityId={thread.id} userId={userId} username={username} readOnly={readOnly} openUserProfile={openUserProfile}/>
+                                        <SocialActions db={db} activityId={thread.id} userId={userId} username={username} readOnly={readOnly} openUserProfile={person=>visitProfile(person,item.id)}/>
                                       </div>)}
                                     </details>}
                                     {item.progressUpdates && <details className="mt-2 text-xs text-gray-400">
                                         <summary className="cursor-pointer hover:text-white">{item.progressKind === 'game' ? 'Individual playtime updates' : item.progressKind === 'reading' ? 'Individual reading updates' : item.progressKind === 'chapter' ? 'Individual chapter updates' : 'Individual episode activity'}</summary>
                                         {item.progressUpdates.slice(1).map(update => <div key={update.id} className="mt-2 border-l border-white/10 pl-3">
                                             <p>{item.progressKind === 'game' ? `${gameTime(update.value)} played` : item.progressKind === 'reading' ? `${update.value}% read` : item.progressKind === 'chapter' ? (update.start < update.value ? `Chapters ${update.start}–${update.value}` : `Chapter ${update.value}`) : `Episode ${update.value}`}</p>
-                                            <SocialActions db={db} activityId={update.id} userId={userId} username={username} readOnly={readOnly} openUserProfile={openUserProfile} />
+                                            <SocialActions db={db} activityId={update.id} userId={userId} username={username} readOnly={readOnly} openUserProfile={person=>visitProfile(person,item.id)} />
                                         </div>)}
                                     </details>}
                                 </div>
@@ -1362,8 +1484,8 @@ export function SocialPage({ library, db, userId, username, showToast, openUserP
                         );
                     })}
                     {(activityId ? focusedActivity?.id !== activityId : feedStatus === 'loading') && <p role="status" className="py-8 text-sm text-gray-400">Loading activity…</p>}
-                    {(activityId ? focusedActivity?.id === activityId && !focusedItem : feedStatus === 'error') && <p role="alert" className="py-8 text-sm text-gray-400">Activity could not be loaded.</p>}
-                    {!activityId && feedStatus === 'ready' && !feed.length && <div className="text-center py-20 text-gray-500 font-medium">No recent activity from you or the people you follow.</div>}
+                    {(activityId ? focusedActivity?.id === activityId && !focusedItem : feedError) && <p role="alert" className="py-8 text-sm text-gray-400">Activity is unavailable. <button className="underline" onClick={()=>setFeedRetry(n=>n+1)}>Retry</button></p>}
+                    {!activityId && !feedError && !friendsError && feedStatus === 'ready' && !feed.length && <div className="text-center py-20 text-gray-500 font-medium">No recent activity from you or the people you follow.</div>}
                     {!activityId && feed.length > 0 && <div ref={feedEnd} className="flex justify-center py-6">
                         {historyStatus === 'end' ? <p className="text-xs text-gray-400">You’ve reached the start of the feed.</p>
                             : historyStatus === 'loading' ? <p role="status" className="text-sm text-gray-300">Loading older activity…</p>

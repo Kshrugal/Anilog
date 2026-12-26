@@ -302,3 +302,148 @@ console.log('Bounded Home queries, progressive grouping and authorization change
   assert.equal(thread.at(-1).length,4);
   stopHome();
 }
+
+// Notifications keep each comment addressable and group likes by post and distinct actor.
+{
+  const group = runInNewContext(await tsSource('follows')+'\ngroupReactions');
+  const like = (name,activityId='A') => ({kind:'like',activityId,userId:name,username:name});
+  const reply = id => ({...like('Kai'),kind:'comment',interactionId:id});
+  const grouped = group([like('Ari'),reply('new'),like('Kai'),like('Ari'),like('Ren'),like('Kai','B'),reply('old'),{direction:'incoming'}]);
+  assert.deepEqual(Array.from(grouped,n=>n.interactionId || n.label),['Ari, Kai and 1 other','new','Kai','old']);
+  const gameActivity=runInNewContext(await tsSource('game-library')+'\ngameActivity');
+  const done={status:'completed',playtimeMinutes:100};
+  assert.equal(gameActivity(null,done).context,'completed');
+  assert.equal(gameActivity({...done,status:'playing',playtimeMinutes:80},done).context,'completed');
+  assert.equal(gameActivity(done,done),null);
+}
+
+// Simulate tab events, disabled categories, late callbacks and an account switch.
+{
+  const source = await readFile(new URL('../features/useFollowInbox.ts',import.meta.url),'utf8');
+  let state,activeKey,receive,storage;
+  const seen=new Map(), effects=[];
+  const inbox=runInNewContext(ts.transpile(source.replace(/^import .*\n/gm,'').replace(/^export /gm,''),{target:ts.ScriptTarget.ES2022})+'\nuseFollowInbox',{
+    useSocialPreferences:()=>({ready:true,value:{disabled:['like'],muted:[{id:'muted'}]}}),
+    useState:()=>[state,v=>{state=typeof v==='function'?v(state):v;}],
+    useEffect:fn=>effects.push(fn),
+    subscribeFollowNotices:(_db,_app,uid,next)=>{activeKey=uid;receive=next;return ()=>{};},
+    localStorage:{getItem:key=>seen.get(key),setItem:(key,v)=>seen.set(key,v)},
+    window:{addEventListener:(_,fn)=>{storage=fn;},removeEventListener:()=>{storage=null;}},
+  });
+  const render=(uid,open=false)=>{effects.length=0;return inbox({},'demo',uid,open);};
+  render('me');
+  const stop=effects[0]();
+  const old=receive;
+  const notice={direction:'incoming',kind:'comment',timestamp:{seconds:4},userId:'friend'};
+  receive([{...notice,kind:'like'},{...notice,userId:'muted'},notice]);
+  assert.equal(render('me').notices.length,1);
+  assert.ok(render('me').unread);
+  storage({key:'anilog_follow_notices_seen_demo_other',newValue:'6000'});
+  assert.ok(render('me').unread);
+  storage({key:'anilog_follow_notices_seen_demo_me',newValue:'4000'});
+  assert.equal(render('me').unread,false);
+  receive([{...notice,timestamp:{seconds:7}}]);
+  render('me',true);
+  effects[1]();
+  assert.equal(seen.get('anilog_follow_notices_seen_demo_me'),'7000');
+  stop();
+  assert.equal(storage,null);
+  assert.equal(render('other').notices.length,0);
+  const stopOther=effects[0]();
+  old([notice]);
+  assert.equal(activeKey,'other');
+  assert.equal(render('other').notices.length,0);
+  receive([notice]);
+  assert.ok(render('other').unread);
+  stopOther();
+}
+
+// One unavailable author must not advance the successful author's cursor on retry.
+{
+  const history=[], status=[], requests=[];
+  const first=listeners.length;
+  const close=service.subscribeCommunityActivity({},'demo','me',['A','B'],25,rows=>history.push(rows),assert.fail,value=>status.push(value));
+  listeners[first].callback(profile([]));
+  listeners[first+1].callback(profile([]));
+  const page=(name,start)=>Array.from({length:25},(_,i)=>snapshot(name+String(i+start).padStart(3,'0'),500-start-i,0));
+  listeners[first+2].callback(live(...page('A',0)));
+  listeners[first+3].callback(live(...page('B',0)));
+  let fail=true;
+  readHistory=async request=>{
+    const id=request.find(c=>c.after).after.id;
+    requests.push(id);
+    if (id.startsWith('B') && fail) throw new Error('offline');
+    return {docs:page(id[0],25)};
+  };
+  await close.loadMore();
+  if (status.at(-1)!=='error') await close.loadMore();
+  assert.equal(status.at(-1),'error');
+  fail=false;
+  const before=requests.length;
+  await close.loadMore();
+  assert.deepEqual(requests.slice(before),['B024']);
+  assert.equal(history.at(-1).length,new Set(history.at(-1).map(r=>r.id)).size);
+  close();
+}
+console.log('Grouped notifications, cross-tab reads, account switches, completion and pagination retries passed.');
+
+// Exercise the actual page callbacks without a network, credentials or persisted content.
+{
+  const viewSource=await readFile(new URL('../features/Pages.tsx',import.meta.url),'utf8');
+  const ast=ts.createSourceFile('Pages.tsx',viewSource,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+  const body=name=>ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name).body.statements;
+  const social=body('SocialPage');
+  const evaluate=(expression,bindings)=>runInNewContext(ts.transpile('('+expression.getText(ast)+')',{target:ts.ScriptTarget.ES2022}),bindings);
+  const initializer=name=>social.filter(ts.isVariableStatement).flatMap(n=>[...n.declarationList.declarations]).find(n=>n.name.getText(ast)===name).initializer;
+  const visible=initializer('visibleFeed').arguments[0];
+  const feed=['v10','manga:7','anilist:9','game:steam:123',''].map((animeKitsuId,i)=>({id:String(i),userId:'me',animeKitsuId}));
+  feed[0].sessionThreads=[{id:'saved'}];
+  feed[1].progressUpdates=[{id:'chapter'}];
+  const settings={activityId:'',feed,filter:'All',medium:'all',userId:'me',activityTitle:detail.activityTitle,
+    profileMediaType:runInNewContext(await tsSource('profile')+'\nprofileMediaType'),
+    prefs:{value:{saved:[{id:'saved'},{id:'chapter'}]}}};
+  for (const [index,medium] of ['vn','manga','anime','game'].entries()) {
+    assert.deepEqual(evaluate(visible,{...settings,medium})(),[feed[index]]);
+  }
+  assert.deepEqual(evaluate(visible,{...settings,filter:'Saved'})(),feed.slice(0,2));
+  assert.deepEqual(evaluate(visible,{...settings,filter:'Saved',medium:'manga'})(),[feed[1]]);
+  assert.equal(evaluate(visible,{...settings,activityId:'2',focusedItem:feed[2],medium:'vn'})()[0],feed[2]);
+  let position;
+  evaluate(initializer('visitProfile'),{...settings,window:{scrollY:400},document:{getElementById:()=>({getBoundingClientRect:()=>({top:55})})},
+    remember:point=>{position=point;},openUserProfile:()=>{}})({uid:'friend'},'1');
+  assert.equal(position.top,55);
+  assert.equal(position.y,400);
+  assert.equal(position.uid,'me');
+  assert.ok(!('feed' in position));
+
+  const jump=body('SocialActions').find(node=>ts.isExpressionStatement(node)&&node.getText(ast).includes('if (!showComments || !loaded || !targetReply')).expression.arguments[0];
+  let status,reads=0,older=[],focused=false;
+  const row={id:'older',exists:()=>true,data:()=>({type:'comment'})};
+  const context={showComments:true,loaded:true,targetReply:'older',jumped:{current:false},hasTarget:false,capped:true,
+    db:{},interactionPath:'thread',doc:(_db,path,id)=>path+'/'+id,
+    getDocFromServer:async path=>{reads++;assert.equal(path,'thread/older');return row;},
+    setJumpStatus:value=>{status=value;},setOlderReplies:fn=>{older=fn(older);}};
+  const flush=()=>new Promise(done=>setImmediate(done));
+  evaluate(jump,{...context,capped:false})();
+  assert.equal(status,'missing');
+  assert.equal(reads,0);
+  evaluate(jump,context)();
+  await flush();
+  assert.equal(older[0],row);
+  assert.equal(reads,1);
+  evaluate(jump,{...context,getDocFromServer:async()=>({exists:()=>false})})();
+  await flush();
+  assert.equal(status,'missing');
+  evaluate(jump,{...context,getDocFromServer:async()=>{throw Error('offline');}})();
+  await flush();
+  assert.equal(status,'error');
+  const cancel=evaluate(jump,context)();
+  cancel();
+  await flush();
+  assert.equal(older.length,1);
+  evaluate(jump,{...context,hasTarget:true,requestAnimationFrame:fn=>fn(),
+    replyTarget:{current:{focus(){focused=true;},scrollIntoView({block}){assert.equal(block,'center');}}}})();
+  assert.ok(focused);
+  assert.equal(status,'');
+}
+console.log('Medium filters, saved threads, profile return coordinates and reply jumps passed.');

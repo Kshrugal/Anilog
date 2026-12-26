@@ -130,9 +130,9 @@ export function subscribeCommunityActivity(db: Firestore, appId: string, viewerI
   let groupedItems: any[] = [];
   let stopped = false;
   let loading = false;
-  let historyError = false;
+  const failedPages = new Set<string>();
   const reportHistory = () => {
-    if (!stopped) onHistory?.(loading ? 'loading' : historyError ? 'error' : pages.size || groupedItems.length > visibleCount ? 'idle' : 'end');
+    if (!stopped) onHistory?.(loading ? 'loading' : failedPages.size ? 'error' : pages.size || groupedItems.length > visibleCount ? 'idle' : 'end');
   };
   // Backfill only streams that can fill a gap or extend a visible session.
   // Each preview stays within the previous per-author query ceiling.
@@ -159,7 +159,7 @@ export function subscribeCommunityActivity(db: Firestore, appId: string, viewerI
         if (!readers.length) break;
         await Promise.all(readers.map(([, page]) => page.load()));
         if (!stopped) publish();
-        if (historyError) break;
+        if (failedPages.size) break;
       }
     } finally { loading = false; }
   }
@@ -182,6 +182,7 @@ export function subscribeCommunityActivity(db: Firestore, appId: string, viewerI
     const toItem = (entry: QueryDocumentSnapshot) => ({ ...entry.data(), id: entry.id });
     function clearAuthor() {
       historyEpoch++;
+      failedPages.delete(authorId);
       pages.delete(authorId);
       const hadHistory = history.delete(authorId);
       cursor = undefined;
@@ -205,6 +206,7 @@ export function subscribeCommunityActivity(db: Firestore, appId: string, viewerI
       const liveLimit = preview ? 6 : Math.max(count, own ? 100 : 25);
       const budget = own ? 100 : 25;
       async function loadPage() {
+        if (stopped || generation !== currentGeneration) return;
         const after = cursor || live.at(-1);
         if (!after) return;
         const epoch = historyEpoch;
@@ -213,8 +215,10 @@ export function subscribeCommunityActivity(db: Firestore, appId: string, viewerI
           if (size <= 0) { exhausted = true; pages.delete(authorId); return; }
           const page = await getDocsFromServer(query(ref, ...constraints, startAfter(after), limit(size)));
           if (generation !== currentGeneration || epoch !== historyEpoch || stopped) return;
+          failedPages.delete(authorId);
           const items = history.get(authorId) || new Map();
-          for (const entry of page.docs) items.set(entry.id, toItem(entry));
+          const liveIds = new Set(live.map(entry => entry.id));
+          for (const entry of page.docs) if (!liveIds.has(entry.id)) items.set(entry.id, toItem(entry));
           history.set(authorId, items);
           cursor = page.docs.at(-1) || after;
           exhausted = page.docs.length < size || (preview && items.size + liveLimit >= budget);
@@ -224,7 +228,7 @@ export function subscribeCommunityActivity(db: Firestore, appId: string, viewerI
           if (error.code === 'permission-denied') {
             clearAuthor();
             if (nextScope === 'mutual') listen('followers');
-          } else historyError = true;
+          } else failedPages.add(authorId);
         }
       }
       stopActivity = onSnapshot(
@@ -240,10 +244,22 @@ export function subscribeCommunityActivity(db: Firestore, appId: string, viewerI
           if (onHistory || preview) {
             const oldest = snapshot.docs.at(-1);
             const currentIds = new Set(snapshot.docs.map(entry => entry.id));
+            // A reconnect can replace the entire live window. The former cursor
+            // would jump straight over the gap. Resume from the new live edge.
+            const disconnected = live.length > 0 && !live.some(doc => currentIds.has(doc.id));
+            if (disconnected || snapshot.docs.length < liveLimit) {
+              history.delete(authorId);
+              cursor = undefined;
+              exhausted = false;
+              failedPages.delete(authorId);
+              historyEpoch++;
+              live = [];
+            }
             const archived = history.get(authorId) || new Map();
+            for (const id of currentIds) archived.delete(id);
             for (const entry of live) {
-              if (currentIds.has(entry.id)) archived.delete(entry.id);
-              else if (snapshot.docs.length === liveLimit && oldest
+              if (currentIds.has(entry.id)) continue;
+              if (snapshot.docs.length === liveLimit && oldest
                 && (own ? compareActivity(toItem(entry), toItem(oldest)) > 0 : entry.id > oldest.id)) archived.set(entry.id, toItem(entry));
               else archived.delete(entry.id);
             }
@@ -289,13 +305,15 @@ export function subscribeCommunityActivity(db: Firestore, appId: string, viewerI
     async loadMore() {
       if (loading || stopped || (!pages.size && groupedItems.length <= visibleCount)) return;
       loading = true;
-      if (!historyError) visibleCount += 25;
-      historyError = false;
+      const retrying = failedPages.size > 0;
+      if (!retrying) visibleCount += 25;
       reportHistory();
       const threshold = groupedItems[visibleCount - 1];
-      const readers = [...pages.values()].filter(page => !threshold || compareActivity(page.boundary(), threshold) < 0);
+      const readers = [...pages.entries()].filter(([author,page]) => retrying
+        ? failedPages.has(author)
+        : !threshold || compareActivity(page.boundary(), threshold) < 0);
       for (let offset = 0; offset < readers.length && !stopped; offset += 8) {
-        await Promise.all(readers.slice(offset, offset + 8).map(page => page.load()));
+        await Promise.all(readers.slice(offset, offset + 8).map(([author,page]) => pages.get(author) === page ? page.load() : undefined));
       }
       loading = false;
       if (!stopped) { publish(); reportHistory(); }

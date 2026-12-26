@@ -52,6 +52,7 @@ export async function loadGameLog(db: Firestore, appId: string, uid: string, id:
 }
 
 export function gameActivity(previous: GameLog | null, next: GameLog) {
+  if (!previous && next.status === 'completed') return { type: 'add', context: 'completed' };
   if (!previous) return { type: 'add', context: `added ${next.status === 'planned' ? 'to planned games' : 'to their games'}` };
   if (next.status === 'completed' && previous.status !== 'completed') return { type: 'status_change', context: 'completed' };
   const addedMinutes = next.playtimeMinutes - previous.playtimeMinutes;

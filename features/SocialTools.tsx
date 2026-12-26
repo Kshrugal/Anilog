@@ -3,10 +3,17 @@ import { deleteDoc, updateDoc, type QueryDocumentSnapshot } from 'firebase/fires
 import { topicFor, type useSocialPreferences } from './useSocialPreferences';
 
 type Controls = ReturnType<typeof useSocialPreferences>;
-export function FeedControls({prefs,filter,setFilter,openSaved}:{openSaved:(id:string)=>void;prefs:Controls;filter:string;setFilter:(key:string)=>void}) {
+export function FeedControls({prefs,filter,setFilter,medium,setMedium,openSaved}:{medium:string;setMedium:(value:string)=>void;openSaved:(id:string)=>void;prefs:Controls;filter:string;setFilter:(key:string)=>void}) {
   return <section className="anilog-surface social-tools">
     <div className="social-chips" role="group" aria-label="Filter community">
       {['All','Ratings','Reviews','Posts','Watching','Saved'].map(id=><button key={id} aria-pressed={id===filter} onClick={()=>setFilter(id)}>{id==='Watching'?'Tracked series':id}</button>)}
+      <select className="anilog-control feed-medium" aria-label="Filter activity by medium" value={medium} onChange={event=>setMedium(event.target.value)}>
+        <option value="all">All media</option>
+        <option value="anime">Anime</option>
+        <option value="manga">Manga</option>
+        <option value="vn">Visual novels</option>
+        <option value="game">Games</option>
+      </select>
     </div>
     {filter==='Saved' && <div className="social-chips">{prefs.value.saved.map(x=><button key={x.id} onClick={()=>openSaved(x.id)}>{x.label} ↗</button>)}</div>}
     <details>

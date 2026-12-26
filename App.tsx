@@ -35,7 +35,7 @@ import { activityTitle } from './services/media-following';
 import { ActivityMediaBadge } from './features/ActivityMediaBadge';
 import { ReleaseNotes } from './features/ReleaseNotes';
 import { ActivityTime } from './features/ActivityTime';
-import { setFollowing, type FollowNotice } from './services/follows';
+import { groupReactions, setFollowing, type FollowNotice } from './services/follows';
 import { useFollowInbox } from './features/useFollowInbox';
 import { usernameSearchKey } from './services/people-search';
 import { CommunityAvatar, useCommunityPortraits } from './features/CommunityIdentity';
@@ -1144,7 +1144,7 @@ function NotificationCenter({ preferences, db, userId, onClose, setPage, openUse
 
   const visible = items.filter(item=>!muted(item,preferences.value));
   const portraits = useCommunityPortraits(db, appId, [...notices, ...visible].map(item => item.userId));
-  const reactionNotices = notices.filter(notice => notice.kind && notice.activityId);
+  const reactionNotices = notices.length ? groupReactions(notices) : [];
   const followNotices = notices.filter(notice => !notice.kind);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement;
@@ -1168,10 +1168,10 @@ function NotificationCenter({ preferences, db, userId, onClose, setPage, openUse
           {noticeError && <p role="alert" className="px-3 py-2 text-sm text-gray-400">Notifications could not be loaded.</p>}
           {reactionNotices.length > 0 && <section aria-label="Activity notifications" className="border-b border-white/10 pb-2">
             <h3 className="px-3 pt-2 text-xs font-bold text-gray-400">Activity on your posts</h3>
-            {reactionNotices.map(notice => <button key={notice.id} type="button" onClick={() => { onClose(); onOpenActivity(notice.activityId); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm text-gray-300 hover:bg-white/5">
+            {reactionNotices.map(notice => <button key={notice.id} type="button" onClick={() => { onClose(); onOpenActivity(notice.activityId, notice.kind === "comment" ? notice.interactionId : undefined); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm text-gray-300 hover:bg-white/5">
               <CommunityAvatar name={notice.username} portrait={portraits[notice.userId]} />
               <span className="min-w-0 break-words">
-                <b className="text-white">{notice.username}</b>{notice.kind === 'like' ? ' liked your activity' : ' replied to your activity'}
+                <b className="text-white">{notice.label}</b>{notice.kind === 'like' ? ' liked your activity' : ' replied to your activity'}
                 <ActivityTime timestamp={notice.timestamp} className="block text-xs text-gray-400" />
               </span>
             </button>)}
@@ -1269,9 +1269,16 @@ export default function App() {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastId = useRef(0);
   const [isCmdOpen, setIsCmdOpen] = useState(false);
-  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [socialReturn, setSocialReturn] = useState(null);
+  useEffect(() => { setSocialReturn(null); }, [userId, guestMode]);
+  useEffect(() => {
+    if (page !== 'social' && page !== 'user_profile') setSocialReturn(null);
+  }, [page]);
+  const [inboxOwner, setInboxOwner] = useState<string | null>(null);
+  const isNotificationsOpen = Boolean(userId && inboxOwner === userId && !guestMode);
+  useEffect(() => { setInboxOwner(null); }, [userId,guestMode]);
   const [releaseReader, setReleaseReader] = useState<string | null>(null);
-  const closeNotifications = useCallback(() => setIsNotificationsOpen(false), []);
+  const closeNotifications = useCallback(() => setInboxOwner(null), []);
   const followInbox = useFollowInbox(db, appId, guestMode ? null : userId, isNotificationsOpen);
   const targetProfileUid = useMemo(() => {
     if (page !== 'user_profile') return null;
@@ -1614,7 +1621,7 @@ export default function App() {
         : <StatsPage key={userId} library={ownerLibrary} libraryError={publicLibraryError} db={db} userId={userId} username={username} gameState={ownGames} showToast={showToast} />;
       case "social": return guestMode
         ? cataloguePage
-        : <SocialPage key={userId} library={myCatalogue} db={db} userId={userId} username={username} showToast={showToast} openUserProfile={openUserProfile} />;
+        : <SocialPage key={userId} returnPoint={socialReturn} remember={setSocialReturn} library={myCatalogue} db={db} userId={userId} username={username} showToast={showToast} openUserProfile={openUserProfile} />;
       case "schedule": return <SchedulePage library={myCatalogue} db={db} userId={userId} username={username} readOnly={guestMode} />;
       case "profile": return guestMode
         ? cataloguePage
@@ -1637,7 +1644,7 @@ export default function App() {
         {!guestMode && userId && <ReleaseNotes db={db} appId={appId} key={userId} uid={userId}
           automatic={page === 'home' && !isCmdOpen && !isNotificationsOpen}
           requested={releaseReader === userId} onClose={() => setReleaseReader(null)} />}
-        {isNotificationsOpen && !guestMode && <NotificationCenter key={userId} preferences={followInbox.preferences} onReleaseNotes={() => setReleaseReader(userId)} db={db} userId={userId} onClose={closeNotifications} setPage={setPage} openUserProfile={openUserProfile} onOpenActivity={id => navigate(`/social?activity=${encodeURIComponent(id)}`)} notices={followInbox.notices} noticeError={followInbox.error} />}
+        {isNotificationsOpen && !guestMode && <NotificationCenter key={userId} preferences={followInbox.preferences} onReleaseNotes={() => setReleaseReader(userId)} db={db} userId={userId} onClose={closeNotifications} setPage={setPage} openUserProfile={openUserProfile} onOpenActivity={(id,reply) => navigate('/social?' + new URLSearchParams({activity:id,...(reply ? {reply} : {})}))} notices={followInbox.notices} noticeError={followInbox.error} />}
         <div className="anilog-backdrop" data-backdrop={backdrop} aria-hidden="true" />
         <StarField active={showAmbient && !surface.black && !reducedMotion} />
         <MouseTrail themeId={themeId} active={showTrail && !surface.black && !reducedMotion} />
@@ -1650,7 +1657,7 @@ export default function App() {
               {APP_NAME}
             </button>
             <div className="ml-auto flex shrink-0 items-center space-x-0.5 sm:space-x-2">
-              <HeaderTools guestMode={guestMode} setPage={setPage} onCommands={() => setIsCmdOpen(true)} onNotifications={() => setIsNotificationsOpen(true)} unreadNotifications={followInbox.unread} />
+              <HeaderTools guestMode={guestMode} setPage={setPage} onCommands={() => setIsCmdOpen(true)} onNotifications={() => setInboxOwner(userId)} unreadNotifications={followInbox.unread} />
               {!guestMode && <motion.button whileTap={{ scale: 0.97 }} onClick={() => openUserProfile({ uid: userId, username })} title="Profile" aria-label="Profile" className={`anilog-toolbar-icon ${page === "user_profile" && targetProfileUid === userId ? `bg-white/10 text-white ${theme.glow}` : ""}`}>
                 {ownIdentity.identity.avatar.url ? <IdentityImage image={ownIdentity.identity.avatar} className="h-6 w-6 rounded-full" /> : <ProfileIcon />}
               </motion.button>}
