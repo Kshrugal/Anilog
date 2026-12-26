@@ -508,3 +508,16 @@ for (const minutes of ['45','60','-1','1.5','','15']) {
   }
 }
 console.log('Manga time entry, validation, clearing, privacy and public totals passed.');
+
+for (const [id,mediaType] of [['anilist:2','anime'],['manga:2','manga'],['v2','vn']]) {
+  const log={status:'watching',watchedEpisodes:3,score:3,mediaType,updatedAt:1};
+  const hiddenEdit=harness({animeOverride:{kitsuId:id,title:'Quiet',mediaType}, latest:{exists:()=>true,data:()=>({...log,hiddenFromStats:true})}});
+  hiddenEdit.pendingRead.resolve({exists:()=>true,data:()=>log});
+  await hiddenEdit.flush();
+  hiddenEdit.rateButton(8).props.onClick();
+  hiddenEdit.render();
+  await hiddenEdit.saveButton().props.onClick();
+  assert.equal(hiddenEdit.writes.length,1,'hiding a title in another tab suppresses public ratings for '+mediaType);
+  assert.equal(hiddenEdit.writes[0].data.score,8);
+}
+console.log('Hidden anime, manga and VN editor saves stay quiet.');

@@ -126,7 +126,7 @@ let steamRows = [{ appId: 1902690, title: 'Fate/Samurai Remnant', minutes: 180 }
 const snap = ref => ({ ref, id: ref.split('/').at(-1), data: () => docs.get(ref), exists: () => docs.has(ref) });
 const store = (ref, payload) => { writes.push(ref); docs.set(ref, { ...docs.get(ref), ...payload }); };
 const browserStore = new Map();
-const service = runInNewContext((await load('tracking')) + '\n' + (await load('steam-history')) + '\n' + (await load('steam-playtime')) + '\n' + (await load('vn-journal')) + '\n' + (await load('steam-sync')) + '\n({ reviewOldImports, outdatedImport, untouchedImport, removeOldImports, readHistory, setHistory, recordHistory, restoreSteamConnection, keepSteamGame, syncSteamGames, steamImportGames, linkSteamNovel, savedNovelChoices, suggestNovels, mergeSteamPlaytime, totalSteamPlaytime });', {
+const service = runInNewContext((await load('tracking')) + '\n' + (await load('steam-history')) + '\n' + (await load('steam-playtime')) + '\n' + (await load('vn-journal')) + '\n' + (await load('steam-sync')) + '\n({ reviewOldImports, outdatedImport, untouchedImport, applySteamCleanup, readHistory, setHistory, recordHistory, restoreSteamConnection, keepSteamGame, syncSteamGames, steamImportGames, linkSteamNovel, savedNovelChoices, suggestNovels, mergeSteamPlaytime, totalSteamPlaytime });', {
   sharedGameFields:runInNewContext((await load('game-library'))+'\nsharedGameFields'),
   animeGame, localStorage: {getItem:k=>browserStore.get(k),setItem:(k,v)=>browserStore.set(k,v),removeItem:k=>browserStore.delete(k)},
   window:{dispatchEvent(){}}, Event,
@@ -383,10 +383,51 @@ docs.set('sharedGames/'+reviewed.id,{title:reviewed.title});
 const reviewRows=await service.reviewOldImports(db,appId,'owner',proof,releases);
 assert.ok(reviewRows.some(row=>row.id===reviewed.id));
 assert.ok(!reviewRows.some(row=>row.id==='game:steam:1902690'));
-const clean=(entry,account=proof)=>service.removeOldImports(db,appId,'owner',account,[entry],releases);
+const clean=(entry,account=proof)=>service.applySteamCleanup(db,appId,'owner',account,[entry],releases,'remove');
 await assert.rejects(clean(reviewed,{...proof,link:'old'}));
 assert.equal(await clean({...reviewed,updatedAt:110}),0);
 assert.ok(docs.has('journal/'+reviewed.id));
 assert.equal(await clean(reviewed),1);
 assert.ok(!docs.has('journal/'+reviewed.id)&&!docs.has('sharedGames/'+reviewed.id));
 console.log('Steam cleanup ownership, protected VNs, stale edits and shared removal passed.');
+
+const guessed={appId:99999991,title:'The House in Fata Morgana',minutes:60};
+const possible=steamSelection([guessed, {appId:412020,title:'Metro Exodus'}, {appId:2767030,title:'Marvel Rivals'}],{},true);
+assert.deepEqual(possible,[{...guessed,suggestedVnId:'v12402'}]);
+assert.deepEqual(steamSelection([guessed]),[]);
+assert.equal(service.steamImportGames(possible).length,0);
+assert.equal(service.suggestNovels(possible,[],proof,{}).get(guessed.appId),'v12402');
+assert.equal(steamSelection([guessed],{[guessed.appId]:{stringValue:'v123'}})[0].novelId,'v123');
+assert.ok(!animeGame({appId:999999,title:'Persona 5 Original Soundtrack'}));
+assert.ok(!animeGame({appId:999999,title:'One Piece Artbook'}));
+assert.ok(!animeGame({appId:999999,title:'Persona 5 Demo'}));
+assert.ok(animeGame({appId:999999,title:'MELTY BLOOD: TYPE LUMINA'}));
+const automatic={...reviewed,profileShareSource:'automatic'};
+assert.equal(service.untouchedImport(automatic),true);
+assert.equal(service.untouchedImport({...automatic,profileShareSource:'manual'}),false);
+assert.equal(service.untouchedImport({...automatic,steamCleanupKept:true}),false);
+const custom={...automatic,notes:'Save this',score:9,moments:[{text:'Memory'}],steamPlaytime:{...automatic.steamPlaytime,mode:'manual',manualMinutes:249},playtimeMinutes:249};
+const apply=(row,action)=>service.applySteamCleanup(db,appId,'owner',proof,[row],releases,action);
+const privateKeyPath='journal/'+custom.id, sharedKeyPath='sharedGames/'+custom.id;
+docs.set(privateKeyPath,custom);
+docs.set(sharedKeyPath,{title:custom.title});
+assert.equal(service.untouchedImport(custom),false);
+for (const edit of [{notes:''},{playtimeMinutes:0},{moments:[]},{shareOnProfile:false},
+  {steamPlaytime:{...custom.steamPlaytime,mode:'steam'}}]) {
+  assert.equal(await apply({...custom,...edit},'remove'),0,'stale cleanup cannot erase changes');
+}
+assert.equal(await apply(custom,'keep'),1);
+assert.equal(docs.get(privateKeyPath).steamCleanupKept,true);
+assert.ok(docs.has(sharedKeyPath));
+assert.equal(await apply(custom,'remove'),0,'an earlier review cannot remove a newly kept game');
+const savedCopy=docs.get(privateKeyPath);
+assert.equal(await apply(savedCopy,'hide'),1);
+const hiddenCopy=docs.get(privateKeyPath);
+assert.equal(hiddenCopy.hiddenFromStats,true);
+assert.equal(hiddenCopy.shareOnProfile,false);
+assert.equal(docs.has(sharedKeyPath),false);
+for (const key of ['score','notes','moments','playtimeMinutes','steamPlaytime']) assert.deepEqual(hiddenCopy[key],custom[key]);
+assert.equal(await apply(savedCopy,'remove'),0);
+assert.equal(await apply({...hiddenCopy,id:'game:steam:698780'},'hide'),0);
+assert.ok(!writes.some(path=>path.includes('activity')));
+console.log('Steam title suggestions, cleanup choices, hidden logs and stale decisions passed.');

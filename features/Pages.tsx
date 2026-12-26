@@ -1797,7 +1797,10 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                     !Object.is(current?.watchedEpisodes, existingData?.watchedEpisodes) ||
                     revision(current?.updatedAt) !== revision(existingData?.updatedAt)) return false;
                 tx.set(docRef, sessionOnly ? sessionFields : data, { merge: true });
-                for (const { ref, event } of posts) tx.set(ref, event);
+                // Visibility can change in Stats while the editor is open.
+                for (const { ref, event } of posts) {
+                    if (event.type === 'note' || (!current?.hiddenFromStats && !existingData?.hiddenFromStats)) tx.set(ref, event);
+                }
                 return true;
             });
             if (!saved) {
@@ -2020,6 +2023,7 @@ function AnimeDetailsModal({ anime, onClose, db, userId, ownerId, username, onCo
                                 <div className="flex justify-between items-center">
                                     <label className="text-xs font-bold text-gray-300 uppercase tracking-widest">Status</label>
                                 </div>
+                                {existingData?.hiddenFromStats && <p className="text-xs text-gray-400">Hidden from Stats and profile. Updates stay private.</p>}
                                 <div className="anilog-segments log-status" role="group" aria-label="Tracking status">
                                         {['watching', 'completed', 'planned', 'paused', 'dropped'].map(s => (
                                             <button 

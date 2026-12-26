@@ -41,7 +41,7 @@ export async function saveQuickProgress(db: Firestore, appId: string, userId: st
 
     const title = typeof current.title === 'string' && current.title ? current.title : 'Title';
     transaction.update(entryRef, { ...next.changes, updatedAt, quickProgressActivityId: activityRef.id });
-    transaction.set(activityRef, progressActivityData(userId, username, title, mediaId, current.imageUrl, mediaType, next.progress, undefined, next.completed));
+    if (!current.hiddenFromStats) transaction.set(activityRef, progressActivityData(userId, username, title, mediaId, current.imageUrl, mediaType, next.progress, undefined, next.completed));
 
     const changedFields = Object.keys(next.changes).filter(field => field !== 'updatedAt');
     // Restore the original values, including fields absent on legacy entries.
@@ -55,9 +55,9 @@ export async function saveQuickProgress(db: Firestore, appId: string, userId: st
         quickProgressActivityId: deleteField(),
         updatedAt: Math.max(Date.now(), updatedAt + 1),
       });
-      undoTransaction.delete(activityRef);
+      if (!current.hiddenFromStats) undoTransaction.delete(activityRef);
       return true;
     });
-    return { ...next, title, mediaType, activityId: activityRef.id, undo };
+    return { ...next, title, mediaType, activityId: current.hiddenFromStats ? null : activityRef.id, undo };
   });
 }

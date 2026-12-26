@@ -407,8 +407,8 @@ export function AnalyticsDashboard({ onCompareGroup, initialEntry, entries, user
       <div className="p-5 space-y-4">
         <h2 className="font-semibold">Hide {countLabel(hiding.length, 'title')} from Stats and profile?</h2>
         <ul className="max-h-48 overflow-auto text-sm text-gray-300">{hiding.map(e => <li key={entryId(e)} className="break-words">{e.title}</li>)}</ul>
-        <p className="text-sm text-gray-300">These titles stay in your library. They won’t count toward totals or appear on your profile or Compare. Past Social posts stay visible.</p>
-        {hiding.some(e => analyticsMedia(e) === 'game') && <p className="text-sm text-gray-300">Game sharing will turn off. Steam sync continues.</p>}
+        <p className="text-sm text-gray-300">These titles stay in your library. They won’t count toward totals or appear on your profile or Compare. New updates stay private. Past Social posts stay visible.</p>
+        {hiding.some(e => analyticsMedia(e) === 'game') && <p className="text-sm text-gray-300">Linked games can still sync privately.</p>}
         {storageError && <p role="alert">{storageError}</p>}
         <div className="flex justify-end gap-2"><button className="anilog-control" disabled={busy} onClick={dismissEditor}>Cancel</button>
           <button className="anilog-control !bg-white !text-black" disabled={busy} onClick={() => changeGroup(hiding, { hiddenFromStats: true })}>{busy ? 'Saving…' : 'Hide'}</button></div>
