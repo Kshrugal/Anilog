@@ -1,20 +1,29 @@
 # AniLog
 
-I made AniLog to keep my anime and visual novels in one place. It's a spot to track what I'm watching or reading, see how much time I've spent on a series, and share my favorites with friends. Light novels, games and  other additions may come in future updates.
+i made AniLog to keep my anime, manga, visual novels and games in one place.
 
-**[Visit anilog.app](https://anilog.app) ** sign in to save your library and customize your profile.
+my favorite part is the franchise map. you can see how many hours you’ve spent on one series across all four, then dig into where the time went.
 
-[MIT License](LICENSE)
+- import anime and manga from AniList, or sync Steam hours without counting the same VN twice
+- log episodes and chapters, and mark skipped filler so your watch time stays accurate
+- compare ratings with friends and comment on what they’re watching or playing
+- check what’s airing this week or find something in your backlog that fits the time you have
 
-### Steam integration
+<p>
+  <a href="docs/screenshots/franchise-map.webp"><img src="docs/screenshots/franchise-map.webp" width="48%" alt="Franchise map sized by time spent in each universe"></a>
+  <a href="docs/screenshots/compare.webp"><img src="docs/screenshots/compare.webp" width="48%" alt="Compare taste, mutual favorites and hours with a friend"></a>
+</p>
 
-The existing Cloud Run service hosts Steam linking. Add AniLog’s Steam Web API key as
-the `STEAM_WEB_API_KEY` runtime variable on the `anilog-preview` Cloud Run service.
-The next service revision can then use Steam. Keep the key out of the frontend build.
-Preview and Main use different private connection records, so sign in to Steam once
-per environment. The Settings panel shows its setup state when the key is missing.
+<p>
+  <a href="docs/screenshots/wrapped.webp"><img src="docs/screenshots/wrapped.webp" width="48%" alt="AniLog Wrapped with monthly highlights and a shareable recap card"></a>
+  <a href="docs/screenshots/timeline.webp"><img src="docs/screenshots/timeline.webp" width="48%" alt="Media timeline with start dates, finishes and ratings"></a>
+</p>
 
-For a local build, pass `ANILOG_STEAM_ORIGIN`, `ANILOG_FIREBASE_PROJECT_ID`,
-`ANILOG_FIREBASE_APP_ID`, and `STEAM_WEB_API_KEY` to the `npm start` process.
-Use the HTTPS origin as Steam’s return site. Tests use fixed provider fixtures and
-can run without a live Steam key. No scheduled sync service is required.
+<p>
+  <a href="docs/screenshots/discover.webp"><img src="docs/screenshots/discover.webp" width="48%" alt="Discover trending anime on AniLog"></a>
+  <a href="docs/screenshots/frieren.webp"><img src="docs/screenshots/frieren.webp" width="48%" alt="Frieren’s runtime, episode count and related titles"></a>
+</p>
+
+*stats and comparisons use sample libraries.*
+
+[try it as a guest](https://anilog.app)
